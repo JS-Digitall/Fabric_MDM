@@ -9,7 +9,7 @@ import { browserSession } from '@microsoft/rayfin-auth';
 import { RayfinClient, resolveRayfinConfig } from '@microsoft/rayfin-client';
 import { dataService } from '@microsoft/rayfin-data';
 import { functionsService } from '@microsoft/rayfin-functions';
-import type { UniversalAppSchema } from '@rayfin-app/shared';
+import type { MdmFunctionsSchema, UniversalAppSchema } from '@rayfin-app/shared';
 
 export type AppClient = ReturnType<typeof createClient>;
 let _client: Promise<AppClient> | undefined;
@@ -79,7 +79,6 @@ function createClient(config: {
   return RayfinClient.create({
     ...config,
     auth: browserSession({ storage: true }),
-    // shortcut: untyped functions client for the S3 spike; type it with AppFunctionsSchema in phase 1.
-    services: { data: dataService<UniversalAppSchema>(), functions: functionsService() },
+    services: { data: dataService<UniversalAppSchema>(), functions: functionsService<MdmFunctionsSchema>() },
   });
 }

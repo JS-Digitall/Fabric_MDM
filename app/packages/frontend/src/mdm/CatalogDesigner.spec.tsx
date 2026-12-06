@@ -1,0 +1,45 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { axe } from 'vitest-axe';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { mdm } from '@/lib/mdm';
+import { CatalogDesigner } from './CatalogDesigner';
+import { catalogFixture } from './fixtures';
+
+vi.mock('@/lib/mdm', () => ({ mdm: vi.fn() }));
+const mdmMock = vi.mocked(mdm);
+
+describe('CatalogDesigner', () => {
+  beforeEach(() => mdmMock.mockReset());
+
+  it('creates a model', async () => {
+    mdmMock.mockResolvedValue({ ok: true, value: { code: 'crm2', name: 'CRM', description: null, entities: [], canAdmin: true } });
+    const onChanged = vi.fn();
+    const { container } = render(<CatalogDesigner catalog={catalogFixture()} onChanged={onChanged} />);
+    fireEvent.change(screen.getByLabelText('Code'), { target: { value: 'crm2' } });
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'CRM' } });
+    fireEvent.click(screen.getByRole('button', { name: /create model/i }));
+    expect(mdmMock).toHaveBeenCalledWith('createModel', { code: 'crm2', name: 'CRM' });
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it('shows a field error linked to its input', async () => {
+    mdmMock.mockResolvedValue({ ok: false, errors: [{ field: 'code', code: 'invalid', message: 'Use a letter first' }] });
+    render(<CatalogDesigner catalog={catalogFixture()} onChanged={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('Code'), { target: { value: '9x' } });
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'X' } });
+    fireEvent.click(screen.getByRole('button', { name: /create model/i }));
+    expect(await screen.findByLabelText('Code')).toHaveAccessibleDescription('Use a letter first');
+    expect(screen.getByLabelText('Code')).toHaveAttribute('aria-invalid', 'true');
+  });
+
+  it('shows entities and attributes of a model, with scope pickers for admins', async () => {
+    const { container } = render(<CatalogDesigner catalog={catalogFixture()} model="crm" onChanged={vi.fn()} />);
+    expect(screen.getByRole('heading', { name: 'CRM' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: /customer/i })).toBeVisible();
+    expect(screen.getByRole('cell', { name: 'Revenue' })).toBeVisible();
+    expect(screen.getByLabelText(/scope dimension 1/i)).toBeVisible();
+    expect(screen.getByRole('button', { name: /create entity/i })).toBeVisible();
+    expect(await axe(container)).toHaveNoViolations();
+  });
+});

@@ -5,10 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Root } from './Root';
 import type { AuthConfig, IAuthService } from './services/rayfin-auth.service';
 
-vi.mock('./Welcome.activity', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./Welcome.activity')>();
-  return { ...actual, useSourceActivity: () => null };
-});
+// The shell loads the catalog on mount; keep it pending so nothing settles after the test.
+vi.mock('@/lib/mdm', () => ({ mdm: () => new Promise(() => {}) }));
 
 const authenticated: OpaqueSession = {
   user: null,
@@ -48,7 +46,7 @@ describe('protected app content with standalone sign-in', () => {
     );
     render(<Root rayfinAuthService={auth} />);
     expect(
-      screen.queryByRole('heading', { name: 'Build the app of your dreams' })
+      screen.queryByRole('heading', { name: 'Master Data' })
     ).toBeNull();
     expect(screen.getByText('Connecting to Fabric…')).toBeVisible();
   });
@@ -59,7 +57,7 @@ describe('protected app content with standalone sign-in', () => {
       await screen.findByRole('button', { name: 'Sign in with Microsoft' })
     ).toBeVisible();
     expect(
-      screen.queryByRole('heading', { name: 'Build the app of your dreams' })
+      screen.queryByRole('heading', { name: 'Master Data' })
     ).toBeNull();
     expect(screen.queryByText(/outside Fabric/)).toBeNull();
   });
@@ -69,9 +67,7 @@ describe('protected app content with standalone sign-in', () => {
     auth.resolveSession = vi.fn(async () => authenticated);
     render(<Root rayfinAuthService={auth} />);
     expect(
-      await screen.findByRole('heading', {
-        name: 'Build the app of your dreams',
-      })
+      await screen.findByRole('heading', { name: 'Master Data' })
     ).toBeVisible();
     expect(auth.signIn).not.toHaveBeenCalled();
   });
@@ -87,7 +83,7 @@ describe('protected app content with standalone sign-in', () => {
       await screen.findByRole('button', { name: 'Sign in with Microsoft' })
     ).toBeVisible();
     expect(
-      screen.queryByRole('heading', { name: 'Build the app of your dreams' })
+      screen.queryByRole('heading', { name: 'Master Data' })
     ).toBeNull();
   });
 
@@ -101,14 +97,12 @@ describe('protected app content with standalone sign-in', () => {
       name: 'Try Sign in with Microsoft',
     });
     expect(
-      screen.queryByRole('heading', { name: 'Build the app of your dreams' })
+      screen.queryByRole('heading', { name: 'Master Data' })
     ).toBeNull();
     await act(async () => fireEvent.click(button));
     expect(auth.signIn).toHaveBeenCalledTimes(1);
     expect(
-      await screen.findByRole('heading', {
-        name: 'Build the app of your dreams',
-      })
+      await screen.findByRole('heading', { name: 'Master Data' })
     ).toBeVisible();
   });
 
@@ -126,7 +120,7 @@ describe('protected app content with standalone sign-in', () => {
       'Sign-in was cancelled.'
     );
     expect(
-      screen.queryByRole('heading', { name: 'Build the app of your dreams' })
+      screen.queryByRole('heading', { name: 'Master Data' })
     ).toBeNull();
   });
 
@@ -141,16 +135,14 @@ describe('protected app content with standalone sign-in', () => {
     });
     render(<Root rayfinAuthService={auth} />);
     expect(
-      await screen.findByRole('heading', {
-        name: 'Build the app of your dreams',
-      })
+      await screen.findByRole('heading', { name: 'Master Data' })
     ).toBeVisible();
     await act(async () => notify?.(null));
     expect(
       await screen.findByRole('button', { name: 'Sign in with Microsoft' })
     ).toBeVisible();
     expect(
-      screen.queryByRole('heading', { name: 'Build the app of your dreams' })
+      screen.queryByRole('heading', { name: 'Master Data' })
     ).toBeNull();
     expect(unsubscribe).toHaveBeenCalled();
   });
@@ -162,7 +154,7 @@ describe('protected app content with standalone sign-in', () => {
   ])('fails closed for $kind configuration', async (config) => {
     await act(async () => render(<Root rayfinAuthService={service(config)} />));
     expect(
-      screen.queryByRole('heading', { name: 'Build the app of your dreams' })
+      screen.queryByRole('heading', { name: 'Master Data' })
     ).toBeNull();
     expect(
       screen.queryByRole('button', { name: 'Sign in with Microsoft' })
