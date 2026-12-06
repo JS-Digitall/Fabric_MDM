@@ -4,8 +4,7 @@ import type { CatalogDto } from '@rayfin-app/shared';
 import { useAppTheme } from '@/hooks/use-theme';
 import { mdm } from '@/lib/mdm';
 import { CatalogDesigner } from './CatalogDesigner';
-import { MemberDetail } from './MemberDetail';
-import { MemberList } from './MemberList';
+import { EntityWorkspace } from './EntityWorkspace';
 import { formatRoute, useRoute, type Route } from './route';
 import { appName, logo } from '@/brand';
 import { Button, ErrorState, LoadingState } from '@/ui';
@@ -87,9 +86,12 @@ function Page({ catalog, route, onChanged }: { catalog: CatalogDto; route: Route
   switch (route.view) {
     case 'home': return <CatalogDesigner catalog={catalog} onChanged={onChanged} />;
     case 'model': return <CatalogDesigner catalog={catalog} model={route.model} onChanged={onChanged} />;
-    case 'entity': return <MemberList key={formatRoute(route)} catalog={catalog} modelCode={route.model} entityCode={route.entity} />;
-    case 'member': return <MemberDetail key={formatRoute(route)} catalog={catalog} modelCode={route.model} entityCode={route.entity} code={route.code} />;
-    case 'newMember': return <MemberDetail key={formatRoute(route)} catalog={catalog} modelCode={route.model} entityCode={route.entity} />;
+    case 'entity':
+    case 'member':
+    case 'newMember':
+      // Keyed by entity only: moving between its members keeps the list mounted.
+      return <EntityWorkspace key={`${route.model}/${route.entity}`} catalog={catalog} modelCode={route.model} entityCode={route.entity}
+        code={route.view === 'member' ? route.code : undefined} isNew={route.view === 'newMember'} />;
   }
 }
 

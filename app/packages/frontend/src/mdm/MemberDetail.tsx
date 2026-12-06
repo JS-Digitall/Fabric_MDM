@@ -1,7 +1,7 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { AttributeDto, CatalogDto, HistoryEntry, MemberRow, MemberStatus, MemberValue } from '@rayfin-app/shared';
 import { mdm } from '@/lib/mdm';
-import { Button, controlClass, Field, FormErrors, StatusBadge } from '@/ui';
+import { Button, controlClass, Field, FormErrors, Notice, StatusBadge } from '@/ui';
 import { useAction } from './form';
 import { MOVE_LABEL, STATUS_LABEL, TRANSITIONS } from './lifecycle';
 import { formatRoute } from './route';
@@ -15,7 +15,20 @@ const defaultOf = (a: AttributeDto): MemberValue => a.dataType === 'bool' ? a.de
 const CONFLICT = 'Someone else changed this member. Reload to see their version.';
 
 /** Create (no `code`) or view/edit one member: values, lifecycle moves and history. */
-export function MemberDetail({ catalog, modelCode, entityCode, code }: { catalog: CatalogDto; modelCode: string; entityCode: string; code?: string }) {
+export function MemberDetail({ catalog, modelCode, entityCode, code, showBack = true, heldNavigation, onDirtyChange, onDiscard, onSaved, onCreated }: {
+  catalog: CatalogDto; modelCode: string; entityCode: string; code?: string;
+  /** Show the link back to the list (when the list is not beside the detail). */
+  showBack?: boolean;
+  /** Navigation was held because of unsaved edits: ask to save or discard. */
+  heldNavigation?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
+  /** Unsaved edits were thrown away (after a held navigation). */
+  onDiscard?: () => void;
+  /** An existing member was saved or moved; gets the new row. */
+  onSaved?: (m: MemberRow) => void;
+  /** A new member was created; called before navigating to it. */
+  onCreated?: (m: MemberRow) => void;
+}) {
   const model = catalog.models.find((m) => m.code === modelCode);
   const entity = model?.entities.find((e) => e.code === entityCode);
   const attrs = [...(entity?.attributes ?? [])].sort((a, b) => a.displayOrder - b.displayOrder);
@@ -26,6 +39,16 @@ export function MemberDetail({ catalog, modelCode, entityCode, code }: { catalog
   const [reloads, setReloads] = useState(0);
   const [options, setOptions] = useState<Record<string, RefOption[]>>({});
   const { busy, run, fieldError, otherErrors } = useAction();
+  const formRef = useRef<HTMLFormElement>(null);
+
+  // Unsaved edits: an existing member differs from its stored values; a new one from its defaults.
+  const fromMember = (m: MemberRow): Form => ({ code: m.code, name: m.name ?? '', values: { ...m.values } });
+  const stored = load.state === 'ready' ? load.member : null;
+  const dirty = load.state === 'ready' && (stored
+    ? JSON.stringify(fromMember(stored)) !== JSON.stringify({ ...form, values: { ...stored.values, ...form.values } })
+    : JSON.stringify(form) !== JSON.stringify(blank()));
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
   useEffect(() => {
     if (code === undefined) return;
@@ -66,30 +89,29 @@ export function MemberDetail({ catalog, modelCode, entityCode, code }: { catalog
   const readOnly = !entity.canWrite || member?.status === 'retired';
   const others = otherErrors(['code', 'name', ...attrs.map((a) => a.code)]);
   const conflict = others.some((e) => e.code === 'conflict');
-  const fromMember = (m: MemberRow): Form => ({ code: m.code, name: m.name ?? '', values: { ...m.values } });
-  const dirty = !!member && JSON.stringify(fromMember(member)) !== JSON.stringify({ ...form, values: { ...member.values, ...form.values } });
 
   function save(ev: FormEvent) {
     ev.preventDefault();
     const common = { modelCode, entityCode, name: form.name.trim() === '' ? null : form.name.trim(), values: form.values, channel: 'ui' as const };
     if (!member) {
       void run(() => mdm('createMember', { ...common, code: form.code.trim() }), (m) => {
+        onCreated?.(m);
         window.location.hash = formatRoute({ view: 'member', model: modelCode, entity: entityCode, code: m.code });
       });
     } else {
-      void run(() => mdm('updateMember', { ...common, code: member.code, expectedVersion: member.version }), () => setReloads((n) => n + 1));
+      void run(() => mdm('updateMember', { ...common, code: member.code, expectedVersion: member.version }), (m) => { setReloads((n) => n + 1); onSaved?.(m); });
     }
   }
   function move(status: MemberStatus) {
     if (!member) return;
     void run(() => mdm('setMemberStatus', { modelCode, entityCode, code: member.code, expectedVersion: member.version, status, channel: 'ui' }),
-      () => setReloads((n) => n + 1));
+      (m) => { setReloads((n) => n + 1); onSaved?.(m); });
   }
 
   return (
     <div className="flex max-w-4xl flex-col gap-6">
       <header className="flex flex-col gap-1">
-        <a href={listHref} className="text-sm text-brand-foreground underline-offset-2 hover:underline">← {entity.name}</a>
+        {showBack && <a href={listHref} className="text-sm text-brand-foreground underline-offset-2 hover:underline">← Back to list</a>}
         <div className="flex flex-wrap items-baseline gap-3">
           <h2 className="font-heading text-2xl">{member ? member.name ?? member.code : `New ${entity.name.toLowerCase()}`}</h2>
           {member && <span className="font-monospace text-sm text-muted-foreground">{member.code}</span>}
@@ -97,6 +119,13 @@ export function MemberDetail({ catalog, modelCode, entityCode, code }: { catalog
           {member && <span className="font-numeric text-xs text-muted-foreground">v{member.version}</span>}
         </div>
       </header>
+
+      {heldNavigation && dirty && (
+        <Notice tone="warning" actions={<>
+          <Button size="sm" busy={busy} onClick={() => formRef.current?.requestSubmit()}>Save</Button>
+          <Button size="sm" variant="secondary" onClick={() => { setForm(member ? fromMember(member) : blank()); onDiscard?.(); }}>Discard</Button>
+        </>}>Save or discard your changes first</Notice>
+      )}
 
       {member && !readOnly && TRANSITIONS[member.status].length > 0 && (
         <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Change status">
@@ -110,7 +139,7 @@ export function MemberDetail({ catalog, modelCode, entityCode, code }: { catalog
         </div>
       )}
 
-      <form onSubmit={save} noValidate className="grid gap-4 rounded-[var(--radius-lg)] border border-border bg-card p-5 sm:grid-cols-2">
+      <form ref={formRef} onSubmit={save} noValidate className="grid gap-4 rounded-[var(--radius-lg)] border border-border bg-card p-5 sm:grid-cols-2">
         {!member && (
           <Field label="Code" error={fieldError('code')}>
             {(p) => <input {...p} className={`${controlClass} font-monospace`} value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} />}

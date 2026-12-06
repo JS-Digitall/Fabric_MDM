@@ -35,9 +35,33 @@ export function parseRoute(hash: string): Route {
 export function useRoute(): Route {
   const [route, setRoute] = useState(() => parseRoute(window.location.hash));
   useEffect(() => {
-    const on = () => setRoute(parseRoute(window.location.hash));
+    let shown = formatRoute(parseRoute(window.location.hash));
+    const on = () => {
+      const next = parseRoute(window.location.hash);
+      if (guard && formatRoute(next) !== shown) {
+        const attempted = window.location.hash;
+        window.history.replaceState(null, '', shown); // put the address back without a new history entry
+        guard(attempted);
+        return;
+      }
+      shown = formatRoute(next);
+      setRoute(next);
+    };
     window.addEventListener('hashchange', on);
     return () => window.removeEventListener('hashchange', on);
   }, []);
   return route;
+}
+
+let guard: ((attemptedHash: string) => void) | null = null;
+const onBeforeUnload = (e: BeforeUnloadEvent) => { e.preventDefault(); };
+
+/**
+ * While set (unsaved edits), hash navigation is refused: the address is restored and the guard
+ * is told where the user tried to go. Closing or reloading the tab asks the browser to confirm.
+ */
+export function setNavigationGuard(next: ((attemptedHash: string) => void) | null): void {
+  if (next && !guard) window.addEventListener('beforeunload', onBeforeUnload);
+  if (!next && guard) window.removeEventListener('beforeunload', onBeforeUnload);
+  guard = next;
 }
