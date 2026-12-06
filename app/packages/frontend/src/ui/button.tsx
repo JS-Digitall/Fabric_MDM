@@ -1,11 +1,11 @@
-import type { ButtonHTMLAttributes } from 'react';
+import type { ComponentProps } from 'react';
 import { Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
 
 export function Button({ variant = 'primary', size = 'md', busy, disabled, className, children, ...rest }:
-  ButtonHTMLAttributes<HTMLButtonElement> & { variant?: ButtonVariant; size?: 'md' | 'sm'; busy?: boolean }) {
+  ComponentProps<'button'> & { variant?: ButtonVariant; size?: 'md' | 'sm'; busy?: boolean }) {
   return (
     <button
       type="button"

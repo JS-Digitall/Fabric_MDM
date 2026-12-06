@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { AttributeDto, CatalogDto, HistoryEntry, MemberRow, MemberStatus, MemberValue } from '@rayfin-app/shared';
 import { mdm } from '@/lib/mdm';
-import { Button, controlClass, Field, FormErrors } from '@/ui';
+import { Button, controlClass, Field, FormErrors, StatusBadge } from '@/ui';
 import { useAction } from './form';
 import { MOVE_LABEL, STATUS_LABEL, TRANSITIONS } from './lifecycle';
 import { formatRoute } from './route';
@@ -155,9 +155,3 @@ export function MemberDetail({ catalog, modelCode, entityCode, code }: { catalog
   );
 }
 
-export function StatusBadge({ status }: { status: MemberStatus }) {
-  const tone = status === 'active' ? 'bg-accent text-accent-foreground'
-    : status === 'blocked' ? 'bg-destructive/10 text-destructive'
-      : 'bg-muted text-muted-foreground';
-  return <span className={`rounded-sm px-1.5 py-0.5 text-xs font-medium ${tone}`}>{STATUS_LABEL[status]}</span>;
-}
