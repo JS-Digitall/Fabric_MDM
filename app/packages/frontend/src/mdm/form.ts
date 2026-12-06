@@ -1,11 +1,14 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { FieldError, Result } from '@rayfin-app/shared';
 
 /** Runs a Function that returns `Result`, tracking busy state and field errors. */
 export function useAction() {
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<FieldError[]>([]);
+  const inFlight = useRef(false); // a busy button stays focusable, so Enter or a second click must not send again
   async function run<T>(call: () => Promise<Result<T>>, onOk: (v: T) => void) {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     setErrors([]);
     try {
@@ -15,6 +18,7 @@ export function useAction() {
     } catch (e) {
       setErrors([{ field: null, code: 'invalid', message: e instanceof Error ? e.message : String(e) }]);
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   }

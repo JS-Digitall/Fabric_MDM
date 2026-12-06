@@ -49,7 +49,7 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
     let live = true;
     request().then(
       (p) => { if (live) { setPage(p); setPageKey(queryKey); setError(null); } },
-      (e: unknown) => { if (live) setError(e instanceof Error ? e.message : String(e)); },
+      (e: unknown) => { if (live) { setPageKey(queryKey); setError(e instanceof Error ? e.message : String(e)); } },
     );
     return () => { live = false; };
     // request reads q, modelCode and entityCode

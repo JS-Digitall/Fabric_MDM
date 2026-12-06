@@ -110,6 +110,7 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, showBack = 
 
   function save(ev: FormEvent) {
     ev.preventDefault();
+    if (readOnly) return; // Enter in a lone text field submits even with no Save button
     const common = { modelCode, entityCode, name: form.name.trim() === '' ? null : form.name.trim(), values: form.values, channel: 'ui' as const };
     if (!member) {
       void run(() => mdm('createMember', { ...common, code: form.code.trim() }), (m) => {
@@ -203,7 +204,7 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, showBack = 
                 {moves.includes('retired') && (
                   <div className="ml-4">
                     <InlineConfirm label={MOVE_LABEL.retired} question="Retire permanently?" confirmLabel={MOVE_LABEL.retired}
-                      disabled={busy || dirty} onConfirm={() => move('retired')} />
+                      busy={busy} disabled={dirty} onConfirm={() => move('retired')} />
                   </div>
                 )}
               </div>

@@ -35,6 +35,15 @@ describe('MemberList', () => {
     await waitFor(() => expect(container.querySelector('[aria-busy="true"]')).not.toBeNull());
   });
 
+  it('does not stay busy when a new query fails', async () => {
+    const { container } = renderList();
+    await screen.findByText('C1');
+    mdmMock.mockRejectedValueOnce(new Error('offline'));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Status filter' }), { target: { value: 'all' } });
+    expect(await screen.findByText(/members could not load/i)).toBeVisible();
+    expect(container.querySelector('[aria-busy="true"]')).toBeNull();
+  });
+
   it('drops the search when the box is cleared', async () => {
     renderList();
     await screen.findByText('C1');

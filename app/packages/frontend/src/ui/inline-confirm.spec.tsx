@@ -45,6 +45,12 @@ describe('InlineConfirm', () => {
     expect(screen.queryByText('Retire permanently?')).toBeNull();
   });
 
+  it('pressing the mouse on Confirm does not take focus away first (Safari does not focus clicked buttons)', () => {
+    setup();
+    fireEvent.click(screen.getByRole('button', { name: 'Retire' }));
+    expect(fireEvent.mouseDown(screen.getByRole('button', { name: 'Retire' }))).toBe(false); // default prevented: no blur
+  });
+
   it('puts focus back on the trigger after Confirm', () => {
     setup();
     fireEvent.click(screen.getByRole('button', { name: 'Retire' }));

@@ -123,6 +123,35 @@ describe('MemberDetail', () => {
     expect(within(notice).getByRole('button', { name: 'Save' })).toHaveFocus();
   });
 
+  it('sends one save while a save is running, however often it is submitted', async () => {
+    serve(memberFixture('C1', { status: 'draft' }));
+    mdmMock.mockImplementation((async (name: string) => name === 'updateMember' ? new Promise(() => {}) : name === 'getMember' ? memberFixture('C1', { status: 'draft' }) : name === 'getMemberHistory' ? [] : { rows: [], nextCursor: null }) as never);
+    renderDetail();
+    const save = await screen.findByRole('button', { name: 'Save' });
+    fireEvent.submit(save.closest('form')!);
+    fireEvent.submit(save.closest('form')!);
+    await waitFor(() => expect(save).toHaveAttribute('aria-busy', 'true'));
+    fireEvent.submit(save.closest('form')!);
+    expect(mdmMock.mock.calls.filter((c) => c[0] === 'updateMember')).toHaveLength(1);
+  });
+
+  it('never submits a read-only member', async () => {
+    serve(memberFixture('C1', { status: 'retired' }));
+    renderDetail();
+    fireEvent.submit((await screen.findByLabelText('Name')).closest('form')!);
+    expect(mdmMock).not.toHaveBeenCalledWith('updateMember', expect.anything());
+  });
+
+  it('keeps focus on Retire while the move runs', async () => {
+    serve(memberFixture('C1', { status: 'active' }));
+    mdmMock.mockImplementation((async (name: string) => name === 'setMemberStatus' ? new Promise(() => {}) : name === 'getMember' ? memberFixture('C1', { status: 'active' }) : name === 'getMemberHistory' ? [] : { rows: [], nextCursor: null }) as never);
+    renderDetail();
+    fireEvent.click(await screen.findByRole('button', { name: 'Retire' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retire' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Retire' })).toHaveAttribute('aria-busy', 'true'));
+    expect(screen.getByRole('button', { name: 'Retire' })).toHaveFocus();
+  });
+
   it('sends an unticked Yes/No as false on create', async () => {
     const catalog = catalogFixture();
     catalog.models[0].entities[1].attributes.push({ code: 'vip', name: 'VIP', dataType: 'bool', mandatory: true, defaultValue: null,
