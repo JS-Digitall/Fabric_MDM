@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'vitest';
-import { coerce } from '../../functions/src/mdm/validate.js';
-import type { FieldDef } from '../../functions/src/query.js';
+import type { AttributeDto } from '@rayfin-app/shared';
+import { toField, type EntityMeta } from '../../functions/src/mdm/catalog.js';
+import { coerce, validateValues } from '../../functions/src/mdm/validate.js';
+import { SYSTEM_FIELDS, type FieldDef } from '../../functions/src/query.js';
 
 const f = (x: Partial<FieldDef>): FieldDef => ({ code: 'a', type: 'text', mandatory: false, ...x });
 const errCode = (r: ReturnType<typeof coerce>) => (r.ok ? 'ok' : r.error.code);
@@ -35,5 +37,36 @@ describe('coerce', () => {
     expect(errCode(coerce(f({ type: 'bool' }), 'yes'))).toBe('type');
     expect(errCode(coerce(f({ type: 'reference' }), 5))).toBe('type');
     expect(coerce(f({ type: 'reference' }), 'EMEA')).toEqual({ ok: true, value: 'EMEA' });
+  });
+});
+
+describe('validateValues', () => {
+  const attributes = [
+    { code: 'region', name: 'Region', dataType: 'reference', mandatory: true, defaultValue: null, reference: { modelCode: 'crm', entityCode: 'Region' } },
+    { code: 'segment', name: 'Segment', dataType: 'text', length: 20, mandatory: false, defaultValue: 'SMB', reference: null },
+    { code: 'qty', name: 'Qty', dataType: 'int', mandatory: true, defaultValue: '1', reference: null },
+    { code: 'founded', name: 'Founded', dataType: 'date', mandatory: false, defaultValue: null, reference: null },
+  ].map((a, i) => ({ length: null, precision: null, scale: null, displayOrder: i, displayWidth: null, description: null, ...a })) as AttributeDto[];
+  const meta = {
+    id: '00000000-0000-0000-0000-000000000000', modelCode: 'crm', code: 'Customer', name: 'Customer', description: null,
+    isReference: false, editMode: 'direct', scopeAttrs: [null, null, null], attributes,
+    fields: [...SYSTEM_FIELDS, ...attributes.map(toField)],
+  } as EntityMeta;
+
+  test('defaults are applied on create', () => {
+    expect(validateValues(meta, { region: 'EMEA' }, 'create')).toEqual({ ok: true, values: { region: 'EMEA', segment: 'SMB', qty: 1, founded: null } });
+  });
+  test('a missing mandatory value is required on create; explicit null is required on update', () => {
+    expect(validateValues(meta, {}, 'create')).toEqual({ ok: false, errors: [expect.objectContaining({ field: 'region', code: 'required' })] });
+    expect(validateValues(meta, { qty: null }, 'update')).toEqual({ ok: false, errors: [expect.objectContaining({ field: 'qty', code: 'required' })] });
+    expect(validateValues(meta, { segment: 'X' }, 'update')).toEqual({ ok: true, values: { segment: 'X' } });
+  });
+  test('system fields and unknown fields are invalid as values', () => {
+    const r = validateValues(meta, { region: 'EMEA', status: 'active', nope: 1 }, 'create');
+    expect(r.ok ? [] : r.errors.map((e) => `${e.field}:${e.code}`)).toEqual(['status:invalid', 'nope:invalid']);
+  });
+  test('errors are collected for several bad fields at once', () => {
+    const r = validateValues(meta, { region: 'EMEA', segment: 'x'.repeat(21), qty: 'abc', founded: '2026-13-40' }, 'create');
+    expect(r.ok ? [] : r.errors.map((e) => `${e.field}:${e.code}`)).toEqual(['segment:tooLong', 'qty:type', 'founded:type']);
   });
 });

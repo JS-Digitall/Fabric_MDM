@@ -256,17 +256,18 @@ export async function addColumn(tx: sql.Transaction, model: string, entity: stri
   const table = `${schemaIdent(model)}.${ident(entity)}`;
   const col = ident(f.code);
   const type = columnType(f);
+  if (f.type === 'reference' && !f.reference) throw new Error(`Reference attribute ${f.code} needs a target entity`);
   await tx.request().batch(`ALTER TABLE ${table} ADD ${col} ${type} NULL;`);
-  if (f.type === 'reference') {
-    if (!f.reference) throw new Error(`Reference attribute ${f.code} needs a target entity`);
-    const target = `${schemaIdent(f.reference.modelCode)}.${ident(f.reference.entityCode)}`;
-    await tx.request().batch(`ALTER TABLE ${table} ADD FOREIGN KEY (${col}) REFERENCES ${target} ([code]);`);
-    await tx.request().batch(`CREATE INDEX [IX_${f.code}] ON ${table} (${col});`); // code already passed ident()
-  }
   if (backfill !== undefined && backfill !== null) {
     const bag = new ParamBag();
     const ref = bag.add(f, backfill);
     await bindParams(tx.request(), bag.params).query(`UPDATE ${table} SET ${col} = ${ref} WHERE ${col} IS NULL`);
   }
+  // NOT NULL before FK and index: SQL Server can't ALTER COLUMN a column an index depends on.
   if (f.mandatory) await tx.request().batch(`ALTER TABLE ${table} ALTER COLUMN ${col} ${type} NOT NULL;`);
+  if (f.reference && f.type === 'reference') {
+    const target = `${schemaIdent(f.reference.modelCode)}.${ident(f.reference.entityCode)}`;
+    await tx.request().batch(`ALTER TABLE ${table} ADD FOREIGN KEY (${col}) REFERENCES ${target} ([code]);`);
+    await tx.request().batch(`CREATE INDEX [IX_${f.code}] ON ${table} (${col});`); // code already passed ident()
+  }
 }

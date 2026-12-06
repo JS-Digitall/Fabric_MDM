@@ -100,6 +100,15 @@ describe('query layer against SQL Server', () => {
     await expect(db.request().query(`INSERT INTO [${model}].[E] (code, region) VALUES ('C2', 'NOPE')`)).rejects.toThrow(/FOREIGN KEY/i);
   });
 
+  test('mandatory reference column can be added (NOT NULL before its index and FK)', async () => {
+    const ref = await entityWith([]);
+    const region: FieldDef = { code: 'region', type: 'reference', mandatory: true, reference: { modelCode: ref, entityCode: 'E' } };
+    const model = await entityWith([region]);
+    const col = await (await sqlAdmin()).request().input('t', `${model}.E`)
+      .query(`SELECT is_nullable FROM sys.columns WHERE object_id = OBJECT_ID(@t) AND name = 'region'`);
+    expect(col.recordset[0].is_nullable).toBe(false);
+  });
+
   test('createEntityTable rolls back with its transaction', async () => {
     const model = uniqueCode('q');
     const tx = new sql.Transaction(await sqlAdmin());

@@ -1,7 +1,8 @@
 // Value parsing and validation against metadata. Never truncates or rounds: a value that
 // doesn't fit is an error the caller sees.
-import type { FieldError } from '@rayfin-app/shared';
+import type { FieldError, MemberStatus } from '@rayfin-app/shared';
 import type { FieldDef } from '../query.js';
+import { toField, type EntityMeta } from './catalog.js';
 
 export type Coerced = { ok: true; value: unknown } | { ok: false; error: FieldError };
 
@@ -64,4 +65,40 @@ export function coerce(f: FieldDef, v: unknown): Coerced {
     default:
       return err(f, 'invalid', 'Unknown type');
   }
+}
+
+/** Allowed lifecycle moves (B-06). Retired is final; there is no delete. */
+export const TRANSITIONS: Record<MemberStatus, MemberStatus[]> = {
+  draft: ['active', 'retired'],
+  active: ['inactive', 'blocked', 'retired'],
+  inactive: ['active', 'retired'],
+  blocked: ['active', 'retired'],
+  retired: [],
+};
+
+export type Validated = { ok: true; values: Record<string, unknown> } | { ok: false; errors: FieldError[] };
+
+/**
+ * Checks member attribute values against metadata and collects every error.
+ * create: every attribute gets a value (given, else default, else null); missing mandatory = required.
+ * update: only given attributes; an explicit null on a mandatory attribute = required.
+ */
+export function validateValues(entity: EntityMeta, values: Record<string, unknown>, mode: 'create' | 'update'): Validated {
+  const errors: FieldError[] = [];
+  const out: Record<string, unknown> = {};
+  const byCode = new Map(entity.attributes.map((a) => [a.code, a]));
+  const input = values && typeof values === 'object' ? values : {};
+  for (const k of Object.keys(input)) {
+    if (!byCode.has(k)) errors.push({ field: k, code: 'invalid', message: `${k} is not an attribute of ${entity.code}` });
+  }
+  for (const a of entity.attributes) {
+    const given = Object.hasOwn(input, a.code);
+    if (!given && mode === 'update') continue;
+    const raw = given ? input[a.code] : a.defaultValue;
+    const c = coerce(toField(a), raw === '' && a.dataType !== 'text' ? null : raw);
+    if (!c.ok) { errors.push(c.error); continue; }
+    if (c.value === null && a.mandatory) { errors.push({ field: a.code, code: 'required', message: `${a.name} is required` }); continue; }
+    out[a.code] = c.value;
+  }
+  return errors.length ? { ok: false, errors } : { ok: true, values: out };
 }
