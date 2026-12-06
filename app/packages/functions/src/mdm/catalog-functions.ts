@@ -2,12 +2,13 @@
 import sql from 'mssql';
 import { UserDataFunctions } from '@microsoft/fabric-user-data-functions';
 import type {
-  AttributeDto, CatalogDto, DataType, EntityDto, FieldError, MdmFunctionsSchema, ModelDto, Result, ScopeAttrs,
+  AccessGrant, AttributeDto, CatalogDto, DataType, EntityDto, FieldError, MdmFunctionsSchema, ModelDto, Result, ScopeAttrs,
 } from '@rayfin-app/shared';
 import { getPool, loadCaller, type CallerRoles, type SqlContext } from '../db.js';
 import { addColumn, createEntityTable, ident, RESERVED_ATTRIBUTE_CODES, schemaIdent } from '../query.js';
-import { bestAccess, canCreateModels, callerEmail, fieldPolicy, requireScope, scopeFor } from './authz.js';
-import { loadAll, loadEntity, toField, type EntityMeta } from './catalog.js';
+import { adminReach, bestAccess, canCreateModels, canManage, callerEmail, fieldPolicy, requireScope, scopeFor, type AttributeRule } from './authz.js';
+import { loadAll, loadEntity, loadRules, parseOwners, toField, type EntityMeta } from './catalog.js';
+import { writeLog } from './security-log.js';
 import { coerce } from './validate.js';
 
 type In<K extends keyof MdmFunctionsSchema> = MdmFunctionsSchema[K]['input']['input'];
@@ -17,6 +18,8 @@ const IDENT = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 const NO_SCOPE: ScopeAttrs = [null, null, null];
 const DATA_TYPES = new Set<DataType>(['text', 'int', 'decimal', 'date', 'bool', 'reference']);
 const RESERVED_SCHEMAS = new Set(['mdm', 'dbo', 'sys', 'guest', 'information_schema']);
+const EMAIL = /^[^@\s]+@[^@\s]+$/;
+const MAX_OWNERS = 20;
 
 const ok = <T>(value: T): Result<T> => ({ ok: true, value });
 const fail = <T>(errors: FieldError[]): Result<T> => ({ ok: false, errors });
@@ -51,22 +54,24 @@ function nameError(name: unknown): FieldError | null {
 }
 
 /** Per-caller access hints for each attribute. */
-function withAccess(meta: EntityMeta, caller: CallerRoles): AttributeDto[] {
-  const policy = fieldPolicy(caller, meta, []); // interim: explicit rules arrive with enforcement
+function withAccess(meta: EntityMeta, caller: CallerRoles, rules: AttributeRule[]): AttributeDto[] {
+  const policy = fieldPolicy(caller, meta, rules);
   return meta.attributes.map((a) => ({ ...a, access: bestAccess(policy, a.code), filterable: policy.readEverywhere.has(a.code) }));
 }
 
-function entityDto(meta: EntityMeta, caller: CallerRoles): EntityDto {
+async function entityDto(db: sql.ConnectionPool, meta: EntityMeta, caller: CallerRoles): Promise<EntityDto> {
   const { modelCode, code, scopeAttrs } = meta;
   return {
     code, name: meta.name, description: meta.description, isReference: meta.isReference, editMode: meta.editMode,
     scopeAttrs,
-    attributes: withAccess(meta, caller),
+    attributes: withAccess(meta, caller, await loadRules(db, modelCode, code)),
     canAdmin: scopeFor(caller, modelCode, code, 'admin', scopeAttrs) !== null,
     canWrite: scopeFor(caller, modelCode, code, 'write', scopeAttrs) !== null,
-    owners: [],
+    owners: meta.owners,
   };
 }
+
+const isScopeAttr = (meta: EntityMeta, code: string) => meta.scopeAttrs.some((s) => s !== null && s.toLowerCase() === code.toLowerCase());
 
 const sameModel = (a: string | null, m: string) => a !== null && a.toLowerCase() === m.toLowerCase();
 
@@ -75,18 +80,22 @@ udf.func('getCatalog', async (input: In<'getCatalog'>, ctx: SqlContext): Promise
   const { db, caller } = await begin(ctx);
   const models: ModelDto[] = [];
   for (const m of await loadAll(db)) {
-    const entities = m.entities
+    const entities = await Promise.all(m.entities
       .filter((e) => scopeFor(caller, m.code, e.code, 'read', e.scopeAttrs) !== null)
-      .map((e) => entityDto(e, caller));
+      .map((e) => entityDto(db, e, caller)));
     // A model-wide assignment shows the model even before it has entities.
     const modelWide = caller.assignments.filter((a) => a.entityCode === null && (a.modelCode === null || sameModel(a.modelCode, m.code)));
     if (!entities.length && !modelWide.length) continue;
     models.push({
       code: m.code, name: m.name, description: m.description, entities,
-      canAdmin: modelWide.some((a) => a.role === 'administrator'), owners: [],
+      canAdmin: modelWide.some((a) => a.role === 'administrator'), owners: m.owners,
     });
   }
-  return { caller: { email: caller.email, canCreateModels: canCreateModels(caller), assignments: [] }, models };
+  const assignments: AccessGrant[] = caller.assignments.map((a) => ({
+    id: a.id!, userEmail: caller.email, role: a.role, modelCode: a.modelCode, entityCode: a.entityCode,
+    scopes: [a.scope1, a.scope2, a.scope3], grantedBy: a.grantedBy ?? null, grantedAt: a.grantedAt?.toISOString() ?? null, inherited: false,
+  }));
+  return { caller: { email: caller.email, canCreateModels: canCreateModels(caller), assignments }, models };
 }, []);
 
 udf.func('createModel', async (input: In<'createModel'>, ctx: SqlContext): Promise<Result<ModelDto>> => {
@@ -119,7 +128,7 @@ udf.func('createEntity', async (input: In<'createEntity'>, ctx: SqlContext): Pro
       .query('INSERT INTO mdm.Entity (modelId, code, name, description, isReference, createdBy) VALUES (@mid, @c, @n, @d, @r, @by)');
     await createEntityTable(tx, modelCode, input.code);
   });
-  return ok(entityDto((await loadEntity(db, modelCode, input.code))!, caller));
+  return ok(await entityDto(db, (await loadEntity(db, modelCode, input.code))!, caller));
 }, []);
 
 function attributeErrors(a: In<'addAttribute'>['attribute'], meta: EntityMeta): FieldError[] {
@@ -200,7 +209,7 @@ udf.func('addAttribute', async (input: In<'addAttribute'>, ctx: SqlContext): Pro
     // Only a mandatory attribute backfills existing members; defaults otherwise apply to new members.
     await addColumn(tx, meta.modelCode, meta.code, field, attr.mandatory ? backfill : undefined);
   });
-  return ok(withAccess({ ...meta, attributes: [...meta.attributes, attr] }, caller).find((x) => x.code === attr.code)!);
+  return ok(withAccess({ ...meta, attributes: [...meta.attributes, attr] }, caller, await loadRules(db, meta.modelCode, meta.code)).find((x) => x.code === attr.code)!);
 }, []);
 
 udf.func('updateAttribute', async (input: In<'updateAttribute'>, ctx: SqlContext): Promise<Result<AttributeDto>> => {
@@ -220,12 +229,21 @@ udf.func('updateAttribute', async (input: In<'updateAttribute'>, ctx: SqlContext
   const errors = [nameError(next.name)].filter((e): e is FieldError => !!e);
   if (!Number.isInteger(next.displayOrder) || next.displayOrder < 0) errors.push(fe('displayOrder', 'range', 'Order must be a whole number ≥ 0'));
   if (next.displayWidth !== null && !(Number.isInteger(next.displayWidth) && next.displayWidth >= 1 && next.displayWidth <= 2000)) errors.push(fe('displayWidth', 'range', 'Width must be 1–2000'));
+  if (typeof next.isSensitive !== 'boolean') errors.push(fe('isSensitive', 'invalid', 'Sensitive must be true or false'));
+  // A hidden scope value would still leak through scope errors, so scope dimensions stay readable.
+  else if (next.isSensitive && isScopeAttr(meta, current.code)) errors.push(fe('isSensitive', 'invalid', 'A scope dimension cannot be sensitive'));
   if (errors.length) return fail(errors);
-  await db.request().input('eid', sql.UniqueIdentifier, meta.id).input('c', sql.NVarChar(64), current.code)
-    .input('n', sql.NVarChar(200), next.name).input('d', sql.NVarChar(2000), next.description)
-    .input('o', sql.Int, next.displayOrder).input('w', sql.Int, next.displayWidth).input('sens', sql.Bit, next.isSensitive)
-    .query('UPDATE mdm.Attribute SET name = @n, description = @d, displayOrder = @o, displayWidth = @w, isSensitive = @sens WHERE entityId = @eid AND code = @c');
-  return ok(withAccess({ ...meta, attributes: meta.attributes.map((x) => (x === current ? next : x)) }, caller).find((x) => x.code === next.code)!);
+  await inTx(db, async (tx) => {
+    await tx.request().input('eid', sql.UniqueIdentifier, meta.id).input('c', sql.NVarChar(64), current.code)
+      .input('n', sql.NVarChar(200), next.name).input('d', sql.NVarChar(2000), next.description)
+      .input('o', sql.Int, next.displayOrder).input('w', sql.Int, next.displayWidth).input('sens', sql.Bit, next.isSensitive)
+      .query('UPDATE mdm.Attribute SET name = @n, description = @d, displayOrder = @o, displayWidth = @w, isSensitive = @sens WHERE entityId = @eid AND code = @c');
+    if (next.isSensitive !== current.isSensitive) {
+      await writeLog(tx, { byEmail: caller.email, action: 'fieldAccess', modelCode: meta.modelCode, entityCode: meta.code,
+        before: { attributeCode: current.code, isSensitive: current.isSensitive }, after: { attributeCode: current.code, isSensitive: next.isSensitive } });
+    }
+  });
+  return ok(withAccess({ ...meta, attributes: meta.attributes.map((x) => (x === current ? next : x)) }, caller, await loadRules(db, meta.modelCode, meta.code)).find((x) => x.code === next.code)!);
 }, []);
 
 udf.func('setScopeAttrs', async (input: In<'setScopeAttrs'>, ctx: SqlContext): Promise<Result<EntityDto>> => {
@@ -238,6 +256,7 @@ udf.func('setScopeAttrs', async (input: In<'setScopeAttrs'>, ctx: SqlContext): P
   if (!resolved || resolved.some((a) => a === undefined)) {
     return fail([fe('scopeAttrs', 'invalid', 'Each scope dimension must be a reference attribute of this entity')]);
   }
+  if (resolved.some((a) => a?.isSensitive)) return fail([fe('scopeAttrs', 'invalid', 'A sensitive attribute cannot be a scope dimension')]);
   const codes = resolved.map((a) => a?.code ?? null) as ScopeAttrs;
   const table = `${schemaIdent(meta.modelCode)}.${ident(meta.code)}`;
   await inTx(db, async (tx) => {
@@ -247,5 +266,35 @@ udf.func('setScopeAttrs', async (input: In<'setScopeAttrs'>, ctx: SqlContext): P
     const set = codes.map((c, i) => `[scope${i + 1}] = ${c === null ? 'NULL' : ident(c)}`).join(', ');
     await tx.request().query(`UPDATE ${table} SET ${set}`);
   });
-  return ok(entityDto((await loadEntity(db, meta.modelCode, meta.code))!, caller));
+  return ok(await entityDto(db, (await loadEntity(db, meta.modelCode, meta.code))!, caller));
+}, []);
+
+udf.func('setOwners', async (input: In<'setOwners'>, ctx: SqlContext): Promise<Result<string[]>> => {
+  const { db, caller } = await begin(ctx);
+  const entityCode = input.entityCode === null ? null : String(input.entityCode);
+  if (!canManage(adminReach(caller), String(input.modelCode), entityCode)) {
+    throw new Error(`Forbidden: admin on ${input.modelCode}${entityCode === null ? '' : `.${entityCode}`}`);
+  }
+  const raw: unknown[] = Array.isArray(input.owners) ? input.owners : [null];
+  const emails = raw.map((x) => (typeof x === 'string' ? x.trim().toLowerCase() : ''));
+  const owners = [...new Set(emails)];
+  if (emails.some((x) => !EMAIL.test(x) || x.length > 254)) return fail([fe('owners', 'invalid', 'Each owner must be an email address')]);
+  if (owners.length > MAX_OWNERS || owners.join(';').length > 1000) return fail([fe('owners', 'invalid', `At most ${MAX_OWNERS} owners`)]);
+  const target = entityCode === null
+    ? 'FROM mdm.Model m WHERE m.code = @m'
+    : 'FROM mdm.Entity t JOIN mdm.Model m ON m.id = t.modelId WHERE m.code = @m AND t.code = @e';
+  const col = entityCode === null ? 'm' : 't';
+  return inTx(db, async (tx) => {
+    const cur = await tx.request().input('m', sql.NVarChar(64), input.modelCode).input('e', sql.NVarChar(64), entityCode)
+      .query<{ modelCode: string; entityCode: string | null; owners: string | null }>(
+        `SELECT m.code AS modelCode, ${entityCode === null ? 'NULL' : 't.code'} AS entityCode, ${col}.owners ${target}`);
+    const row = cur.recordset[0];
+    if (!row) return fail<string[]>([fe(entityCode === null ? 'modelCode' : 'entityCode', 'invalid', 'Does not exist')]);
+    await tx.request().input('m', sql.NVarChar(64), input.modelCode).input('e', sql.NVarChar(64), entityCode)
+      .input('o', sql.NVarChar(1000), owners.length ? owners.join(';') : null)
+      .query(`UPDATE ${col} SET owners = @o ${target}`);
+    await writeLog(tx, { byEmail: caller.email, action: 'owners', modelCode: row.modelCode, entityCode: row.entityCode,
+      before: parseOwners(row.owners), after: owners });
+    return ok(owners);
+  });
 }, []);

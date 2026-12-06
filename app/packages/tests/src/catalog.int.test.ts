@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, test } from 'vitest';
 import { signInAs, type TestClient } from './client.js';
 import { grant, uniqueCode } from './db.js';
 import { sqlAdmin } from './sql.js';
+import sql from 'mssql';
 
 let admin: TestClient;
 let steward: TestClient;
@@ -33,7 +34,7 @@ describe('metadata functions', () => {
     await admin.functions.addAttribute.invoke({ input: { modelCode: m, entityCode: 'Customer', attribute: attr({ code: 'segment', dataType: 'text', length: 20, displayOrder: 2 }) } });
     await admin.functions.addAttribute.invoke({ input: { modelCode: m, entityCode: 'Customer', attribute: attr({ code: 'revenue', dataType: 'decimal', precision: 18, scale: 2, displayOrder: 1 }) } });
     const cat = await admin.functions.getCatalog.invoke({ input: {} });
-    expect(cat.caller).toEqual({ email: 'admin@example.com', canCreateModels: true, assignments: [] });
+    expect(cat.caller).toMatchObject({ email: 'admin@example.com', canCreateModels: true });
     const e = cat.models.find((x) => x.code === m)!.entities.find((x) => x.code === 'Customer')!;
     expect(e.attributes.map((a) => a.code)).toEqual(['revenue', 'segment']);
     expect(e).toMatchObject({ canAdmin: true, canWrite: true, editMode: 'direct', scopeAttrs: [null, null, null] });
@@ -149,5 +150,92 @@ describe('metadata functions', () => {
     await admin.functions.addAttribute.invoke({ input: { modelCode: m, entityCode: 'Customer', attribute: attr({ code: 'segment', dataType: 'text', length: 20 }) } });
     const r = await admin.functions.updateAttribute.invoke({ input: { modelCode: m, entityCode: 'Customer', code: 'segment', name: 'Segment', displayWidth: 140 } });
     expect(r.ok && r.value).toMatchObject({ code: 'segment', name: 'Segment', displayWidth: 140, length: 20 });
+  });
+
+  test('marking an attribute sensitive hides existing values and history', async () => {
+    const m = await model();
+    await admin.functions.addAttribute.invoke({ input: { modelCode: m, entityCode: 'Customer', attribute: attr({ code: 'note', dataType: 'text', length: 50 }) } });
+    await grant('reader@example.com', 'readonly', { model: m });
+    const reader = await signInAs('reader@example.com');
+    const key = { modelCode: m, entityCode: 'Customer', code: 'C1' };
+    expect((await admin.functions.createMember.invoke({ input: { ...key, name: null, values: { note: 'hello' } } })).ok).toBe(true);
+    expect((await reader.functions.getMember.invoke({ input: key }))?.values.note).toBe('hello');
+    const r = await admin.functions.updateAttribute.invoke({ input: { modelCode: m, entityCode: 'Customer', code: 'note', isSensitive: true } });
+    expect(r.ok && r.value.isSensitive).toBe(true);
+    const member = (await reader.functions.getMember.invoke({ input: key }))!;
+    expect(member.values).not.toHaveProperty('note');
+    expect(member.masked).toContain('note');
+    const history = await reader.functions.getMemberHistory.invoke({ input: key });
+    expect(history.length).toBeGreaterThan(0);
+    for (const h of history) { expect(h.values).not.toHaveProperty('note'); expect(h.masked).toContain('note'); }
+    const log = await (await sqlAdmin()).request().input('m', sql.NVarChar(64), m)
+      .query(`SELECT byEmail, [before], [after] FROM mdm.SecurityLog WHERE modelCode = @m AND action = 'fieldAccess'`);
+    expect(log.recordset.map((x) => ({ by: x.byEmail, before: JSON.parse(x.before), after: JSON.parse(x.after) }))).toEqual([
+      { by: 'admin@example.com', before: { attributeCode: 'note', isSensitive: false }, after: { attributeCode: 'note', isSensitive: true } },
+    ]);
+  });
+
+  test('a scope attribute cannot be sensitive', async () => {
+    const m = await model('Region', true);
+    await admin.functions.createEntity.invoke({ input: { modelCode: m, code: 'Customer', name: 'Customer', isReference: false } });
+    const ref = (code: string, isSensitive: boolean) => admin.functions.addAttribute.invoke({ input: { modelCode: m, entityCode: 'Customer',
+      attribute: attr({ code, dataType: 'reference', isSensitive, reference: { modelCode: m, entityCode: 'Region' } }) } });
+    expect((await ref('region', false)).ok).toBe(true);
+    expect((await ref('partner', true)).ok).toBe(true);
+    expect((await admin.functions.setScopeAttrs.invoke({ input: { modelCode: m, entityCode: 'Customer', scopeAttrs: ['region', null, null] } })).ok).toBe(true);
+    expect(errorsOf(await admin.functions.updateAttribute.invoke({ input: { modelCode: m, entityCode: 'Customer', code: 'region', isSensitive: true } })))
+      .toEqual(['isSensitive:invalid']);
+    expect(errorsOf(await admin.functions.setScopeAttrs.invoke({ input: { modelCode: m, entityCode: 'Customer', scopeAttrs: ['region', 'partner', null] } })))
+      .toEqual(['scopeAttrs:invalid']);
+  });
+
+  test('catalog reports access per attribute', async () => {
+    const m = await model();
+    await admin.functions.addAttribute.invoke({ input: { modelCode: m, entityCode: 'Customer', attribute: attr({ code: 'salary', dataType: 'int', isSensitive: true }) } });
+    await admin.functions.addAttribute.invoke({ input: { modelCode: m, entityCode: 'Customer', attribute: attr({ code: 'note', dataType: 'text', length: 50 }) } });
+    await grant('reader2@example.com', 'readonly', { model: m });
+    await grant('salarysteward@example.com', 'steward', { model: m });
+    await (await sqlAdmin()).request().input('m', sql.NVarChar(64), m)
+      .query(`INSERT INTO mdm.AttributePermission (attributeId, role, access)
+              SELECT a.id, 'steward', 'write' FROM mdm.Attribute a JOIN mdm.Entity e ON e.id = a.entityId
+              JOIN mdm.Model mo ON mo.id = e.modelId WHERE mo.code = @m AND a.code = 'salary'`);
+    const access = async (c: TestClient) => Object.fromEntries((await c.functions.getCatalog.invoke({ input: {} }))
+      .models.find((x) => x.code === m)!.entities[0].attributes.map((a) => [a.code, a.access]));
+    expect(await access(await signInAs('reader2@example.com'))).toEqual({ salary: 'none', note: 'read' });
+    expect(await access(await signInAs('salarysteward@example.com'))).toEqual({ salary: 'write', note: 'write' });
+  });
+
+  test('owners are validated and logged', async () => {
+    const m = await model();
+    const set = (c: TestClient, entityCode: string | null, owners: string[]) => c.functions.setOwners.invoke({ input: { modelCode: m, entityCode, owners } });
+    expect(errorsOf(await set(admin, null, [' Anna@Contoso.com ', 'bad']))).toEqual(['owners:invalid']);
+    expect(errorsOf(await set(admin, null, Array.from({ length: 21 }, (_, i) => `u${i}@example.com`)))).toEqual(['owners:invalid']);
+    const r = await set(admin, null, [' Anna@Contoso.com ', 'anna@contoso.com', 'Ben@Contoso.com']);
+    expect(r.ok && r.value).toEqual(['anna@contoso.com', 'ben@contoso.com']);
+    expect((await set(admin, 'Customer', ['Cara@Contoso.com'])).ok).toBe(true);
+    const cat = (await admin.functions.getCatalog.invoke({ input: {} })).models.find((x) => x.code === m)!;
+    expect(cat.owners).toEqual(['anna@contoso.com', 'ben@contoso.com']);
+    expect(cat.entities[0].owners).toEqual(['cara@contoso.com']);
+    await grant('ownersteward@example.com', 'steward', { model: m });
+    await expect(set(await signInAs('ownersteward@example.com'), null, [])).rejects.toThrow(/Forbidden/);
+    const log = await (await sqlAdmin()).request().input('m', sql.NVarChar(64), m)
+      .query(`SELECT entityCode, [before], [after] FROM mdm.SecurityLog WHERE modelCode = @m AND action = 'owners' ORDER BY id`);
+    expect(log.recordset.map((x) => [x.entityCode, JSON.parse(x.before), JSON.parse(x.after)])).toEqual([
+      [null, [], ['anna@contoso.com', 'ben@contoso.com']],
+      ['Customer', [], ['cara@contoso.com']],
+    ]);
+  });
+
+  test("catalog lists the caller's own assignments", async () => {
+    const m = await model();
+    await grant('mine@example.com', 'steward', { model: m, entity: 'Customer', scope1: 'EMEA', grantedBy: 'admin@example.com' });
+    await grant('other@example.com', 'readonly', { model: m });
+    const cat = await (await signInAs('mine@example.com')).functions.getCatalog.invoke({ input: {} });
+    expect(cat.caller.assignments).toEqual([expect.objectContaining({
+      userEmail: 'mine@example.com', role: 'steward', modelCode: m, entityCode: 'Customer', scopes: ['EMEA', null, null],
+      grantedBy: 'admin@example.com', inherited: false,
+    })]);
+    expect(typeof cat.caller.assignments[0].id).toBe('string');
+    expect(typeof cat.caller.assignments[0].grantedAt).toBe('string');
   });
 });

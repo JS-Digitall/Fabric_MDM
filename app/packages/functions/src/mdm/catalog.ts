@@ -4,7 +4,7 @@ import type { AttributeDto, DataType, EntityDto, ScopeAttrs } from '@rayfin-app/
 import type { AttributeRule } from './authz.js';
 import { SYSTEM_FIELDS, type FieldDef } from '../query.js';
 
-export interface EntityMeta extends Omit<EntityDto, 'canAdmin' | 'canWrite' | 'owners'> {
+export interface EntityMeta extends Omit<EntityDto, 'canAdmin' | 'canWrite'> {
   id: string;
   modelCode: string;
   /** System fields followed by attributes in display order. */
@@ -21,6 +21,7 @@ interface AttrRow {
 interface EntityRow {
   id: string; modelCode: string; code: string; name: string; description: string | null; isReference: boolean;
   editMode: 'direct' | 'approval'; scopeAttr1: string | null; scopeAttr2: string | null; scopeAttr3: string | null;
+  owners: string | null;
 }
 
 const ATTR_SELECT = `
@@ -32,8 +33,11 @@ const ATTR_SELECT = `
 
 const ENTITY_SELECT = `
   SELECT e.id, m.code AS modelCode, e.code, e.name, e.description, e.isReference, e.editMode,
-         e.scopeAttr1, e.scopeAttr2, e.scopeAttr3
+         e.scopeAttr1, e.scopeAttr2, e.scopeAttr3, e.owners
   FROM mdm.Entity e JOIN mdm.Model m ON m.id = e.modelId`;
+
+/** mdm.Model/Entity.owners: normalized emails joined with ';'. */
+export const parseOwners = (s: string | null): string[] => (s ? s.split(';') : []);
 
 export function toAttributeDto(r: AttrRow): AttributeDto {
   return {
@@ -53,7 +57,7 @@ function toMeta(e: EntityRow, attrs: AttributeDto[]): EntityMeta {
   return {
     id: e.id, modelCode: e.modelCode, code: e.code, name: e.name, description: e.description, isReference: e.isReference,
     editMode: e.editMode, scopeAttrs: [e.scopeAttr1, e.scopeAttr2, e.scopeAttr3] as ScopeAttrs,
-    attributes: sorted, fields: [...SYSTEM_FIELDS, ...sorted.map(toField)],
+    attributes: sorted, owners: parseOwners(e.owners), fields: [...SYSTEM_FIELDS, ...sorted.map(toField)],
   };
 }
 
@@ -78,18 +82,19 @@ export async function loadRules(db: sql.ConnectionPool | sql.Transaction, modelC
   return r.recordset;
 }
 
-export interface CatalogModel { code: string; name: string; description: string | null; entities: EntityMeta[] }
+export interface CatalogModel { code: string; name: string; description: string | null; owners: string[]; entities: EntityMeta[] }
 
 /** Everything; small by nature (metadata, not members). getCatalog filters by access. */
 export async function loadAll(db: sql.ConnectionPool): Promise<CatalogModel[]> {
-  const models = (await db.request().query<{ code: string; name: string; description: string | null }>(
-    'SELECT code, name, description FROM mdm.Model ORDER BY name, code')).recordset;
+  const models = (await db.request().query<{ code: string; name: string; description: string | null; owners: string | null }>(
+    'SELECT code, name, description, owners FROM mdm.Model ORDER BY name, code')).recordset;
   const entities = (await db.request().query<EntityRow>(`${ENTITY_SELECT} ORDER BY e.name, e.code`)).recordset;
   const attrs = (await db.request().query<AttrRow>(ATTR_SELECT)).recordset;
   const byEntity = new Map<string, AttributeDto[]>();
   for (const a of attrs) byEntity.set(a.entityId, [...(byEntity.get(a.entityId) ?? []), toAttributeDto(a)]);
   return models.map((m) => ({
     ...m,
+    owners: parseOwners(m.owners),
     entities: entities.filter((e) => e.modelCode === m.code).map((e) => toMeta(e, byEntity.get(e.id) ?? [])),
   }));
 }

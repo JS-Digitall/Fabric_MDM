@@ -40,6 +40,10 @@ export interface Assignment {
   scope1: string | null;
   scope2: string | null;
   scope3: string | null;
+  // Loaded by loadCaller for getCatalog's "my assignments"; authz ignores them.
+  id?: string;
+  grantedBy?: string | null;
+  grantedAt?: Date | null;
 }
 
 export interface CallerRoles {
@@ -51,7 +55,7 @@ export interface CallerRoles {
 export async function loadCaller(db: sql.ConnectionPool, email: string): Promise<CallerRoles> {
   const normalized = email.trim().toLowerCase(); // userEmail is stored normalized (CHECK), so the index applies
   const r = await db.request().input('email', sql.NVarChar(254), normalized)
-    .query<Assignment>(`SELECT role, modelCode, entityCode, scope1, scope2, scope3
+    .query<Assignment>(`SELECT id, role, modelCode, entityCode, scope1, scope2, scope3, grantedBy, grantedAt
                         FROM mdm.RoleAssignment WHERE userEmail = @email`);
   return { email: normalized, assignments: r.recordset };
 }
