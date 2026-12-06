@@ -13,10 +13,12 @@ All development runs against **rayfin-local**, a local Rayfin backend on SQLite.
 ## Local MDM database (SQL Server)
 MDM records live in a SQL Server database that only the Functions reach.
 1. Install **SQL Server 2025 Developer** from https://www.microsoft.com/sql-server/sql-server-downloads (Basic install, default instance, Azure Extension off). The winget 2022 package's installer is retired.
-2. As sysadmin (Windows auth): create DB `mdm_dev` and a SQL login `mdm_app` (db_owner for now), and set `LoginMode=2` plus TCP 1433 via `xp_instance_regwrite`.
+2. As sysadmin (Windows auth): create DB `mdm_dev`, a SQL login `mdm_app` (the app; `db:migrate` takes away db_owner and grants only what it needs) and a SQL login `mdm_owner` (db_owner on `mdm_dev`; migrations and tests only), and set `LoginMode=2` plus TCP 1433 via `xp_instance_regwrite`.
 3. Restart the service elevated: `Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile -Command Restart-Service MSSQLSERVER'`.
-4. Put the connection string in `app/packages/tests/.env.local` (git-ignored):
+4. Put both connection strings in `app/packages/tests/.env.local` (git-ignored), app login on the first line:
    `MDM_SQL_CONNECTION=Server=localhost,1433;Database=mdm_dev;User Id=mdm_app;Password=...;Encrypt=true;TrustServerCertificate=true`
+   `MDM_SQL_ADMIN_CONNECTION=Server=localhost,1433;Database=mdm_dev;User Id=mdm_owner;Password=...;Encrypt=true;TrustServerCertificate=true`
+   The Functions (`serve`) only ever get `MDM_SQL_CONNECTION`. `MDM_SQL_ADMIN_CONNECTION` is for `db:migrate` and the tests.
 
 ## Run
 ```powershell
@@ -34,7 +36,8 @@ rayfin-local serve --reset          # clean auth DB; backend :7171, frontend :51
 cd app
 npm run db:migrate -- --grant admin@example.com:administrator --grant steward@example.com:steward
 ```
-- Applies the `mdm` schema migrations (prints the applied versions, or "Schema up to date").
+- Applies the `mdm` schema migrations (prints the applied versions, or "Schema up to date") over `MDM_SQL_ADMIN_CONNECTION`.
+- Then `--app-user mdm_app` (passed by the script) applies the least-privilege grants: `mdm_app` leaves db_owner, gets `CREATE SCHEMA`/`CREATE TABLE`, read/write on the `mdm` tables, and only `SELECT, INSERT` on `mdm.SecurityLog` (append-only). Model schemas it creates are its own.
 - `--grant email:role[:model[:entity]]` adds a role assignment. Roles: `administrator`, `steward`, `requestor`, `approver`, `readonly`. Without model/entity the grant covers everything.
 - A user with no role sees nothing. Sign in (see `--sign-in-as`) as a granted email.
 

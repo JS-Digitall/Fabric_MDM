@@ -10,7 +10,7 @@ const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '.', '(local)']);
  */
 export async function resetDb(): Promise<void> {
   const db = await sqlAdmin();
-  const server = (/(?:^|;)\s*(?:server|data source)\s*=\s*(?:tcp:)?([^;,\\]+)/i.exec(process.env.MDM_SQL_CONNECTION ?? '')?.[1] ?? '').trim().toLowerCase();
+  const server = (/(?:^|;)\s*(?:server|data source)\s*=\s*(?:tcp:)?([^;,\\]+)/i.exec(process.env.MDM_SQL_ADMIN_CONNECTION ?? '')?.[1] ?? '').trim().toLowerCase();
   const name = (await db.request().query<{ n: string }>('SELECT DB_NAME() AS n')).recordset[0].n;
   if (!LOCAL_HOSTS.has(server) || !/_(dev|test)$/i.test(name)) {
     throw new Error(`Refusing to reset database ${name} on ${server}: only localhost *_dev / *_test databases`);
@@ -30,7 +30,7 @@ export async function resetDb(): Promise<void> {
     EXEC sp_executesql @s;`);
 }
 
-export interface GrantOptions { model?: string; entity?: string; scope1?: string; scope2?: string; scope3?: string }
+export interface GrantOptions { model?: string; entity?: string; scope1?: string; scope2?: string; scope3?: string; grantedBy?: string }
 
 /** Inserts a role assignment directly (the role-assignment UI arrives in phase 2). */
 export async function grant(email: string, role: Role, o: GrantOptions = {}): Promise<void> {
@@ -39,8 +39,9 @@ export async function grant(email: string, role: Role, o: GrantOptions = {}): Pr
     .input('m', sql.NVarChar(64), o.model ?? null).input('n', sql.NVarChar(64), o.entity ?? null)
     .input('s1', sql.NVarChar(100), o.scope1 ?? null).input('s2', sql.NVarChar(100), o.scope2 ?? null)
     .input('s3', sql.NVarChar(100), o.scope3 ?? null)
-    .query(`INSERT INTO mdm.RoleAssignment (userEmail, role, modelCode, entityCode, scope1, scope2, scope3)
-            VALUES (@e, @r, @m, @n, @s1, @s2, @s3)`);
+    .input('g', sql.NVarChar(254), o.grantedBy?.trim().toLowerCase() ?? null)
+    .query(`INSERT INTO mdm.RoleAssignment (userEmail, role, modelCode, entityCode, scope1, scope2, scope3, grantedBy, grantedAt)
+            VALUES (@e, @r, @m, @n, @s1, @s2, @s3, @g, CASE WHEN @g IS NULL THEN NULL ELSE SYSUTCDATETIME() END)`);
 }
 
 let counter = 0;

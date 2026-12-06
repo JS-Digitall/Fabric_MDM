@@ -1,7 +1,8 @@
+import { applyAppGrants } from '../../functions/src/app-grants.js';
 import { migrate } from '../../functions/src/migrate.js';
 import { API_URL } from './config.js';
 import { resetDb } from './db.js';
-import { sqlAdmin } from './sql.js';
+import { APP_USER, sqlAdmin } from './sql.js';
 
 async function backendReachable(): Promise<boolean> {
   try {
@@ -22,5 +23,6 @@ export default async function setup(): Promise<() => Promise<void>> {
   }
   await resetDb();
   await migrate(await sqlAdmin());
+  await applyAppGrants(await sqlAdmin(), APP_USER);
   return async () => { await (await sqlAdmin()).close(); };
 }

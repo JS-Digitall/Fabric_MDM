@@ -69,4 +69,25 @@ export const MIGRATIONS: Migration[] = [
          CONSTRAINT UQ_MemberHistory_version UNIQUE (modelCode, entityCode, memberCode, version))`,
     ],
   },
+  {
+    version: 2,
+    batches: [
+      `CREATE TABLE mdm.AttributePermission (
+         id uniqueidentifier NOT NULL DEFAULT NEWSEQUENTIALID() PRIMARY KEY,
+         attributeId uniqueidentifier NOT NULL REFERENCES mdm.Attribute(id) ON DELETE CASCADE,
+         role nvarchar(20) NOT NULL CHECK (role IN ('administrator','steward','requestor','approver','readonly')),
+         access nvarchar(5) NOT NULL CHECK (access IN ('none','read','write')),
+         CONSTRAINT UQ_AttributePermission_attribute_role UNIQUE (attributeId, role))`,
+      `CREATE TABLE mdm.SecurityLog (
+         id bigint IDENTITY(1,1) NOT NULL PRIMARY KEY,
+         at datetime2(3) NOT NULL DEFAULT SYSUTCDATETIME(),
+         byEmail nvarchar(254) NOT NULL,
+         action nvarchar(12) NOT NULL CHECK (action IN ('grant','update','revoke','fieldAccess','owners')),
+         modelCode nvarchar(64) NULL, entityCode nvarchar(64) NULL,
+         [before] nvarchar(max) NULL,
+         [after] nvarchar(max) NULL)`,
+      `CREATE INDEX IX_SecurityLog_model ON mdm.SecurityLog (modelCode, id DESC)`,
+      `ALTER TABLE mdm.RoleAssignment ADD grantedBy nvarchar(254) NULL, grantedAt datetime2(3) NULL`,
+    ],
+  },
 ];

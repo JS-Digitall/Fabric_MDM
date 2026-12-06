@@ -244,7 +244,11 @@ export async function createEntityTable(tx: sql.Transaction, model: string, enti
   const schema = schemaIdent(model);
   const table = `${schema}.${ident(entity)}`;
   await tx.request().input('s', sql.NVarChar(128), model)
-    .query(`IF SCHEMA_ID(@s) IS NULL EXEC(N'CREATE SCHEMA ${schema}')`);
+    // Owned by the executing (app) user, so it can create and alter its tables without db_owner.
+    .query(`IF SCHEMA_ID(@s) IS NULL BEGIN
+              DECLARE @q nvarchar(max) = N'CREATE SCHEMA ${schema} AUTHORIZATION ' + QUOTENAME(USER_NAME());
+              EXEC(@q);
+            END`);
   await tx.request().batch(`CREATE TABLE ${table} (${SYSTEM_COLUMNS_DDL});`);
   await tx.request().batch(`CREATE INDEX [IX_status] ON ${table} ([status]);`);
 }
