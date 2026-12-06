@@ -1,0 +1,53 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { axe } from 'vitest-axe';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { mdm } from '@/lib/mdm';
+import { AttributeForm } from './AttributeForm';
+import { catalogFixture } from './fixtures';
+
+vi.mock('@/lib/mdm', () => ({ mdm: vi.fn() }));
+const mdmMock = vi.mocked(mdm);
+const renderForm = () => render(<AttributeForm catalog={catalogFixture()} modelCode="crm" entityCode="Customer" onAdded={vi.fn()} />);
+
+describe('AttributeForm', () => {
+  beforeEach(() => mdmMock.mockReset());
+
+  it('shows precision and scale for decimals', async () => {
+    const { container } = renderForm();
+    expect(screen.queryByLabelText('Precision')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'decimal' } });
+    expect(screen.getByLabelText('Precision')).toBeVisible();
+    expect(screen.getByLabelText('Scale')).toBeVisible();
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it('lists catalog entities as reference targets', async () => {
+    renderForm();
+    fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'reference' } });
+    const target = screen.getByLabelText('Target entity');
+    expect([...target.querySelectorAll('option')].map((o) => o.textContent)).toEqual(expect.arrayContaining(['CRM › Region', 'CRM › Customer']));
+  });
+
+  it('surfaces the server error for a mandatory attribute without default', async () => {
+    mdmMock.mockResolvedValue({ ok: false, errors: [{ field: 'defaultValue', code: 'required', message: 'Existing members need a value' }] });
+    renderForm();
+    fireEvent.change(screen.getByLabelText('Code'), { target: { value: 'qty' } });
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Quantity' } });
+    fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'int' } });
+    fireEvent.click(screen.getByLabelText('Mandatory'));
+    fireEvent.click(screen.getByRole('button', { name: /add attribute/i }));
+    expect(mdmMock).toHaveBeenCalledWith('addAttribute', expect.objectContaining({
+      modelCode: 'crm', entityCode: 'Customer', attribute: expect.objectContaining({ code: 'qty', dataType: 'int', mandatory: true, defaultValue: null }),
+    }));
+    expect(await screen.findByLabelText('Default value')).toHaveAccessibleDescription('Existing members need a value');
+  });
+
+  it('sends no reference target until one is chosen', () => {
+    mdmMock.mockResolvedValue({ ok: false, errors: [{ field: 'reference', code: 'reference', message: 'Choose an existing entity to reference' }] });
+    renderForm();
+    fireEvent.change(screen.getByLabelText('Code'), { target: { value: 'parent' } });
+    fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'reference' } });
+    fireEvent.click(screen.getByRole('button', { name: /add attribute/i }));
+    expect(mdmMock).toHaveBeenCalledWith('addAttribute', expect.objectContaining({ attribute: expect.objectContaining({ reference: null }) }));
+  });
+});

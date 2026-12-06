@@ -1,0 +1,83 @@
+// Loads model/entity/attribute metadata from the mdm schema.
+import sql from 'mssql';
+import type { AttributeDto, DataType, EntityDto, ScopeAttrs } from '@rayfin-app/shared';
+import { SYSTEM_FIELDS, type FieldDef } from '../query.js';
+
+export interface EntityMeta extends Omit<EntityDto, 'canAdmin' | 'canWrite'> {
+  id: string;
+  modelCode: string;
+  /** System fields followed by attributes in display order. */
+  fields: FieldDef[];
+}
+
+interface AttrRow {
+  entityId: string; code: string; name: string; description: string | null; dataType: DataType;
+  length: number | null; precision: number | null; scale: number | null; mandatory: boolean;
+  defaultValue: string | null; displayOrder: number; displayWidth: number | null;
+  refModel: string | null; refEntity: string | null;
+}
+
+interface EntityRow {
+  id: string; modelCode: string; code: string; name: string; description: string | null; isReference: boolean;
+  editMode: 'direct' | 'approval'; scopeAttr1: string | null; scopeAttr2: string | null; scopeAttr3: string | null;
+}
+
+const ATTR_SELECT = `
+  SELECT a.entityId, a.code, a.name, a.description, a.dataType, a.length, a.precision, a.scale, a.mandatory,
+         a.defaultValue, a.displayOrder, a.displayWidth, rm.code AS refModel, re.code AS refEntity
+  FROM mdm.Attribute a
+  LEFT JOIN mdm.Entity re ON re.id = a.referenceEntityId
+  LEFT JOIN mdm.Model rm ON rm.id = re.modelId`;
+
+const ENTITY_SELECT = `
+  SELECT e.id, m.code AS modelCode, e.code, e.name, e.description, e.isReference, e.editMode,
+         e.scopeAttr1, e.scopeAttr2, e.scopeAttr3
+  FROM mdm.Entity e JOIN mdm.Model m ON m.id = e.modelId`;
+
+export function toAttributeDto(r: AttrRow): AttributeDto {
+  return {
+    code: r.code, name: r.name, dataType: r.dataType, length: r.length, precision: r.precision, scale: r.scale,
+    mandatory: r.mandatory, defaultValue: r.defaultValue, displayOrder: r.displayOrder, displayWidth: r.displayWidth,
+    description: r.description, reference: r.refModel && r.refEntity ? { modelCode: r.refModel, entityCode: r.refEntity } : null,
+  };
+}
+
+export function toField(a: AttributeDto): FieldDef {
+  return { code: a.code, type: a.dataType, length: a.length, precision: a.precision, scale: a.scale, mandatory: a.mandatory, reference: a.reference };
+}
+
+function toMeta(e: EntityRow, attrs: AttributeDto[]): EntityMeta {
+  const sorted = [...attrs].sort((a, b) => a.displayOrder - b.displayOrder || a.code.localeCompare(b.code));
+  return {
+    id: e.id, modelCode: e.modelCode, code: e.code, name: e.name, description: e.description, isReference: e.isReference,
+    editMode: e.editMode, scopeAttrs: [e.scopeAttr1, e.scopeAttr2, e.scopeAttr3] as ScopeAttrs,
+    attributes: sorted, fields: [...SYSTEM_FIELDS, ...sorted.map(toField)],
+  };
+}
+
+/** One entity's metadata (codes matched case-insensitively by the DB collation), or null. */
+export async function loadEntity(db: sql.ConnectionPool | sql.Transaction, model: string, entity: string): Promise<EntityMeta | null> {
+  const rq = () => db.request();
+  const e = await rq().input('m', sql.NVarChar(64), model).input('e', sql.NVarChar(64), entity)
+    .query<EntityRow>(`${ENTITY_SELECT} WHERE m.code = @m AND e.code = @e`);
+  const row = e.recordset[0];
+  if (!row) return null;
+  const a = await rq().input('id', sql.UniqueIdentifier, row.id).query<AttrRow>(`${ATTR_SELECT} WHERE a.entityId = @id`);
+  return toMeta(row, a.recordset.map(toAttributeDto));
+}
+
+export interface CatalogModel { code: string; name: string; description: string | null; entities: EntityMeta[] }
+
+/** Everything; small by nature (metadata, not members). getCatalog filters by access. */
+export async function loadAll(db: sql.ConnectionPool): Promise<CatalogModel[]> {
+  const models = (await db.request().query<{ code: string; name: string; description: string | null }>(
+    'SELECT code, name, description FROM mdm.Model ORDER BY name, code')).recordset;
+  const entities = (await db.request().query<EntityRow>(`${ENTITY_SELECT} ORDER BY e.name, e.code`)).recordset;
+  const attrs = (await db.request().query<AttrRow>(ATTR_SELECT)).recordset;
+  const byEntity = new Map<string, AttributeDto[]>();
+  for (const a of attrs) byEntity.set(a.entityId, [...(byEntity.get(a.entityId) ?? []), toAttributeDto(a)]);
+  return models.map((m) => ({
+    ...m,
+    entities: entities.filter((e) => e.modelCode === m.code).map((e) => toMeta(e, byEntity.get(e.id) ?? [])),
+  }));
+}

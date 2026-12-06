@@ -9,6 +9,12 @@
     },
     {
       "path": "./packages/frontend"
+    },
+    {
+      "path": "./packages/functions"
+    },
+    {
+      "path": "./packages/tests"
     }
   ]
 }

@@ -1,0 +1,241 @@
+// Metadata Functions (B-01..05): models, entities, attributes, scope dimensions.
+import sql from 'mssql';
+import { UserDataFunctions } from '@microsoft/fabric-user-data-functions';
+import type {
+  AttributeDto, CatalogDto, DataType, EntityDto, FieldError, MdmFunctionsSchema, ModelDto, Result, ScopeAttrs,
+} from '@rayfin-app/shared';
+import { getPool, loadCaller, type CallerRoles, type SqlContext } from '../db.js';
+import { addColumn, createEntityTable, ident, RESERVED_ATTRIBUTE_CODES, schemaIdent } from '../query.js';
+import { canCreateModels, callerEmail, requireScope, scopeFor } from './authz.js';
+import { loadAll, loadEntity, toField, type EntityMeta } from './catalog.js';
+import { coerce } from './validate.js';
+
+type In<K extends keyof MdmFunctionsSchema> = MdmFunctionsSchema[K]['input']['input'];
+
+const udf = new UserDataFunctions();
+const IDENT = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+const NO_SCOPE: ScopeAttrs = [null, null, null];
+const DATA_TYPES = new Set<DataType>(['text', 'int', 'decimal', 'date', 'bool', 'reference']);
+const RESERVED_SCHEMAS = new Set(['mdm', 'dbo', 'sys', 'guest', 'information_schema']);
+
+const ok = <T>(value: T): Result<T> => ({ ok: true, value });
+const fail = <T>(errors: FieldError[]): Result<T> => ({ ok: false, errors });
+const fe = (field: string | null, code: FieldError['code'], message: string): FieldError => ({ field, code, message });
+
+async function begin(ctx: SqlContext): Promise<{ db: sql.ConnectionPool; caller: CallerRoles }> {
+  const db = await getPool(ctx);
+  return { db, caller: await loadCaller(db, callerEmail(ctx)) };
+}
+
+async function inTx<T>(db: sql.ConnectionPool, fn: (tx: sql.Transaction) => Promise<T>): Promise<T> {
+  const tx = new sql.Transaction(db);
+  await tx.begin();
+  try {
+    const r = await fn(tx);
+    await tx.commit();
+    return r;
+  } catch (e) {
+    await tx.rollback();
+    throw e;
+  }
+}
+
+function codeError(code: unknown, reserved: (c: string) => boolean): FieldError | null {
+  if (typeof code !== 'string' || !IDENT.test(code)) return fe('code', 'invalid', 'Use a letter, then letters, digits or _ (max 64)');
+  if (reserved(code)) return fe('code', 'invalid', `"${code}" is reserved`);
+  return null;
+}
+
+function nameError(name: unknown): FieldError | null {
+  return typeof name === 'string' && name.trim() && name.length <= 200 ? null : fe('name', 'required', 'Name is required (max 200 characters)');
+}
+
+function entityDto(meta: EntityMeta, caller: CallerRoles): EntityDto {
+  const { modelCode, code, scopeAttrs } = meta;
+  return {
+    code, name: meta.name, description: meta.description, isReference: meta.isReference, editMode: meta.editMode,
+    scopeAttrs, attributes: meta.attributes,
+    canAdmin: scopeFor(caller, modelCode, code, 'admin', scopeAttrs) !== null,
+    canWrite: scopeFor(caller, modelCode, code, 'write', scopeAttrs) !== null,
+  };
+}
+
+const sameModel = (a: string | null, m: string) => a !== null && a.toLowerCase() === m.toLowerCase();
+
+udf.func('getCatalog', async (input: In<'getCatalog'>, ctx: SqlContext): Promise<CatalogDto> => {
+  void input;
+  const { db, caller } = await begin(ctx);
+  const models: ModelDto[] = [];
+  for (const m of await loadAll(db)) {
+    const entities = m.entities
+      .filter((e) => scopeFor(caller, m.code, e.code, 'read', e.scopeAttrs) !== null)
+      .map((e) => entityDto(e, caller));
+    // A model-wide assignment shows the model even before it has entities.
+    const modelWide = caller.assignments.filter((a) => a.entityCode === null && (a.modelCode === null || sameModel(a.modelCode, m.code)));
+    if (!entities.length && !modelWide.length) continue;
+    models.push({
+      code: m.code, name: m.name, description: m.description, entities,
+      canAdmin: modelWide.some((a) => a.role === 'administrator'),
+    });
+  }
+  return { caller: { email: caller.email, canCreateModels: canCreateModels(caller) }, models };
+}, []);
+
+udf.func('createModel', async (input: In<'createModel'>, ctx: SqlContext): Promise<Result<ModelDto>> => {
+  const { db, caller } = await begin(ctx);
+  if (!canCreateModels(caller)) throw new Error('Forbidden: only a global administrator can create models');
+  const errors = [codeError(input.code, (c) => RESERVED_SCHEMAS.has(c.toLowerCase())), nameError(input.name)].filter((e): e is FieldError => !!e);
+  if (errors.length) return fail(errors);
+  const dup = await db.request().input('c', sql.NVarChar(64), input.code).query('SELECT 1 AS x FROM mdm.Model WHERE code = @c');
+  if (dup.recordset.length) return fail([fe('code', 'duplicate', `Model ${input.code} already exists`)]);
+  await db.request().input('c', sql.NVarChar(64), input.code).input('n', sql.NVarChar(200), input.name.trim())
+    .input('d', sql.NVarChar(2000), input.description ?? null).input('by', sql.NVarChar(254), caller.email)
+    .query('INSERT INTO mdm.Model (code, name, description, createdBy) VALUES (@c, @n, @d, @by)');
+  return ok({ code: input.code, name: input.name.trim(), description: input.description ?? null, entities: [], canAdmin: true });
+}, []);
+
+udf.func('createEntity', async (input: In<'createEntity'>, ctx: SqlContext): Promise<Result<EntityDto>> => {
+  const { db, caller } = await begin(ctx);
+  requireScope(caller, String(input.modelCode), String(input.code), 'admin', NO_SCOPE);
+  const errors = [codeError(input.code, (c) => c.toLowerCase().startsWith('v_')), nameError(input.name)].filter((e): e is FieldError => !!e);
+  if (input.scopeAttrs?.some((s) => s !== null)) errors.push(fe('scopeAttrs', 'invalid', 'Add the reference attributes first, then set scope dimensions'));
+  if (errors.length) return fail(errors);
+  const model = await db.request().input('m', sql.NVarChar(64), input.modelCode).query<{ id: string; code: string }>('SELECT id, code FROM mdm.Model WHERE code = @m');
+  if (!model.recordset[0]) return fail([fe('modelCode', 'invalid', `Model ${input.modelCode} does not exist`)]);
+  const { id: modelId, code: modelCode } = model.recordset[0];
+  if (await loadEntity(db, modelCode, input.code)) return fail([fe('code', 'duplicate', `Entity ${input.code} already exists`)]);
+  await inTx(db, async (tx) => {
+    await tx.request().input('mid', sql.UniqueIdentifier, modelId).input('c', sql.NVarChar(64), input.code)
+      .input('n', sql.NVarChar(200), input.name.trim()).input('d', sql.NVarChar(2000), input.description ?? null)
+      .input('r', sql.Bit, !!input.isReference).input('by', sql.NVarChar(254), caller.email)
+      .query('INSERT INTO mdm.Entity (modelId, code, name, description, isReference, createdBy) VALUES (@mid, @c, @n, @d, @r, @by)');
+    await createEntityTable(tx, modelCode, input.code);
+  });
+  return ok(entityDto((await loadEntity(db, modelCode, input.code))!, caller));
+}, []);
+
+function attributeErrors(a: In<'addAttribute'>['attribute'], meta: EntityMeta): FieldError[] {
+  const errors: FieldError[] = [];
+  const ce = codeError(a.code, (c) => RESERVED_ATTRIBUTE_CODES.has(c.toLowerCase()));
+  if (ce) errors.push(ce);
+  else if (meta.attributes.some((x) => x.code.toLowerCase() === a.code.toLowerCase())) errors.push(fe('code', 'duplicate', `Attribute ${a.code} already exists`));
+  const ne = nameError(a.name);
+  if (ne) errors.push(ne);
+  if (!DATA_TYPES.has(a.dataType)) errors.push(fe('dataType', 'invalid', 'Unknown data type'));
+  const int = (v: unknown, min: number, max: number) => Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
+  if (a.dataType === 'text' && a.length !== null && a.length !== undefined && !int(a.length, 1, 4000)) {
+    errors.push(fe('length', 'range', 'Length must be 1–4000, or empty for unlimited'));
+  }
+  if (a.dataType === 'decimal') {
+    const p = a.precision ?? 18, s = a.scale ?? 2;
+    if (!int(p, 1, 38)) errors.push(fe('precision', 'range', 'Precision must be 1–38'));
+    else if (!int(s, 0, p)) errors.push(fe('scale', 'range', `Scale must be 0–${p}`));
+  }
+  if (a.displayWidth !== null && a.displayWidth !== undefined && !int(a.displayWidth, 1, 2000)) errors.push(fe('displayWidth', 'range', 'Width must be 1–2000'));
+  return errors;
+}
+
+udf.func('addAttribute', async (input: In<'addAttribute'>, ctx: SqlContext): Promise<Result<AttributeDto>> => {
+  const { db, caller } = await begin(ctx);
+  const meta = await loadEntity(db, String(input.modelCode), String(input.entityCode));
+  requireScope(caller, String(input.modelCode), String(input.entityCode), 'admin', meta?.scopeAttrs ?? NO_SCOPE);
+  if (!meta) return fail([fe('entityCode', 'invalid', `Entity ${input.modelCode}.${input.entityCode} does not exist`)]);
+  const a = input.attribute;
+  const errors = attributeErrors(a, meta);
+  if (errors.length) return fail(errors);
+
+  let target: EntityMeta | null = null;
+  if (a.dataType === 'reference') {
+    target = a.reference ? await loadEntity(db, a.reference.modelCode, a.reference.entityCode) : null;
+    // The admin must be able to read the target, or the default check below would reveal its codes.
+    if (a.reference) requireScope(caller, String(a.reference.modelCode), String(a.reference.entityCode), 'read', target?.scopeAttrs ?? NO_SCOPE);
+    if (!target) return fail([fe('reference', 'reference', 'Choose an existing entity to reference')]);
+  }
+  const attr: AttributeDto = {
+    code: a.code, name: a.name.trim(), dataType: a.dataType,
+    length: a.dataType === 'text' ? a.length ?? null : null,
+    precision: a.dataType === 'decimal' ? a.precision ?? 18 : null,
+    scale: a.dataType === 'decimal' ? a.scale ?? 2 : null,
+    mandatory: !!a.mandatory, defaultValue: a.defaultValue ?? null,
+    displayOrder: a.displayOrder ?? Math.max(0, ...meta.attributes.map((x) => x.displayOrder)) + 1,
+    displayWidth: a.displayWidth ?? null, description: a.description ?? null,
+    reference: target ? { modelCode: target.modelCode, entityCode: target.code } : null,
+  };
+  const field = toField(attr);
+  let backfill: unknown;
+  if (attr.defaultValue !== null) {
+    const c = coerce(field, attr.defaultValue);
+    if (!c.ok) return fail([{ ...c.error, field: 'defaultValue' }]);
+    backfill = c.value;
+    if (target) {
+      const exists = await db.request().input('c', sql.NVarChar(100), backfill)
+        .query(`SELECT 1 AS x FROM ${schemaIdent(target.modelCode)}.${ident(target.code)} WHERE code = @c AND status <> 'retired'`);
+      if (!exists.recordset.length) return fail([fe('defaultValue', 'reference', `No active ${target.code} with code ${String(backfill)}`)]);
+    }
+  }
+  const table = `${schemaIdent(meta.modelCode)}.${ident(meta.code)}`;
+  const populated = (await db.request().query(`SELECT TOP (1) 1 AS x FROM ${table}`)).recordset.length > 0;
+  if (attr.mandatory && populated && backfill === undefined) {
+    return fail([fe('defaultValue', 'required', 'Existing members need a value: give a default for this mandatory attribute')]);
+  }
+  await inTx(db, async (tx) => {
+    await tx.request().input('eid', sql.UniqueIdentifier, meta.id).input('c', sql.NVarChar(64), attr.code)
+      .input('n', sql.NVarChar(200), attr.name).input('d', sql.NVarChar(2000), attr.description)
+      .input('t', sql.NVarChar(10), attr.dataType).input('len', sql.Int, attr.length)
+      .input('p', sql.Int, attr.precision).input('s', sql.Int, attr.scale).input('mand', sql.Bit, attr.mandatory)
+      .input('def', sql.NVarChar(4000), attr.defaultValue).input('ord', sql.Int, attr.displayOrder)
+      .input('w', sql.Int, attr.displayWidth).input('ref', sql.UniqueIdentifier, target?.id ?? null)
+      .query(`INSERT INTO mdm.Attribute (entityId, code, name, description, dataType, length, precision, scale, mandatory,
+                defaultValue, displayOrder, displayWidth, referenceEntityId)
+              VALUES (@eid, @c, @n, @d, @t, @len, @p, @s, @mand, @def, @ord, @w, @ref)`);
+    // Only a mandatory attribute backfills existing members; defaults otherwise apply to new members.
+    await addColumn(tx, meta.modelCode, meta.code, field, attr.mandatory ? backfill : undefined);
+  });
+  return ok(attr);
+}, []);
+
+udf.func('updateAttribute', async (input: In<'updateAttribute'>, ctx: SqlContext): Promise<Result<AttributeDto>> => {
+  const { db, caller } = await begin(ctx);
+  const meta = await loadEntity(db, String(input.modelCode), String(input.entityCode));
+  requireScope(caller, String(input.modelCode), String(input.entityCode), 'admin', meta?.scopeAttrs ?? NO_SCOPE);
+  const current = meta?.attributes.find((a) => a.code.toLowerCase() === String(input.code).toLowerCase());
+  if (!meta || !current) return fail([fe('code', 'invalid', 'Attribute does not exist')]);
+  const next: AttributeDto = {
+    ...current,
+    name: input.name !== undefined ? input.name.trim() : current.name,
+    description: input.description !== undefined ? input.description : current.description,
+    displayOrder: input.displayOrder ?? current.displayOrder,
+    displayWidth: input.displayWidth !== undefined ? input.displayWidth : current.displayWidth,
+  };
+  const errors = [nameError(next.name)].filter((e): e is FieldError => !!e);
+  if (!Number.isInteger(next.displayOrder) || next.displayOrder < 0) errors.push(fe('displayOrder', 'range', 'Order must be a whole number ≥ 0'));
+  if (next.displayWidth !== null && !(Number.isInteger(next.displayWidth) && next.displayWidth >= 1 && next.displayWidth <= 2000)) errors.push(fe('displayWidth', 'range', 'Width must be 1–2000'));
+  if (errors.length) return fail(errors);
+  await db.request().input('eid', sql.UniqueIdentifier, meta.id).input('c', sql.NVarChar(64), current.code)
+    .input('n', sql.NVarChar(200), next.name).input('d', sql.NVarChar(2000), next.description)
+    .input('o', sql.Int, next.displayOrder).input('w', sql.Int, next.displayWidth)
+    .query('UPDATE mdm.Attribute SET name = @n, description = @d, displayOrder = @o, displayWidth = @w WHERE entityId = @eid AND code = @c');
+  return ok(next);
+}, []);
+
+udf.func('setScopeAttrs', async (input: In<'setScopeAttrs'>, ctx: SqlContext): Promise<Result<EntityDto>> => {
+  const { db, caller } = await begin(ctx);
+  const meta = await loadEntity(db, String(input.modelCode), String(input.entityCode));
+  requireScope(caller, String(input.modelCode), String(input.entityCode), 'admin', meta?.scopeAttrs ?? NO_SCOPE);
+  if (!meta) return fail([fe('entityCode', 'invalid', 'Entity does not exist')]);
+  const wanted = Array.isArray(input.scopeAttrs) && input.scopeAttrs.length === 3 ? input.scopeAttrs : null;
+  const resolved = wanted?.map((c) => (c === null ? null : meta.attributes.find((a) => a.dataType === 'reference' && a.code.toLowerCase() === String(c).toLowerCase()) ?? undefined));
+  if (!resolved || resolved.some((a) => a === undefined)) {
+    return fail([fe('scopeAttrs', 'invalid', 'Each scope dimension must be a reference attribute of this entity')]);
+  }
+  const codes = resolved.map((a) => a?.code ?? null) as ScopeAttrs;
+  const table = `${schemaIdent(meta.modelCode)}.${ident(meta.code)}`;
+  await inTx(db, async (tx) => {
+    await tx.request().input('id', sql.UniqueIdentifier, meta.id)
+      .input('s1', sql.NVarChar(64), codes[0]).input('s2', sql.NVarChar(64), codes[1]).input('s3', sql.NVarChar(64), codes[2])
+      .query('UPDATE mdm.Entity SET scopeAttr1 = @s1, scopeAttr2 = @s2, scopeAttr3 = @s3 WHERE id = @id');
+    const set = codes.map((c, i) => `[scope${i + 1}] = ${c === null ? 'NULL' : ident(c)}`).join(', ');
+    await tx.request().query(`UPDATE ${table} SET ${set}`);
+  });
+  return ok(entityDto((await loadEntity(db, meta.modelCode, meta.code))!, caller));
+}, []);

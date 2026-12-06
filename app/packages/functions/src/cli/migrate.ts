@@ -1,0 +1,43 @@
+// Local/ops CLI: apply mdm migrations and optionally grant roles.
+// Usage: node dist/src/cli/migrate.js [--grant <email>:<role>[:<model>[:<entity>]]]...
+// Reads MDM_SQL_CONNECTION (local) — deployed bootstrap comes in phase 5.
+import sql from 'mssql';
+import { migrate } from '../migrate.js';
+
+const ROLES = new Set(['administrator', 'steward', 'requestor', 'approver', 'readonly']);
+
+async function main(): Promise<void> {
+  const conn = process.env.MDM_SQL_CONNECTION;
+  if (!conn) throw new Error('MDM_SQL_CONNECTION is not set');
+  const grants: string[] = [];
+  const args = process.argv.slice(2);
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--grant' && args[i + 1]) grants.push(args[++i]);
+    else throw new Error(`Unknown argument: ${args[i]}`);
+  }
+  const db = await new sql.ConnectionPool(conn).connect();
+  try {
+    const applied = await migrate(db);
+    console.log(applied.length ? `Applied migrations: ${applied.join(', ')}` : 'Schema up to date');
+    for (const g of grants) {
+      const [rawEmail, role, model = null, entity = null] = g.split(':');
+      const email = rawEmail?.trim().toLowerCase();
+      if (!email || !ROLES.has(role)) throw new Error(`Invalid --grant: ${g}`);
+      const r = await db.request()
+        .input('e', sql.NVarChar(254), email).input('r', sql.NVarChar(20), role)
+        .input('m', sql.NVarChar(64), model).input('n', sql.NVarChar(64), entity)
+        .query(`IF NOT EXISTS (SELECT 1 FROM mdm.RoleAssignment WHERE userEmail = @e AND role = @r
+                  AND ISNULL(modelCode, '') = ISNULL(@m, '') AND ISNULL(entityCode, '') = ISNULL(@n, '')
+                  AND scope1 IS NULL AND scope2 IS NULL AND scope3 IS NULL)
+                INSERT INTO mdm.RoleAssignment (userEmail, role, modelCode, entityCode) VALUES (@e, @r, @m, @n)`);
+      console.log(`${r.rowsAffected[0] ? 'Granted' : 'Already granted'}: ${email} ${role}${model ? ` on ${model}${entity ? `.${entity}` : ''}` : ''}`);
+    }
+  } finally {
+    await db.close();
+  }
+}
+
+main().catch((e: unknown) => {
+  console.error(e instanceof Error ? e.message : e);
+  process.exitCode = 1;
+});

@@ -6,3 +6,27 @@
 //-----------------------------------------------------------------------
 
 import '@testing-library/jest-dom';
+import { expect } from 'vitest';
+import * as axeMatchers from 'vitest-axe/matchers';
+
+expect.extend(axeMatchers);
+
+// vitest-axe ships its typings for the old `Vi` namespace; register them on vitest's own.
+declare module 'vitest' {
+  interface Assertion {
+    toHaveNoViolations(): void;
+  }
+}
+
+// jsdom has no matchMedia; components that follow the system theme need one.
+if (!window.matchMedia) {
+  window.matchMedia = (query: string) => ({
+    matches: false, media: query, onchange: null,
+    addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {},
+    dispatchEvent: () => false,
+  }) as MediaQueryList;
+}
+
+// jsdom logs "not implemented" for scrollTo. Newer browsers return a Promise from it; mirror that so an
+// effect that returns scrollTo's result fails here too.
+window.scrollTo = (() => Promise.resolve()) as unknown as typeof window.scrollTo;

@@ -8,55 +8,55 @@
    `useCssTheme()` and project them into a JS theme object (Vega's SVG output
    cannot resolve `var()` references). */
 @theme static {
-  --color-brand: #0f6cbd; /* bar/area fills, button-like brand surfaces */
-  --color-brand-foreground: #0f6cbd; /* line/point marks, branded text & emphasis */
-  --color-hover: #f5f5f5; /* row/cell hover surface in DataGrid + visuals */
+  --color-brand: #0b5563; /* bar/area fills, button-like brand surfaces */
+  --color-brand-foreground: #0b5563; /* line/point marks, branded text & emphasis */
+  --color-hover: #efede6; /* row/cell hover surface in DataGrid + visuals */
 }
 
 @theme {
   /* Color tokens — light theme
      Usage: bg-*, text-*, border-* (e.g. bg-primary text-primary-foreground)
      Each token has a -foreground pair for text on that surface. */
-  --color-background: #ffffff; /* page background */
-  --color-foreground: #242424; /* default text */
+  --color-background: #f7f6f2; /* page background */
+  --color-foreground: #1d2125; /* default text */
 
   --color-card: #ffffff; /* card surfaces */
-  --color-card-foreground: #242424;
+  --color-card-foreground: #1d2125;
 
   --color-popover: #ffffff; /* popover/dropdown surfaces */
-  --color-popover-foreground: #242424;
+  --color-popover-foreground: #1d2125;
 
-  --color-primary: #0f6cbd; /* primary actions & buttons */
+  --color-primary: #0b5563; /* primary actions & buttons */
   --color-primary-foreground: #ffffff;
 
-  --color-secondary: #fafafa; /* secondary actions */
-  --color-secondary-foreground: #242424;
+  --color-secondary: #efede6; /* secondary actions */
+  --color-secondary-foreground: #1d2125;
 
-  --color-muted: #f0f0f0; /* subtle backgrounds */
-  --color-muted-foreground: #616161; /* subdued text */
+  --color-muted: #ecebe5; /* subtle backgrounds */
+  --color-muted-foreground: #565c66; /* subdued text */
 
-  --color-accent: #f5f5f5; /* accent highlights */
-  --color-accent-foreground: #242424;
+  --color-accent: #e3efee; /* accent highlights */
+  --color-accent-foreground: #0b3d47;
 
-  --color-destructive: #c50f1f; /* errors & destructive actions */
+  --color-destructive: #b42318; /* errors & destructive actions */
   --color-destructive-foreground: #ffffff;
 
-  --color-border: #e0e0e0; /* default border */
-  --color-input: #e0e0e0; /* input field borders */
-  --color-ring: #0f6cbd; /* focus rings */
+  --color-border: #d9d6cc; /* default border */
+  --color-input: #a9a596; /* input field borders */
+  --color-ring: #0b5563; /* focus rings */
 
   --radius-none: 0;
   --radius-sm: 2px;
   --radius-md: 4px;
-  --radius-lg: 6px;
-  --radius-xl: 8px;
+  --radius-lg: 4px;
+  --radius-xl: 6px;
   --radius-2xl: 12px;
   --radius-3xl: 16px;
   --radius-4xl: 24px;
   --radius-5xl: 32px;
   --radius-6xl: 40px;
   --radius-full: 9999px;
-  --radius: 6px;
+  --radius: 3px;
 
   /* Spacing — 4px grid; use only these tokens, no interpolation. *-nudge = base − 2px.
      Usage: p-*, m-*, gap-* (e.g. p-400 gap-300) */
@@ -108,20 +108,10 @@
 
   /* Font Families
      Usage: font-* (e.g. font-heading, font-base) */
-  --font-heading:
-    'Segoe UI', 'Segoe UI Web (West European)',
-    /* headings, titles, display text */ -apple-system, BlinkMacSystemFont,
-    Roboto, 'Helvetica Neue', sans-serif;
-  --font-base:
-    'Segoe UI', 'Segoe UI Web (West European)',
-    /* body text, labels, UI controls */ -apple-system, BlinkMacSystemFont,
-    Roboto, 'Helvetica Neue', sans-serif;
-  --font-monospace:
-    Consolas, 'Courier New', Courier, monospace; /* code, pre-formatted text */
-  --font-numeric:
-    Bahnschrift, 'Segoe UI',
-    /* KPI values, numeric displays */ 'Segoe UI Web (West European)',
-    -apple-system, BlinkMacSystemFont, Roboto, 'Helvetica Neue', sans-serif;
+  --font-heading: 'IBM Plex Serif', Georgia, 'Times New Roman', serif; /* headings, titles */
+  --font-base: 'IBM Plex Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif; /* body, labels, controls */
+  --font-monospace: 'IBM Plex Mono', Consolas, 'Courier New', monospace; /* codes, keys, values */
+  --font-numeric: 'IBM Plex Mono', Consolas, monospace; /* numbers, versions */
 
   /* Icon Sizes — 100-based scale
      Usage: icon-size-* custom utility (e.g. icon-size-200) */
@@ -142,37 +132,37 @@
 @layer base {
   .dark {
     /* Color tokens — dark theme */
-    --color-background: #292929;
-    --color-foreground: #ffffff;
+    --color-background: #15181b;
+    --color-foreground: #e8e6df;
 
-    --color-card: #292929;
-    --color-card-foreground: #ffffff;
+    --color-card: #1c2024;
+    --color-card-foreground: #e8e6df;
 
-    --color-popover: #292929;
-    --color-popover-foreground: #ffffff;
+    --color-popover: #1c2024;
+    --color-popover-foreground: #e8e6df;
 
-    --color-primary: #115ea3;
-    --color-primary-foreground: #ffffff;
+    --color-primary: #4fb3bf;
+    --color-primary-foreground: #0c1a1d;
 
-    --color-secondary: #1f1f1f;
-    --color-secondary-foreground: #ffffff;
+    --color-secondary: #23282d;
+    --color-secondary-foreground: #e8e6df;
 
-    --color-muted: #141414;
-    --color-muted-foreground: #adadad;
+    --color-muted: #1a1e22;
+    --color-muted-foreground: #a3aab2;
 
-    --color-accent: #3d3d3d;
-    --color-accent-foreground: #ffffff;
+    --color-accent: #18363b;
+    --color-accent-foreground: #d6f0f2;
 
-    --color-destructive: #c50f1f;
-    --color-destructive-foreground: #ffffff;
+    --color-destructive: #f97066;
+    --color-destructive-foreground: #1a0b09;
 
-    --color-border: #525252;
-    --color-input: #525252;
-    --color-ring: #479ef5;
+    --color-border: #33393f;
+    --color-input: #5d656d;
+    --color-ring: #4fb3bf;
 
-    --color-brand: #115ea3;
-    --color-brand-foreground: #479ef5;
-    --color-hover: #3d3d3d;
+    --color-brand: #4fb3bf;
+    --color-brand-foreground: #4fb3bf;
+    --color-hover: #23282d;
   }
 }
 
@@ -182,7 +172,15 @@
   }
 
   body {
-    @apply bg-background text-foreground antialiased;
+    @apply bg-background text-foreground antialiased font-base;
+  }
+
+  /* Native controls don't inherit the page font by default. */
+  select,
+  input,
+  textarea,
+  button {
+    font-family: inherit;
   }
 }
 
