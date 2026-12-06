@@ -26,7 +26,7 @@ Date: 2026-12-06 · Branch `phase0-foundations` · Design: [2026-12-06-fabric-md
 
 ## S2b — runtime DDL + query layer → **PASSED**
 - 100 000 rows, 40 attributes, **no indexes**: filter (status + startsWith + row scope) + sort + keyset page 1 **1114 ms**, page 2 **469 ms** (target < 2 s).
-- Decimal `12345678901.23` exact. Hostile identifiers and values rejected or parameterized (7 pure unit tests, kept as `query.test.ts`).
+- Decimal `12345678901.23` stored exactly via a typed bulk insert and read back as text. **Not yet proven through the app's read/write path** (see carry-over 11). Hostile identifiers and values rejected or parameterized; DDL metadata (type, length, precision/scale) and reserved schema names validated at runtime (pure tests in `query.test.ts`).
 - Adding an optional column to a populated table works. A mandatory column on a populated table is refused.
 
 ## S3 — grid through Functions → **PASSED with one gap**
@@ -45,3 +45,7 @@ Date: 2026-12-06 · Branch `phase0-foundations` · Design: [2026-12-06-fabric-md
 8. **Accessibility:** axe via Playwright. Not run in phase 0.
 9. **Paste:** robust TSV/Excel parsing (quoted cells), or evaluate a grid with native paste if this grows.
 10. **Owner risk:** deployed Functions run as the Fabric App item's owner, who can therefore reach the DB directly. Document in ops.
+11. **Typed parameters:** `buildSelect` params are untyped, so mssql sends non-integer numbers as `float`. Return a SQL type per parameter from `AttrDef` (`Decimal(p,s)`, `NVarChar(n)`, `DateTime2(3)`) and read decimals as strings. Needed before decimals > 15 significant digits are trustworthy.
+12. **Regression tests through the real save Function:** too-long text is rejected (not truncated), high-precision decimal round-trips, and no Rayfin GraphQL path reaches MDM tables.
+13. **Scope by model/entity/role:** `ScopeGroup[]` carries no model or entity. Build groups only from assignments matching the model, entity and operation's role; `{}` (unrestricted) only from an explicitly all-null assignment for that model/entity.
+14. **Write path:** check scope against the stored row *and* the row after the change; write entity row and history in one transaction.

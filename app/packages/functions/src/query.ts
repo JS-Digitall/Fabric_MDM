@@ -30,13 +30,34 @@ function ident(name: string): string {
   return `[${name}]`;
 }
 
+// Model codes become SQL schemas; these hold system objects and must never be reachable.
+const RESERVED_SCHEMAS = new Set(['mdm', 'dbo', 'sys', 'guest', 'information_schema']);
+
+function schemaIdent(model: string): string {
+  if (RESERVED_SCHEMAS.has(model.toLowerCase())) throw new Error(`Reserved schema name: ${model}`);
+  return ident(model);
+}
+
+const isInt = (v: unknown, min: number, max: number): v is number => Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
+
+// AttrDef arrives as JSON metadata, so every number spliced into DDL is checked at runtime.
 function columnType(a: AttrDef): string {
   switch (a.type) {
-    case 'text': return `nvarchar(${Math.min(Math.max(a.length ?? 255, 1), 4000)})`;
+    case 'text': {
+      const len = a.length ?? 255;
+      if (!isInt(len, 1, Number.MAX_SAFE_INTEGER)) throw new Error(`Invalid text length for ${a.code}`);
+      return len > 4000 ? 'nvarchar(max)' : `nvarchar(${len})`;
+    }
     case 'int': return 'int';
-    case 'decimal': return `decimal(${a.precision ?? 18},${a.scale ?? 2})`;
-    case 'date': return 'datetime2';
+    case 'decimal': {
+      const prec = a.precision ?? 18, scale = a.scale ?? 2;
+      if (!isInt(prec, 1, 38) || !isInt(scale, 0, prec)) throw new Error(`Invalid decimal precision/scale for ${a.code}`);
+      return `decimal(${prec},${scale})`;
+    }
+    // ms precision: mssql returns JS Dates (ms), so finer values would break keyset cursors.
+    case 'date': return 'datetime2(3)';
     case 'bool': return 'bit';
+    default: throw new Error(`Unknown attribute type for ${a.code}: ${String(a.type)}`);
   }
 }
 
@@ -49,10 +70,10 @@ const SYSTEM_COLUMNS = `
   [scope1] nvarchar(100) NULL, [scope2] nvarchar(100) NULL, [scope3] nvarchar(100) NULL,
   [version] int NOT NULL DEFAULT 1,
   [modifiedBy] nvarchar(254) NULL,
-  [modifiedAt] datetime2 NOT NULL DEFAULT SYSUTCDATETIME()`;
+  [modifiedAt] datetime2(3) NOT NULL DEFAULT SYSUTCDATETIME()`;
 
 export async function createEntityTable(db: sql.ConnectionPool, model: string, entity: string, attrs: AttrDef[]): Promise<void> {
-  const schema = ident(model);
+  const schema = schemaIdent(model);
   const cols = attrs.map((a) => `${ident(a.code)} ${columnType(a)} ${a.mandatory ? 'NOT NULL' : 'NULL'}`);
   // Constraint names must be unique per schema, so the id default is named after the table.
   const system = SYSTEM_COLUMNS.replace('DF_id', ident(`DF_${model}_${entity}_id`));
@@ -61,7 +82,7 @@ export async function createEntityTable(db: sql.ConnectionPool, model: string, e
 }
 
 export async function addAttribute(db: sql.ConnectionPool, model: string, entity: string, attr: AttrDef): Promise<void> {
-  const table = `${ident(model)}.${ident(entity)}`;
+  const table = `${schemaIdent(model)}.${ident(entity)}`;
   if (attr.mandatory) {
     const r = await db.request().query(`SELECT TOP (1) 1 AS x FROM ${table}`);
     if (r.recordset.length) throw new Error(`Cannot add mandatory attribute ${attr.code} to a table that already has rows`);
@@ -83,7 +104,7 @@ const likeEscape = (v: string) => v.replace(/[\\%_[]/g, (c) => `\\${c}`);
 export function buildSelect(
   model: string, entity: string, readable: string[], req: QueryRequest, scope: ScopeGroup[],
 ): { text: string; params: Record<string, unknown> } {
-  const table = `${ident(model)}.${ident(entity)}`;
+  const table = `${schemaIdent(model)}.${ident(entity)}`;
   const allowed = new Set(readable);
   const field = (f: string) => {
     if (!allowed.has(f)) throw new Error(`Unknown or non-readable field: ${f}`);
