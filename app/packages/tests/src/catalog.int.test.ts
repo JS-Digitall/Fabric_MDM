@@ -33,7 +33,7 @@ describe('metadata functions', () => {
     await admin.functions.addAttribute.invoke({ input: { modelCode: m, entityCode: 'Customer', attribute: attr({ code: 'segment', dataType: 'text', length: 20, displayOrder: 2 }) } });
     await admin.functions.addAttribute.invoke({ input: { modelCode: m, entityCode: 'Customer', attribute: attr({ code: 'revenue', dataType: 'decimal', precision: 18, scale: 2, displayOrder: 1 }) } });
     const cat = await admin.functions.getCatalog.invoke({ input: {} });
-    expect(cat.caller).toEqual({ email: 'admin@example.com', canCreateModels: true });
+    expect(cat.caller).toEqual({ email: 'admin@example.com', canCreateModels: true, assignments: [] });
     const e = cat.models.find((x) => x.code === m)!.entities.find((x) => x.code === 'Customer')!;
     expect(e.attributes.map((a) => a.code)).toEqual(['revenue', 'segment']);
     expect(e).toMatchObject({ canAdmin: true, canWrite: true, editMode: 'direct', scopeAttrs: [null, null, null] });
@@ -51,7 +51,7 @@ describe('metadata functions', () => {
 
   test('user without assignments gets an empty catalog', async () => {
     const nobody = await signInAs('nobody@example.com');
-    expect(await nobody.functions.getCatalog.invoke({ input: {} })).toEqual({ caller: { email: 'nobody@example.com', canCreateModels: false }, models: [] });
+    expect(await nobody.functions.getCatalog.invoke({ input: {} })).toEqual({ caller: { email: 'nobody@example.com', canCreateModels: false, assignments: [] }, models: [] });
   });
 
   test('reserved and invalid codes are field errors', async () => {
