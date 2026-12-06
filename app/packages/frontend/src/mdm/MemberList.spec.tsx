@@ -53,4 +53,36 @@ describe('MemberList', () => {
     await screen.findByText('C1');
     expect(screen.queryByRole('link', { name: /new member/i })).toBeNull();
   });
+
+  it('shows status as dot plus word and greys retired rows', async () => {
+    mdmMock.mockResolvedValue({ rows: [memberFixture('C1'), memberFixture('C3', { status: 'retired' })], nextCursor: null });
+    renderList();
+    await screen.findByText('C3');
+    const status = document.querySelector('.ag-row[row-id="id-C1"] [col-id="status"]')!;
+    expect(status).toHaveTextContent('Active');
+    expect(status.querySelector('[aria-hidden]')).not.toBeNull();
+    expect(screen.getByText('C3').closest('.ag-row')).toHaveClass('is-retired');
+    expect(screen.getByText('C1').closest('.ag-row')).not.toHaveClass('is-retired');
+  });
+
+  it('marks the selected member', async () => {
+    render(<MemberList catalog={catalogFixture()} modelCode="crm" entityCode="Customer" selectedCode="C2" />);
+    await screen.findByText('C2');
+    expect(screen.getByText('C2').closest('.ag-row')).toHaveClass('is-selected');
+    expect(screen.getByText('C1').closest('.ag-row')).not.toHaveClass('is-selected');
+  });
+
+  it('replaces an updated row in place and refetches on a new reload token', async () => {
+    const props = { catalog: catalogFixture(), modelCode: 'crm', entityCode: 'Customer' };
+    const { rerender } = render(<MemberList {...props} reloadToken={0} />);
+    await screen.findByText('Name C1');
+    rerender(<MemberList {...props} reloadToken={0} updated={memberFixture('C1', { name: 'Renamed', version: 2 })} />);
+    expect(await screen.findByText('Renamed')).toBeVisible();
+    expect(screen.queryByText('Name C1')).toBeNull();
+    expect(screen.getAllByText('C1')).toHaveLength(1);
+    const queries = () => mdmMock.mock.calls.filter((c) => c[0] === 'queryMembers').length;
+    expect(queries()).toBe(1);
+    rerender(<MemberList {...props} reloadToken={1} />);
+    await waitFor(() => expect(queries()).toBe(2));
+  });
 });

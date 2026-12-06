@@ -11,3 +11,4 @@ export { StageStrip } from './stage-strip';
 export { EmptyState, ErrorState, LoadingState, PageHeader } from './states';
 export { StatusBadge } from './status-badge';
 export { TitleBlock } from './title-block';
+export { gridTheme } from './grid-theme';

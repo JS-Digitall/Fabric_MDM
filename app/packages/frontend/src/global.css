@@ -241,3 +241,21 @@ body,
 #root {
   height: 100%;
 }
+
+/* AG Grid: Title Block header labels and member row states (theme in src/ui/grid-theme.ts). */
+.ag-header-cell-text {
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.ag-cell {
+  font-variant-numeric: tabular-nums;
+}
+.ag-row.is-retired .ag-cell {
+  color: var(--color-status-retired);
+}
+.ag-row.is-selected {
+  background-color: var(--color-accent);
+}
+.ag-row.is-selected .ag-cell:first-child {
+  box-shadow: inset 2px 0 0 var(--color-primary);
+}
