@@ -1,10 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { AttributeDto, CatalogDto, HistoryEntry, MemberRow, MemberStatus, MemberValue } from '@rayfin-app/shared';
 import { mdm } from '@/lib/mdm';
-import { controlClass, useAction } from './form';
+import { Button, controlClass, Field, FormErrors } from '@/ui';
+import { useAction } from './form';
 import { MOVE_LABEL, STATUS_LABEL, TRANSITIONS } from './lifecycle';
 import { formatRoute } from './route';
-import { Button, Field, FormErrors } from './ui';
 import { ValueInput, type RefOption } from './valueInput';
 
 type Form = { code: string; name: string; values: Record<string, MemberValue> };

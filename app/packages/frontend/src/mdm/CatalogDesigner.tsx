@@ -3,8 +3,8 @@ import type { CatalogDto, EntityDto, ModelDto, ScopeAttrs } from '@rayfin-app/sh
 import { mdm } from '@/lib/mdm';
 import { AttributeForm } from './AttributeForm';
 import { formatRoute } from './route';
-import { controlClass, useAction } from './form';
-import { Button, Field, FormErrors } from './ui';
+import { Button, controlClass, Field, FormErrors } from '@/ui';
+import { useAction } from './form';
 
 const TYPE_LABEL: Record<string, string> = { text: 'Text', int: 'Whole number', decimal: 'Decimal', date: 'Date', bool: 'Yes / no', reference: 'Reference' };
 

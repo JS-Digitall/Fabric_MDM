@@ -7,7 +7,7 @@ import { CatalogDesigner } from './CatalogDesigner';
 import { MemberDetail } from './MemberDetail';
 import { MemberList } from './MemberList';
 import { formatRoute, useRoute, type Route } from './route';
-import { Button } from './ui';
+import { Button } from '@/ui';
 
 type Load = { state: 'loading' } | { state: 'error'; message: string } | { state: 'ready'; catalog: CatalogDto };
 

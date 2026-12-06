@@ -1,6 +1,5 @@
 import type { AttributeDto, MemberValue } from '@rayfin-app/shared';
-import { controlClass } from './form';
-import type { ControlProps } from './ui';
+import { controlClass, type ControlProps } from '@/ui';
 
 export interface RefOption { code: string; name: string | null }
 

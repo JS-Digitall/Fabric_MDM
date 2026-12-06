@@ -4,10 +4,9 @@ import { AgGridReact } from 'ag-grid-react';
 import type { CatalogDto, Filter, MemberRow, MemberStatus, OrderBy } from '@rayfin-app/shared';
 import { mdm } from '@/lib/mdm';
 import { cn } from '@/lib/utils';
-import { controlClass } from './form';
 import { STATUS_LABEL } from './lifecycle';
 import { formatRoute } from './route';
-import { Button } from './ui';
+import { Button, controlClass } from '@/ui';
 
 ModuleRegistry.registerModules([AllCommunityModule]);
 

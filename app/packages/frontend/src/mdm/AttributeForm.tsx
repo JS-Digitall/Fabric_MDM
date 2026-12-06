@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import type { AttributeDto, CatalogDto, DataType } from '@rayfin-app/shared';
 import { mdm } from '@/lib/mdm';
-import { controlClass, useAction } from './form';
-import { Button, Field, FormErrors } from './ui';
+import { Button, controlClass, Field, FormErrors } from '@/ui';
+import { useAction } from './form';
 
 const TYPES: [DataType, string][] = [
   ['text', 'Text'], ['int', 'Whole number'], ['decimal', 'Decimal'], ['date', 'Date'], ['bool', 'Yes / no'], ['reference', 'Reference'],
