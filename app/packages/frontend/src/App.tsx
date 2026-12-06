@@ -6,9 +6,12 @@
 //-----------------------------------------------------------------------
 
 import { EmptyStatePreview } from './EmptyStatePreview';
+import { GridSpike } from './spike/GridSpike';
 
 // Replace this starting view with your app. See README.md for welcome cleanup.
 function App() {
+  // SPIKE S3 (throwaway) route without a router dependency.
+  if (window.location.pathname === '/spike/grid') return <GridSpike />;
   return <EmptyStatePreview />;
 }
 

@@ -15,3 +15,4 @@ udf.func('helloWorld', (firstName: string, lastName: string): string => {
 
 
 import './spike/s1b.js';
+import './spike/s3.js';

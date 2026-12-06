@@ -94,11 +94,8 @@ export function buildSelect(
   const p = (v: unknown) => { const k = `p${n++}`; params[k] = v; return `@${k}`; };
 
   const where: string[] = [];
-  if (scope.length === 0) where.push('1 = 0');
-  else if (!scope.some((g) => Object.keys(g).length === 0)) {
-    where.push('(' + scope.map((g) =>
-      '(' + Object.entries(g).map(([k, v]) => `${ident(k)} = ${p(v)}`).join(' AND ') + ')').join(' OR ') + ')');
-  }
+  const sp = scopePredicate(scope, p);
+  if (sp) where.push(sp);
 
   for (const f of req.filters) {
     const col = field(f.field);
@@ -136,6 +133,14 @@ export function buildSelect(
     (where.length ? ` WHERE ${where.join(' AND ')}` : '') +
     ` ORDER BY ${order.map((o) => `${o.col} ${o.dir.toUpperCase()}`).join(', ')}`;
   return { text, params };
+}
+
+/** Row-scope predicate shared by reads and writes; `null` means unrestricted. */
+export function scopePredicate(scope: ScopeGroup[], p: (v: unknown) => string): string | null {
+  if (scope.length === 0) return '1 = 0';
+  if (scope.some((g) => Object.keys(g).length === 0)) return null;
+  return '(' + scope.map((g) =>
+    '(' + Object.entries(g).map(([k, v]) => `${ident(k)} = ${p(v)}`).join(' AND ') + ')').join(' OR ') + ')';
 }
 
 /** Opaque keyset cursor for the last row of a page. */
