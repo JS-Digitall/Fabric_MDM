@@ -6,8 +6,6 @@
 //-----------------------------------------------------------------------
 
 import { Item } from './Item.js';
-import { SpikeMember } from './spike/SpikeMember.js';
-import { SpikeRoleAssignment } from './spike/SpikeRoleAssignment.js';
 import type { UniversalAppSchema } from '@rayfin-app/shared';
 
 /**
@@ -24,6 +22,6 @@ import type { UniversalAppSchema } from '@rayfin-app/shared';
  * refused at validation time. See the `data-modeling` skill.
  */
 export type { UniversalAppSchema };
-export { Item, SpikeMember, SpikeRoleAssignment };
+export { Item };
 
-export const schema = [Item, SpikeMember, SpikeRoleAssignment];
+export const schema = [Item];

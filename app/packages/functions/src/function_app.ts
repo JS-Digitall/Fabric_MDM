@@ -13,35 +13,5 @@ udf.func('helloWorld', (firstName: string, lastName: string): string => {
   return `Hello ${firstName} ${lastName}!`;
 }, []);
 
-// ---- SPIKE S1 (throwaway): writes go only through this function, gated by our own role table ----
-type SpikeSchema = {
-  SpikeMember: { id: string; code: string; txt01?: string; scope1: string; writeGuard: string };
-  SpikeRoleAssignment: { id: string; userEmail: string; role: 'steward' | 'readonly'; scope1?: string };
-};
 
-udf.func(
-  'spikeSaveMember',
-  async (
-    code: string,
-    txt01: string,
-    scope1: string,
-    ctx: RayfinContext<SpikeSchema>,
-  ): Promise<{ ok: boolean; error?: string }> => {
-    const data = ctx.getDataClient();
-    // RoleAssignment read policy limits this to the caller's own rows.
-    const assignments = await data.SpikeRoleAssignment.select(['role', 'scope1']).execute();
-    const allowed = assignments.some(
-      (a) => a.role === 'steward' && (a.scope1 == null || a.scope1 === scope1),
-    );
-    if (!allowed) return { ok: false, error: 'not entitled' };
-    // shortcut: guard from process.env (local only); move to ctx.Secrets via `rayfin secret set` if S1 is adopted.
-    const writeGuard = process.env.MDM_WRITE_GUARD ?? 'spike-guard-0001';
-    try {
-      await data.SpikeMember.create({ code, txt01, scope1, writeGuard });
-      return { ok: true };
-    } catch (e) {
-      return { ok: false, error: (e as Error).message };
-    }
-  },
-  [],
-);
+import './spike/s1b.js';

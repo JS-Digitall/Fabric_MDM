@@ -25,7 +25,7 @@
       "capabilities": []
     },
     {
-      "functionName": "spikeSaveMember",
+      "functionName": "spikeS1bSave",
       "delegateParameters": [
         {
           "name": "code",
@@ -36,7 +36,7 @@
           "isFabricParameter": false
         },
         {
-          "name": "txt01",
+          "name": "name",
           "type": "string",
           "optional": false,
           "hasDefault": false,
@@ -60,7 +60,9 @@
           "isFabricParameter": false
         }
       ],
-      "contextAudiences": [],
+      "contextAudiences": [
+        "Sql"
+      ],
       "capabilities": []
     }
   ]

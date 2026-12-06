@@ -11,9 +11,11 @@
     "@microsoft/rayfin-client": "^2.1.0",
     "@microsoft/rayfin-data": "^2.1.0",
     "@microsoft/rayfin-functions": "^2.1.0",
-    "@rayfin-app/shared": "*"
+    "@rayfin-app/shared": "*",
+    "mssql": "^11.0.3"
   },
   "devDependencies": {
+    "@types/mssql": "^12.3.2",
     "vitest": "^4.1.8"
   }
 }
