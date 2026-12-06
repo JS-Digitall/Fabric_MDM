@@ -154,37 +154,59 @@ test('direct GraphQL create is rejected even for steward', async () => {
 
 ---
 
-### Task 4: Spike S2 — slot-store performance
+> **Revision 2026-12-06 (after Task 3):** S1 failed, and the user chose **Approach B** (real tables in a separate SQL DB, Functions as the only path; spec §5 rewritten). The original Tasks 4–5 (slot store, grid on Rayfin data) are replaced by Tasks 4b, 5b and 5c below. Global constraints still apply. In addition:
+> - The MDM DB is reached only from Functions via `mssql` (MIT). Local: SQL Server 2022 Developer on this machine, SQL auth, connection string in the local secret `MDM_SQL_CONNECTION` (`rayfin-local secret set`). Never commit it.
+> - All SQL is parameterized. Identifiers come only from validated metadata (`^[A-Za-z][A-Za-z0-9_]{0,63}$`) and are bracket-quoted.
+
+### Task 4b: Local SQL Server + Spike S1b — Functions as the only path
 
 **Files:**
-- Create: `app/packages/data/src/spike/SpikeSlotMember.ts` (60 `txt` `@text({max:400, optional:true})`, 30 `num` `@decimal({optional:true})`, 20 `int`, 20 `dt`, 20 `bool`, 30 `ref` `@text({max:36, optional:true})`, plus `entityCode` `@text({max:100})`, `code` `@text({max:100})`, `status` `@set('draft','active','inactive','blocked','retired')`, `scope1..3` `@text({max:100, optional:true})`), `app/packages/tests/src/spike-s2.test.ts`, `spikes/s2-seed.ts`
+- Create: `app/packages/functions/src/db.ts`, `app/packages/functions/src/spike/s1b.ts` (registered from `function_app.ts`), `app/sql/spike/s1b.sql`, `app/packages/tests/src/spike-s1b.test.ts`, `app/packages/tests/src/sql.ts`
+- Modify: `app/packages/functions/package.json` (add `mssql`), `docs/dev-setup.md`, `app/rayfin/rayfin.yml` (secret declaration via `npx rayfin secret set MDM_SQL_CONNECTION` is **local only**: if the CLI wants a Fabric login, declare it by hand under the functions secrets list and record a ruling)
 
 **Interfaces:**
-- `seedSlotMembers(client, count: number, entityCode: string): Promise<void>`: batched creates, 500 per batch.
+- Produces:
+  - `getPool(ctx: RayfinContext<any, AudienceType.Sql>): Promise<sql.ConnectionPool>`: uses `ctx.Secrets.MDM_SQL_CONNECTION` when set (local), otherwise an Entra access token from `ctx.Tokens.Sql` + `MDM_SQL_SERVER` / `MDM_SQL_DATABASE` (deployed; compile-checked only in phase 0). Caches one pool per process.
+  - `loadCaller(pool, email: string): Promise<CallerRoles>`, where `CallerRoles = { assignments: { role: Role; modelCode: string | null; entityCode: string | null; scope1: string | null; scope2: string | null; scope3: string | null }[] }`.
+  - Function `spikeS1bSave(code: string, name: string, scope1: string) => { ok: boolean; error?: string }`
+  - Test helper `sqlAdmin(): Promise<sql.ConnectionPool>` (tests only; reads `MDM_SQL_CONNECTION` from env, for seeding).
 
-- [ ] **Step 1: Write tests**
-  - `round-trips decimal 12345678901.23 exactly` (expect the equality to hold. If it fails, record it as a rayfin-local-only limitation, since Fabric uses MSSQL DECIMAL).
-  - `rejects 4001-char txt01` (create throws).
-  - `filters+sorts+pages 100k rows under 2s`: after seeding 100 000 rows, `select` 30 columns, filter `entityCode eq 'CUST' and status eq 'active' and txt05 startsWith 'A'`, order by `txt02`, `first(50)`, then fetch page 2 via cursor. Assert each page < 2000 ms.
-- [ ] **Step 2: Run, seed, measure.** Record seed time, query times and DB size (`.rayfin-local/db.sqlite`) in the findings.
-- [ ] **Step 3: Commit** — `spike(s2): slot store at 100k rows`
+- [ ] **Step 1: Install SQL Server 2022 Developer.** **Ask the user first** (machine-wide install, needs admin). `winget install --id Microsoft.SQLServer.2022.Developer --source winget`. Then enable mixed-mode auth and TCP 1433 and restart the service (registry + `sqlcmd -E`). Create DB `mdm_dev` and login `mdm_app` with a generated password, stored in `.rayfin-local` secrets and `app/packages/tests/.env.local` (git-ignored).
+Expected: `sqlcmd -S localhost,1433 -U mdm_app -P *** -d mdm_dev -Q "select 1"` returns 1.
+- [ ] **Step 2: Write tests** (`spike-s1b.test.ts`). Seed via `sqlAdmin()`: table `spike.Customer(id uniqueidentifier PK default newid(), code nvarchar(100) unique, name nvarchar(200), scope1 nvarchar(100))`, plus `mdm.RoleAssignment` rows steward@example.com = steward/EMEA and reader@example.com = readonly.
+  - `steward saves in own scope via function` → `{ ok: true }` and the row exists in SQL
+  - `steward blocked outside scope via function` → `ok: false`, no row
+  - `readonly blocked via function` → `ok: false`, no row
+  - `no Rayfin data path exists`: the app's GraphQL schema exposes no `Customer` / `RoleAssignment` entity (a query for it throws)
+  - `injection is inert`: code `x'); drop table spike.Customer;--` is saved literally and the table still exists
+- [ ] **Step 3: Run, expect failures** (function not defined).
+- [ ] **Step 4: Implement** `db.ts`, `loadCaller`, `spikeS1bSave` (parameterized `INSERT`, check assignments first).
+- [ ] **Step 5: Run.** Expected: all pass. Restart `rayfin-local serve` after function changes (no hot reload).
+- [ ] **Step 6: Commit** — `spike(s1b): functions as only path to local SQL Server`
 
----
-
-### Task 5: Spike S3 — grid fit
+### Task 5b: Spike S2b — runtime DDL + query layer
 
 **Files:**
-- Create: `app/packages/frontend/src/spike/GridSpike.tsx` (route `/spike/grid`), `app/packages/tests/src/spike-s3.test.ts`
+- Create: `app/packages/functions/src/spike/ddl.ts`, `app/packages/functions/src/spike/query.ts`, `app/packages/tests/src/spike-s2b.test.ts`
 
 **Interfaces:**
-- Consumes: `SpikeSlotMember` (Task 4), `signInAs` (Task 2).
+- `createEntityTable(pool, model: string, entity: string, attrs: AttrDef[]): Promise<void>` and `addAttribute(pool, model, entity, attr: AttrDef): Promise<void>`, where `AttrDef = { code: string; type: 'text'|'int'|'decimal'|'date'|'bool'; length?: number; precision?: number; scale?: number; mandatory: boolean }`.
+- `buildSelect(model, entity, readable: string[], req: QueryRequest, scope: ScopeFilter[]): { text: string; params: Record<string, unknown> }`, where `QueryRequest = { filters: { field: string; op: 'eq'|'ne'|'lt'|'le'|'gt'|'ge'|'contains'|'startsWith'|'in'|'isNull'; value?: unknown }[]; orderBy: { field: string; dir: 'asc'|'desc' }[]; pageSize: number; after?: string }`. `pageSize` is capped at 500. The cursor is keyset on (orderBy…, id), base64 JSON.
 
-- [ ] **Step 1: Build the page.** AG Grid Community (MIT) with server-side-style paging through the Rayfin client: 50 rows per page, 10 editable columns, cell edits collected and saved in one batch with a "Save" button. Keyboard: arrow keys, Enter to edit, Esc to cancel, Ctrl+S to save.
-- [ ] **Step 2: Write the test for the save path** — `saves 500 edited rows in one batch under 5s` (call the same batch-save helper the page uses).
-- [ ] **Step 3: Manual check in the browser** at `http://localhost:5173/spike/grid`: edit, paste a 3×3 block from Excel, Save, reload, and confirm the values persisted. Run axe (browser devtools or `@axe-core/playwright`) and record serious violations.
-- [ ] **Step 4: Commit** — `spike(s3): AG Grid Community fit`
+- [ ] **Step 1: Unit tests for `buildSelect`** (pure, no DB): rejects an unknown field, rejects a non-readable field, rejects identifier `a]; drop table x;--`, caps pageSize at 500, always emits a scope predicate when scope is non-empty, produces only `@p0..@pn` parameters (no literal values in the text).
+- [ ] **Step 2: Integration tests:** create `s2b.Customer` with 40 attributes, insert 100 000 rows (bulk via `mssql` table bulk), `addAttribute` on the populated table, then query filter `status eq 'active' and txt05 startsWith 'A'`, order by `txt02`, page 50, then page 2 via cursor: each < 2000 ms. A decimal `12345678901.23` round-trips exactly.
+- [ ] **Step 3: Run (fail) → implement → run (pass).** Record timings in the findings.
+- [ ] **Step 4: Commit** — `spike(s2b): runtime DDL and typed query layer`
 
----
+### Task 5c: Spike S3 — grid fit through Functions
+
+**Files:**
+- Create: `app/packages/frontend/src/spike/GridSpike.tsx` (route `/spike/grid`), function `spikeQuery(req: QueryRequest)` + `spikeSaveBatch(rows: {code: string; values: Record<string, unknown>}[])`, `app/packages/tests/src/spike-s3.test.ts`
+
+- [ ] **Step 1: Test** `saves 500 edited rows in one batch under 5s` via `spikeSaveBatch`.
+- [ ] **Step 2: Build the page:** AG Grid Community, server-side paging via `spikeQuery` (50/page), 10 editable columns, batch Save + Ctrl+S, Esc cancels.
+- [ ] **Step 3: Manual check** at `http://localhost:5173/spike/grid`: edit, paste a 3×3 block from Excel, save, reload, values persisted. Record serious axe violations.
+- [ ] **Step 4: Commit** — `spike(s3): AG Grid through functions`
 
 ### Task 6: Findings + phase 1 go/no-go
 
@@ -193,7 +215,7 @@ test('direct GraphQL create is rejected even for steward', async () => {
 - Modify: `docs/superpowers/specs/2026-12-06-fabric-mdm-design.md` (§5.3 and §7 updated with the decided S1 pattern. §6 ratings for B-07/B-08/B-20..23 adjusted)
 
 - [ ] **Step 1: Write the findings**: per spike, the question, what was tried, the measured result, and the decision. Include rayfin-local vs Fabric differences we hit.
-- [ ] **Step 2: Delete spike code that phase 1 won't keep** (`spike/` folders, `Spike*` entities and their registrations, `spikeSaveMember`, `spike-*.test.ts`). Keep the harness, and keep `smoke.test.ts` green.
+- [ ] **Step 2: Delete spike code that phase 1 will not keep** (`spike/` folders, `Spike*` entities and registrations, `spike*` functions, `spike-*.test.ts`, `app/sql/spike`). Keep the harness, `db.ts` and `smoke.test.ts`, and keep the tests green.
 - [ ] **Step 3: Run** `npm run test:int` against `rayfin-local serve -C app --reset`. Expected: all remaining tests pass.
 - [ ] **Step 4: Commit** — `docs: phase 0 findings and decisions`
 - [ ] **Step 5: Hand back to the user** with the go/no-go and a request to write the phase 1 plan.

@@ -1,6 +1,6 @@
 # Fabric MDM — Design
 
-Date: 2026-12-06 · Status: draft for approval (questions answered)
+Date: 2026-12-06 · Status: revised after S1 — Approach B (2026-12-06)
 
 ## 1. Intent
 
@@ -31,23 +31,24 @@ Build a **master data management (MDM) app that runs as a Microsoft Fabric App**
 - Features that can only be tested against real Fabric. If something can't run on rayfin-local, it is isolated and flagged.
 
 ## 2a. Decisions confirmed with the product owner (2026-12-06)
-- **Approach A** (generic slot store).
+- ~~Approach A~~ (generic slot store), superseded below.
 - **Approvals:** each entity is set to *direct edit* or *approval required*. With approval required, edits wait in a change request and `Member` holds only approved values. Read-only users and downstream consumers never see pending edits. **No one approves their own request.**
 - **B-31:** one-way promotion of configuration (and optionally reference data) dev → test → prod.
 - **B-32:** outside systems write back through the API, using the normal validation and approval path.
 - **Row scope:** up to 3 dimensions per entity, each tied to a reference attribute.
-- **Volumes:** the slot caps (≈60 text, 30 decimal, 20 int/date/bool, 30 ref per entity; text ≤ 4000 chars) are accepted as sufficient. No hard numbers given, so spike S2 still tests 100k members.
+- **Volumes:** no hard numbers given. Spike S2b tests 100k members per entity. (The slot caps discussed for A no longer apply under B.)
+- **Approach B** replaces A after spike S1 failed (2026-12-06).
 
 ## 3. Constraints (verified against docs, 2026-12-06)
 
 | Constraint | Source | Consequence |
 |---|---|---|
-| Rayfin builds the DB schema from TypeScript `@entity` classes at deploy time | Learn: *Define data models* | Runtime entities need a generic storage design (→ Approach A) |
+| Rayfin builds the DB schema from TypeScript `@entity` classes at deploy time | Learn: *Define data models* | Runtime entities can't be Rayfin entities. They are real tables in a separate SQL DB, created by DDL (→ Approach B) |
 | `@role` policies support only `claims.X.eq(item.Y)` with `and`/`or`; claims are `sub`, `email`, `role` and optional custom claims | Learn: *Define data permissions* | Policies can't look up role-assignment tables. Fine-grained security must run in Functions |
 | Custom claims via `udf.authClaims` / dynamic claims are **not supported on rayfin-local** | rayfin-local `differences.md` | Can't rely on claim-based roles locally |
 | `ctx.getDataClient()` in Functions uses the **caller's** identity and permissions | Learn: *Functions — application authentication* | Unresolved: how a Function does a write the caller can't do directly (see §7, spike S1) |
 | `ctx.sql` (SDK 2.0) is not supported on rayfin-local | rayfin-local | Don't use `ctx.sql` |
-| Text without `max` → `NVARCHAR(MAX)` → breaks GraphQL metadata | Learn: *Troubleshooting* | All text slots bounded (≤ 4000) |
+| Text without `max` → `NVARCHAR(MAX)` → breaks GraphQL metadata | Learn: *Troubleshooting* | Applies only to any Rayfin entities we keep. MDM tables are our own DDL |
 | No standalone `count()`. `totalCount` is not populated | Learn: *Read/write data* | Paging shows "next/prev", or counts come from an aggregate |
 | Many-to-many not supported. PK is always UUID `id` | Learn | Join entities. Business keys are separate unique columns |
 | Functions: 240 s timeout, ~4 MB payload, 30-day invocation logs | Learn: *Functions limits* | Import and publish run in chunks. Observability is limited |
@@ -57,7 +58,7 @@ Build a **master data management (MDM) app that runs as a Microsoft Fabric App**
 
 ## 4. Approaches considered
 
-| | A. Generic slot store in the app DB **(chosen)** | B. Real tables in a separate Fabric SQL DB | C. Codegen + redeploy per client |
+| | A. Generic slot store in the app DB (first pick, failed S1) | B. Real tables in a separate Fabric SQL DB **(chosen)** | C. Codegen + redeploy per client |
 |---|---|---|---|
 | Runtime entities | Yes (metadata maps attribute → typed slot column) | Yes (DDL from Functions) | No (needs a developer deploy) |
 | Uses Rayfin as designed | Yes: generated GraphQL, paging, filters | Mostly bypassed. All data goes through custom Functions | Yes |
@@ -65,51 +66,45 @@ Build a **master data management (MDM) app that runs as a Microsoft Fabric App**
 | Publication (B-26) | Needs a de-slot / pivot step | Nearly free via OneLake mirroring | Easy |
 | Limits | Fixed slot count per type per entity, text ≤ 4000 | Function timeouts and payload limits on every read | — |
 
-**Picked: A** (user decision, 2026-12-06). It uses the platform the way it was built, stays testable locally, and needs the least custom code. Its weak spot (publication) is one isolated component. B was dropped because it replaces most of Rayfin with our own code. C was dropped because it contradicts runtime self-service.
+**First pick: A** (2026-12-06). **Revised to B after spike S1 failed** (user decision, 2026-12-06, see `2026-12-06-phase0-findings` in the ledger and §7). Rayfin's data policies can't route writes through our own role checks: policies are equality-only, a Function's data client always acts as the caller, and custom claims are scalar, capped at 8 and unsupported on rayfin-local. Without that, A can't meet B-20..23 (Must Have). C stays dropped.
 
-## 5. Design
+## 5. Design (Approach B)
 
 ### 5.1 Stack
-- Rayfin **Universal App** template (`npm create @microsoft/rayfin@latest`). Frontend in `packages/frontend` (React + Vite from the template), entities in `packages/data`, contracts in `packages/shared`, Functions under `rayfin/functions`.
-- Local backend: `rayfin-local serve` (SQLite in `.rayfin-local/`). Sign in as local users (`--sign-in-as user:<name>`) to simulate roles.
-- Deployment later: `npx rayfin up --workspace <dev>` and then `<prod>` (B-30).
+- Rayfin **Universal App** (`app/`): React + Vite frontend (`packages/frontend`), Functions (`packages/functions`), tests (`packages/tests`). Rayfin provides **hosting, Entra sign-in and the Functions runtime**. Rayfin's own data service is not used for MDM data.
+- **MDM database: one SQL Server database.** Deployed, a **Fabric SQL database** in the same workspace. Locally, **SQL Server Express or Developer edition** on this machine. Same T-SQL on both.
+- Functions reach the DB with the `mssql` npm package (tedious, MIT). Deployed, they use an Entra token from `ctx.Tokens.Sql` (the app identity). Locally, they use a SQL-auth connection string from a local secret (`MDM_SQL_CONNECTION`). The code is the same apart from a single connection factory.
+- Local run: `rayfin-local serve` (auth + functions + frontend) plus the local SQL Server. **Nothing touches Fabric.**
+- Deployment later: `npx rayfin up --workspace <dev>` and then `<prod>`, plus a schema bootstrap of the Fabric SQL DB (B-30).
 
-### 5.2 Data model (system entities, fixed in code)
+### 5.2 Database layout
+Schema `mdm` holds the system tables, created by our versioned migration scripts:
+- Metadata: `mdm.Model` (code, name, description, owners → B-15), `mdm.Entity` (model, code, name, isReference → B-05, owners, `editMode` ∈ direct|approval, `scopeAttr1..3` → up to 3 row-scope dimensions), `mdm.Attribute` (entity, code, name, dataType ∈ text|int|decimal|date|bool|reference, length, precision, scale, mandatory, defaultValue, displayOrder, displayWidth, isSensitive, referenceEntity).
+- Security: `mdm.RoleAssignment` (userEmail, role ∈ administrator|steward|requestor|approver|readonly, model/entity or null = all, scope1..3 or null = all. All scopes set on one assignment apply together, and several assignments add up). `mdm.AttributePermission` (attribute, role, access ∈ none|read|write).
+- Workflow: `mdm.ChangeRequest`, `mdm.ChangeRequestItem` (proposed values as JSON), `mdm.Comment`. Evidence files go in Rayfin storage (B-17).
+- History: `mdm.MemberHistory` (entity, memberCode, version, values JSON snapshot, changedBy, changedAt, channel ∈ ui|grid|import|api|rollback, changeRequest). This one table serves B-13, B-14 and B-16.
+- Releases & ops: `mdm.Release`, `mdm.ImportJob`, `mdm.PublishJob`, `mdm.RetentionPolicy`, `mdm.SyncPackage`.
 
-Metadata:
-- `Model` (code, name, description, owners: business owner / steward / technical owner → B-15)
-- `Entity` (model_id, code, name, isReference flag → B-05, owner fields → B-15, `editMode` ∈ direct|approval, `scopeAttr1..3` → up to 3 row-scope dimensions, each pointing to a reference attribute such as Country or Business unit)
-- `Attribute` (entity_id, code, name, dataType ∈ text|int|decimal|date|bool|reference, length, precision, scale, mandatory, defaultValue, displayOrder, displayWidth, isSensitive, referenceEntity_id, **slot** e.g. `txt07`)
-
-Data:
-- `Member`: one row per record of any entity. `entity_id`, `code` (business key, unique per entity), `name`, `status` ∈ draft|active|inactive|blocked|retired (B-06), `scope1..scope3` (copied from the entity's scope attributes on every save, so row filters are simple equality checks, B-23), `version` (int, optimistic concurrency), plus typed slots `txt01..txtNN` (`@text({max})`), `num01..numNN` (`@decimal`), `int01..`, `dt01..`, `bool01..`, `ref01..` (UUID of another Member).
-- `MemberHistory`: a full row snapshot per change (memberId, version, changedBy, changedAt, channel ∈ ui|grid|import|api|rollback, changeRequest_id). This one table serves B-13 (history), B-14 (rollback = re-apply a snapshot as a new change) and B-16 (audit: diff consecutive snapshots for old/new values).
-
-Workflow:
-- `ChangeRequest` (entity_id, requestedBy, status ∈ draft|submitted|approved|rejected|applied, comment) + `ChangeRequestItem` (member_id or new, proposed slot values) + `Comment` + evidence files in Rayfin storage (B-17).
-- `Release` (model_id, label, createdAt, createdBy, state ∈ open|published). "Published version" (B-12) = a named point in time: publishing records the release, and the publish job exports members as of that time from `MemberHistory`. No per-version copy of all members.
-
-Security:
-- `RoleAssignment` (user email/sub, role ∈ administrator|steward|requestor|approver|readonly, model_id/entity_id scope or null = all, scope1..scope3 values or null = all. A user is limited by all of the scopes set on one assignment, and several assignments add up)
-- `AttributePermission` (attribute_id, role, access ∈ none|read|write) (B-22)
-
-Ops:
-- `ImportJob`, `PublishJob`, `RetentionPolicy` (B-18), `SyncPackage` (B-31).
+**Each model is its own SQL schema, and each entity is a real table** (`[<model>].[<entity>]`, as the B-01/B-02 analogy asks), created and altered by DDL that Functions generate from metadata:
+- Fixed columns: `id` (uniqueidentifier PK), `code` (business key, unique), `name`, `status` ∈ draft|active|inactive|blocked|retired (B-06), `scope1..3` (copied from the entity's scope attributes on every save), `version` (rowversion/int for optimistic concurrency), `modifiedBy`, `modifiedAt`.
+- One typed column per attribute (`nvarchar(n)`, `decimal(p,s)`, `int`, `date`/`datetime2`, `bit`, `uniqueidentifier` FK for references). Attribute counts and text lengths are limited only by SQL Server.
+- DDL is generated only from validated metadata. Identifiers are checked against `^[A-Za-z][A-Za-z0-9_]{0,63}$` and bracket-quoted, and values are always parameterized. Destructive changes (dropping or retyping a column with data) need an explicit admin confirm and write a history entry first.
 
 ### 5.3 Security enforcement
-- Rayfin `@role` on every system entity: direct client access **denied** except harmless reads (for example metadata for UI rendering). All member reads and writes go through **Functions** (`getMembers`, `saveMembers`, `submitChangeRequest`, `approve`, `rollback`, ...). These Functions load the caller's `RoleAssignment`s, filter entities and rows, strip or deny attributes, validate against `Attribute` metadata, write `Member` + `MemberHistory` in one step, and return results.
-- Reads behind a Function still use Rayfin's generated query engine. The Function takes the grid's filter/sort/page request, adds the caller's entity and row-scope predicates, runs it through `ctx.getDataClient()`, and strips attributes the caller may not see. We pass filters through. We don't build our own query engine. *(builder call)*
-- **Open:** how a Function writes rows the caller can't write directly → spike S1 (§7). This decides whether the design holds as written.
-- **Cross-environment identity** *(builder call)*: the stable key of a member is `entity.code + member.code`, never the UUID. Attribute slots are assigned deterministically, and metadata is always synced before data, so the same attribute lands in the same slot in every environment.
+- **The MDM database is reachable only by the Functions' app identity.** End users get no permission on the Fabric SQL DB item. Every read and write goes through a Function.
+- Every Function: resolve the caller from host-verified `ctx.user.id` / email → load their `mdm.RoleAssignment` + `mdm.AttributePermission` → check entity access → build a parameterized query with row-scope predicates → return only permitted columns. Writes validate against metadata, write the entity row + `mdm.MemberHistory` in one transaction, and enforce the approval mode (no self-approval).
+- Reads: Functions accept a small, typed filter/sort/page request (field, operator ∈ eq|ne|lt|le|gt|ge|contains|startsWith|in|isNull, value, plus orderBy, page size ≤ 500 and a keyset cursor) and translate it to parameterized SQL. Field names are only accepted if they exist in metadata and are readable by the caller. **We build this query layer ourselves.** It is the main cost of B.
+- **Risk:** deployed Functions' app identity is currently the Fabric App item's owner (Learn: *Functions*). The owner can therefore reach the DB directly. That is acceptable, since the owner is the administrator, but it is documented in ops docs and re-checked if Microsoft changes the identity model.
+- **Cross-environment identity** *(builder call)*: members are identified by `entity.code + member.code`, never by `id`. Metadata is always synced before data.
 
 ### 5.4 Grid and UI
-- Excel-like grid (B-08): an open-source-friendly grid, the builder picks the library (candidate: AG Grid Community, MIT). Keyboard support and accessible errors (B-29).
+- Excel-like grid (B-08): AG Grid Community (MIT), server-side paging through the read Function. Keyboard support and accessible errors (B-29).
 - Screens: Model/Entity/Attribute designer (admin), Member grid + detail with history tab, Change request inbox (approver), Import wizard (map → preview → validate → commit), Admin: roles and scopes, retention, sync.
 
 ### 5.5 Integration
-- Read/write APIs (B-24/25): the Functions' REST endpoints (Entra-secured) plus the app's GraphQL for metadata. No separate API service.
-- Publication (B-26): a Function or Fabric pipeline turns slots back into named columns per entity and writes to a Lakehouse/Warehouse via a connector. **Only testable against a real Fabric dev workspace.** Locally we test the pivot logic only.
-- Write-back / feedback loop (B-32): inbound changes from downstream go through the same `saveMembers` / `ChangeRequest` path (channel = api), never straight into tables.
+- Read/write APIs (B-24/25): the Functions' REST endpoints (Entra-secured). No separate API service.
+- Publication (B-26): **Fabric SQL DB mirrors to OneLake automatically**, so entity tables are queryable in Fabric without our own export. A "published" view per release (`[<model>].[v_<entity>_published]`, active members as of the release, from `mdm.MemberHistory`) is what downstream consumers read. Only testable on a Fabric dev workspace.
+- Write-back / feedback loop (B-32): inbound changes from downstream go through the same save / change-request Functions (channel = api), never straight into tables.
 
 ## 6. Requirement feasibility
 
@@ -117,11 +112,11 @@ Ops:
 
 | ID | Req | Rating | Notes |
 |---|---|---|---|
-| B-01..03 | Models, entities, attributes | 🟢 | Metadata tables. Attribute count capped by slots per type |
+| B-01..03 | Models, entities, attributes | 🟢 | Model = SQL schema, entity = real table, attribute = column. Generated DDL |
 | B-04 | Mandatory/default/nullable | 🟢 | Validated in Functions from metadata |
-| B-05 | Reference data | 🟢 | Entities flagged `isReference`, `ref` slots |
+| B-05 | Reference data | 🟢 | Entities flagged `isReference`, FK columns |
 | B-06 | Lifecycle | 🟢 | `status` field, no deletes |
-| B-07 | Search/filter/sort/page | 🟡 | Native GraphQL on slots. No total count. Filtering behind a Function needs a filter-passing design |
+| B-07 | Search/filter/sort/page | 🟡 | Our own typed filter → parameterized SQL in Functions. Total counts possible (`COUNT(*)`) |
 | B-08 | Bulk grid edit | 🟢 | Grid lib + batched `saveMembers` |
 | B-09 | Excel/CSV import | 🟡 | Client-side parse, chunked commits (4 MB / 240 s limits) |
 | B-10 | Export | 🟢 | Client-side generation from paged reads |
@@ -134,9 +129,9 @@ Ops:
 | B-17 | Comments & evidence | 🟢 | Rayfin storage (25 MiB/file locally) |
 | B-18 | Retention | 🟡 | Needs a scheduled trigger. Rayfin has no scheduler → Fabric pipeline/notebook calling a Function on deploy. Manual locally |
 | B-19 | Entra ID SSO | 🟢 | Fabric SSO when deployed. Locally simulated users |
-| B-20..23 | RBAC, entity, attribute, row security | 🟡 | Function-enforced. Row scope: up to 3 dimensions per entity. **Depends on spike S1** |
+| B-20..23 | RBAC, entity, attribute, row security | 🟢 | Functions are the only path to the DB (app identity). Row scope: up to 3 dimensions. Proven in spike S1b |
 | B-24/25 | Read/write APIs | 🟡 | Function REST endpoints. External callers need Entra tokens and Fabric item permission |
-| B-26 | Publish to Lakehouse/Warehouse | 🟡 | Real Fabric only |
+| B-26 | Publish to Lakehouse/Warehouse | 🟢 | Fabric SQL DB → OneLake mirroring + published views. Real Fabric only |
 | B-27 | Availability & recovery | 🟡 | Mostly Fabric platform. We deliver a documented RPO/RTO + export-based backup |
 | B-28 | Observability | 🟡 | Function logs (30 days), our own audit/job tables. No Application Insights hookup documented |
 | B-29 | Accessibility | 🟢 | Design discipline, axe checks in tests |
@@ -148,15 +143,16 @@ No requirement is 🔴 today. S1 failing would turn B-20..23 red as designed.
 
 ## 7. Spikes (phase 0, throwaway)
 
-- **S1 — privileged writes from Functions.** Can a Function on rayfin-local (and, per docs, on Fabric) write `Member` rows that the caller can't write via GraphQL directly? Candidates: a policy that admits writes only when a server-set field matches (for example a per-call token stored by the Function), custom claims, or an app identity. **Gate** *(builder call)*: B-20..23 are Must Haves and UI-only security is an anti-goal, so downgrading to coarse policies is **not** acceptable. If none works, member data moves to Approach B (real tables in a Fabric SQL DB, written via Functions with the app identity), and metadata, workflow and UI stay as designed.
-- **S2 — slot store performance.** 100k members, filter + sort + page via GraphQL on SQLite. Check that the cost is acceptable.
-- **S3 — grid fit.** Chosen grid + 500-row batch save round trip.
+- **S1 — privileged writes via Rayfin data policies: FAILED (2026-12-06).** Guard field: an excluded field disappears from the write schema. Custom claims: scalar, max 8, eq-only, unsupported locally. App identity on the Rayfin DB: not offered. → Approach B.
+- **S1b — Functions as the only path to a SQL DB.** On rayfin-local + local SQL Server: a steward saves in their own scope via a Function, is blocked outside it, a read-only user is blocked, and a test user has no direct credential to the DB. Also: the connection factory switches between connection string (local) and `ctx.Tokens.Sql` (deployed, compile-checked only).
+- **S2b — runtime DDL + query layer.** Create an entity table from metadata, add a column to a table holding data, run the typed filter → SQL translation with 100k rows: filter + sort + keyset page < 2 s. Identifier injection attempts are rejected.
+- **S3 — grid fit.** AG Grid Community, server-side paging through the read Function, batch save of 500 rows.
 
 ## 8. Roadmap
 
 | Phase | Scope | Exit criterion |
 |---|---|---|
-| 0. Foundations | rayfin-local install (PowerShell 7), scaffold Universal App, CI (lint, test), spikes S1–S3 | Spike results written down. Security approach confirmed |
+| 0. Foundations | rayfin-local + local SQL Server, scaffold, test harness, spikes S1 (done, failed), S1b, S2b, S3 | Spike results written down. Security and query layer proven |
 | 1. Metadata & members | B-01..07, B-16 (audit via history), B-29 baseline | Admin builds a "Customer" entity in the UI. Steward creates, searches and retires members. All on rayfin-local |
 | 2. Security | B-19..23, B-15 | Automated tests prove each role, entity, attribute and row-scope rule server-side |
 | 3. Stewardship | B-08, B-12..14, B-17 | Grid bulk edit → change request → approve → history → rollback |
@@ -169,7 +165,7 @@ No requirement is 🔴 today. S1 failing would turn B-20..23 red as designed.
 - Hierarchies (B-10, B-24): parent-reference attributes only (recursive parent-child). Ordered, multi-level MDS-style explicit hierarchies stay out of scope until a client asks.
 
 ## 9. Left to the builder
-- Exact slot counts per type (start: 60 text, 30 decimal, 20 int, 20 date, 20 bool, 30 ref), and text slot lengths.
+- Migration tooling for the `mdm` schema (plain numbered `.sql` files are fine).
 - Grid, import (CSV/XLSX parser) and UI component libraries (must be permissive OSS licences).
 - Function boundaries and naming, test framework, repo layout inside the template.
 
