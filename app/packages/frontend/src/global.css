@@ -183,7 +183,7 @@
     --color-status-blocked: #f97066;
     --color-status-retired: #8d939b;
   }
-}}
+}
 
 @layer base {
   * {

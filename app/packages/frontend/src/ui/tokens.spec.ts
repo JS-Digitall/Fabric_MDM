@@ -49,3 +49,8 @@ test('nothing is loaded from a font CDN', () => {
   expect(indexHtml).not.toMatch(/fonts\.(googleapis|gstatic)\.com/);
   expect(css).not.toMatch(/https?:\/\//);
 });
+
+test('global.css braces balance (vitest skips CSS, so a syntax slip only shows in the build)', () => {
+  const stripped = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  expect(stripped.split('{').length).toBe(stripped.split('}').length);
+});
