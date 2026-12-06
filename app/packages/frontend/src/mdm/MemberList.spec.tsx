@@ -26,6 +26,26 @@ describe('MemberList', () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 
+  it('announces the row count, and shows when a new query is running', async () => {
+    const { container } = renderList();
+    await screen.findByText('C1');
+    expect(screen.getByRole('status')).toHaveTextContent('2 shown');
+    mdmMock.mockReturnValueOnce(new Promise(() => {}));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Status filter' }), { target: { value: 'all' } });
+    await waitFor(() => expect(container.querySelector('[aria-busy="true"]')).not.toBeNull());
+  });
+
+  it('drops the search when the box is cleared', async () => {
+    renderList();
+    await screen.findByText('C1');
+    const box = screen.getByRole('searchbox', { name: /search/i });
+    fireEvent.change(box, { target: { value: 'acme' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(lastQuery()).toMatchObject({ search: 'acme' }));
+    fireEvent.change(box, { target: { value: '' } });
+    await waitFor(() => expect(lastQuery()).not.toHaveProperty('search'));
+  });
+
   it('sorts on the server when a header is clicked', async () => {
     renderList();
     await screen.findByText('C1');

@@ -15,10 +15,10 @@ colors:
   hover: "#f0f0ee"
   danger: "#b42318"
   status-draft: "#8a5a00"
-  status-active: "#1a7f37"
+  status-active: "#17733a"
   status-inactive: "#5f6670"
   status-blocked: "#b42318"
-  status-retired: "#6b7178"
+  status-retired: "#5c6168"
 typography:
   label:
     fontFamily: "Segoe UI Variable Text, Segoe UI, system-ui, -apple-system, Helvetica Neue, Arial, sans-serif"
@@ -114,7 +114,7 @@ One brand accent on a neutral, very slightly warm grey ground.
 ### Neutral
 - **Shell** (#f4f4f3): rail, page ground, table header ground.
 - **Surface** (#ffffff): grid, detail pane, forms, panels.
-- **Ink** (#1f2328) and **Ink muted** (#5f6670): text and labels. Muted text still meets 4.5:1 on both grounds.
+- **Ink** (#1f2328) and **Ink muted** (#5f6670): text and labels. Muted text still meets 4.5:1 on both grounds; status text meets it on the selection tint and hover too.
 - **Rule** (#e3e3e0): hairlines between cells, rows and areas.
 - **Control border** (#8c8c87): input, select and secondary-button borders (≥ 3:1 on surface).
 
@@ -205,7 +205,7 @@ AG Grid uses `gridTheme` with 32 px rows and caps headers. The code column is pi
 ### Final actions
 There are no dialogs yet. Final actions use `InlineConfirm`:
 - The button becomes the question with Confirm (danger) and Cancel, in place.
-- Focus moves to Cancel. Escape cancels, and it withdraws itself after 10 s.
+- Focus moves to Cancel. Escape cancels, and it withdraws when focus leaves it. There is no timer (WCAG 2.2.1).
 
 ### Navigation guard
 While a member has unsaved edits, `setNavigationGuard` holds every hash navigation (rail, grid, breadcrumb, browser Back). The detail then shows the warning notice with Save and Discard. Closing the tab asks the browser to confirm.

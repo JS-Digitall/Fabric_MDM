@@ -1,8 +1,11 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Button } from './button';
 
+/** Shows its label only after 200 ms, so fast loads (stepping through members) do not flash. */
 export function LoadingState({ label }: { label: string }) {
-  return <p aria-live="polite" className="text-130 text-muted-foreground">{label}</p>;
+  const [shown, setShown] = useState(false);
+  useEffect(() => { const t = setTimeout(() => setShown(true), 200); return () => clearTimeout(t); }, []);
+  return <p aria-live="polite" className="text-130 text-muted-foreground">{shown ? label : ''}</p>;
 }
 
 export function EmptyState({ title, children }: { title: string; children?: ReactNode }) {

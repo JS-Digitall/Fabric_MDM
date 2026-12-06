@@ -26,9 +26,16 @@ describe('Field', () => {
     expect(screen.getByText('21 / 20 — too long')).toBeVisible();
   });
 
-  it('says when a field is required', async () => {
+  it('says when a field is required, to screen readers too', async () => {
     const { container } = text({ required: true });
     expect(screen.getByText('Required')).toBeVisible();
+    expect(screen.getByLabelText('Segment')).toHaveAttribute('aria-required', 'true');
     expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it('does not announce each field error on its own, and keeps the hint and capacity described', () => {
+    text({ error: 'Too long', hint: 'Short code', capacity: { used: 21, max: 20 } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByLabelText('Segment')).toHaveAccessibleDescription('Too long Short code 21 / 20 — too long');
   });
 });

@@ -39,7 +39,7 @@ describe('AttributeForm', () => {
     expect(mdmMock).toHaveBeenCalledWith('addAttribute', expect.objectContaining({
       modelCode: 'crm', entityCode: 'Customer', attribute: expect.objectContaining({ code: 'qty', dataType: 'int', mandatory: true, defaultValue: null }),
     }));
-    expect(await screen.findByLabelText('Default value')).toHaveAccessibleDescription('Existing members need a value');
+    expect(await screen.findByLabelText('Default value')).toHaveAccessibleDescription('Existing members need a value Fills existing members');
   });
 
   it('sends no reference target until one is chosen', () => {

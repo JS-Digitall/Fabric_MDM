@@ -9,6 +9,7 @@ describe('TitleBlock', () => {
     const terms = [...container.querySelectorAll('dt')].map((d) => d.textContent);
     expect(terms).toEqual(['Name', 'Version']);
     expect(screen.getByText('Acme').tagName).toBe('DD');
+    expect(screen.getByText('Acme')).not.toHaveClass('truncate'); // long values wrap, never cut off
     expect(await axe(container)).toHaveNoViolations();
   });
 });

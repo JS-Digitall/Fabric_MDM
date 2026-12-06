@@ -12,7 +12,7 @@ export function TitleBlock({ cells, label, className }: { cells: { label: string
         {cells.map((c) => (
           <div key={c.label} className={cn('min-w-0 border-t border-l border-border px-3.5 py-2', SPAN[c.span ?? 1])}>
             <dt className="text-110 font-semibold uppercase tracking-[0.06em] text-muted-foreground">{c.label}</dt>
-            <dd className="tabular truncate text-300 font-semibold">{c.value}</dd>
+            <dd className="tabular break-words text-300 font-semibold">{c.value}</dd>
           </div>
         ))}
       </dl>

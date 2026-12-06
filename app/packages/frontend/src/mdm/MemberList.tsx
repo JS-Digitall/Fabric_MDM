@@ -31,6 +31,10 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
   const [draft, setDraft] = useState('');
   const [q, setQ] = useState<Query>({ search: '', status: 'live', orderBy: [] });
   const [page, setPage] = useState<Page | null>(null);
+  // Which query the shown page answers; while it differs from the current one, a request is running.
+  const queryKey = JSON.stringify([q, modelCode, entityCode, reloadToken]);
+  const [pageKey, setPageKey] = useState(queryKey);
+  const fetching = page !== null && pageKey !== queryKey;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -44,7 +48,7 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
   useEffect(() => {
     let live = true;
     request().then(
-      (p) => { if (live) { setPage(p); setError(null); } },
+      (p) => { if (live) { setPage(p); setPageKey(queryKey); setError(null); } },
       (e: unknown) => { if (live) setError(e instanceof Error ? e.message : String(e)); },
     );
     return () => { live = false; };
@@ -82,7 +86,7 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
     const noClientSort = () => 0; // the server sorts; the grid only reports which header was clicked
     const attrs = [...(entity?.attributes ?? [])].sort((a, b) => a.displayOrder - b.displayOrder);
     return [
-      { colId: 'code', headerName: 'Code', field: 'code', width: 140, pinned: 'left', comparator: noClientSort, cellClass: 'font-monospace',
+      { colId: 'code', headerName: 'Code', field: 'code', width: 140, pinned: 'left', comparator: noClientSort,
         cellRenderer: (p: { value: string }) => <a href={memberHref(p.value)} className="font-semibold text-brand-foreground underline-offset-2 hover:underline">{p.value}</a> },
       { colId: 'name', headerName: 'Name', field: 'name', width: 220, comparator: noClientSort },
       { colId: 'status', headerName: 'Status', field: 'status', width: 120, comparator: noClientSort,
@@ -126,7 +130,8 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
         />
         <div className="flex flex-wrap items-center gap-2">
           <input type="search" aria-label="Search members by code or name" placeholder="Search code or name, then Enter"
-            className={cn(controlClass, 'max-w-72')} value={draft} onChange={(e) => setDraft(e.target.value)}
+            className={cn(controlClass, 'max-w-72')} value={draft}
+            onChange={(e) => { setDraft(e.target.value); if (e.target.value === '') setQ((s) => (s.search ? { ...s, search: '' } : s)); }}
             onKeyDown={(e) => { if (e.key === 'Enter') setQ((s) => ({ ...s, search: draft.trim() })); }} />
           <select aria-label="Status filter" className={cn(controlClass, 'w-40')} value={q.status} onChange={(e) => setQ((s) => ({ ...s, status: e.target.value }))}>
             <option value="live">Not retired</option>
@@ -138,15 +143,17 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
       {error && <p role="alert" className="px-4 py-3 text-130 text-destructive">Members could not load: {error}</p>}
       {page === null && !error && <div className="px-4 py-3"><LoadingState label="Loading members…" /></div>}
       {page && (
-        <div className="min-h-0 flex-1 overflow-auto">
+        <>
+        <div aria-busy={fetching || undefined} className="min-h-0 flex-1 transition-opacity duration-[120ms] aria-busy:opacity-60">
           <AgGridReact<MemberRow>
             theme={gridTheme}
             rowData={page.rows}
             columnDefs={columns}
             getRowId={(p) => p.data.id}
             rowClassRules={rowClassRules}
-            domLayout="autoHeight"
+            containerStyle={{ height: '100%' }}
             suppressColumnVirtualisation
+            tabToNextCell={() => false /* Tab leaves the grid; arrows move inside it */}
             onSortChanged={onSortChanged}
             onRowDoubleClicked={(e) => { if (e.data) open(e.data.code); }}
             onCellKeyDown={(e) => {
@@ -154,11 +161,12 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
             }}
             overlayNoRowsTemplate={q.search ? 'No members match this search.' : 'No members yet.'}
           />
-          <div className="flex items-center gap-3 border-t border-border px-4 py-2 text-200 text-muted-foreground">
-            <span className="tabular">{formatInt(page.rows.length)} shown</span>
-            {page.nextCursor && <Button variant="secondary" size="sm" busy={busy} onClick={() => void loadMore()}>Load more</Button>}
-          </div>
         </div>
+        <div className="flex items-center gap-3 border-t border-border px-4 py-2 text-200 text-muted-foreground">
+          <span role="status" className="tabular">{formatInt(page.rows.length)} shown</span>
+          {page.nextCursor && <Button variant="secondary" size="sm" busy={busy} onClick={() => void loadMore()}>Load more</Button>}
+        </div>
+        </>
       )}
     </div>
   );

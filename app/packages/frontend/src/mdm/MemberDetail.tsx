@@ -41,8 +41,10 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, showBack = 
   const [form, setForm] = useState<Form>(blank);
   const [reloads, setReloads] = useState(0);
   const [options, setOptions] = useState<Record<string, RefOption[]>>({});
-  const { busy, run, fieldError, otherErrors } = useAction();
+  const { busy, run, errors, fieldError, otherErrors } = useAction();
   const formRef = useRef<HTMLFormElement>(null);
+  const heldSave = useRef<HTMLButtonElement>(null);
+  const [saved, setSaved] = useState<string | null>(null);
 
   // Unsaved edits: an existing member differs from its stored values; a new one from its defaults.
   const fromMember = (m: MemberRow): Form => ({ code: m.code, name: m.name ?? '', values: { ...m.values } });
@@ -52,6 +54,17 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, showBack = 
     : JSON.stringify(form) !== JSON.stringify(blank()));
   useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+
+  // A held navigation or a failed save moves focus to what needs the steward next.
+  const held = !!heldNavigation && dirty;
+  useEffect(() => {
+    if (!held) return;
+    heldSave.current?.scrollIntoView?.({ block: 'nearest' });
+    heldSave.current?.focus();
+  }, [held]);
+  useEffect(() => {
+    if (errors.some((e) => e.field)) formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  }, [errors]);
 
   useEffect(() => {
     if (code === undefined) return;
@@ -104,13 +117,22 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, showBack = 
         window.location.hash = formatRoute({ view: 'member', model: modelCode, entity: entityCode, code: m.code });
       });
     } else {
-      void run(() => mdm('updateMember', { ...common, code: member.code, expectedVersion: member.version }), (m) => { setReloads((n) => n + 1); onSaved?.(m); });
+      void run(() => mdm('updateMember', { ...common, code: member.code, expectedVersion: member.version }), (m) => applySaved(m, `Saved, version ${m.version}`));
     }
   }
   function move(status: MemberStatus) {
     if (!member) return;
     void run(() => mdm('setMemberStatus', { modelCode, entityCode, code: member.code, expectedVersion: member.version, status, channel: 'ui' }),
-      (m) => { setReloads((n) => n + 1); onSaved?.(m); });
+      (m) => applySaved(m, `Status is now ${STATUS_LABEL[m.status]}, version ${m.version}`));
+  }
+  // The returned row is the stored state: show it at once (no flash of stale "unsaved"), then refresh only the revisions.
+  function applySaved(m: MemberRow, message: string) {
+    setLoad((l) => (l.state === 'ready' ? { ...l, member: m } : l));
+    setForm(fromMember(m));
+    setSaved(message);
+    onSaved?.(m);
+    mdm('getMemberHistory', { modelCode, entityCode, code: m.code })
+      .then((history) => setLoad((l) => (l.state === 'ready' ? { ...l, history } : l)), () => {});
   }
 
   const fields = changedFields(load.history);
@@ -138,8 +160,8 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, showBack = 
       <form ref={formRef} onSubmit={save} noValidate className="flex flex-col gap-4 border-b border-border p-4">
         {heldNavigation && dirty && (
           <Notice tone="warning" actions={<>
-            <Button size="sm" busy={busy} onClick={() => formRef.current?.requestSubmit()}>Save</Button>
-            <Button size="sm" variant="secondary" onClick={() => { setForm(member ? fromMember(member) : blank()); onDiscard?.(); }}>Discard</Button>
+            <Button ref={heldSave} size="sm" variant="secondary" busy={busy} onClick={() => formRef.current?.requestSubmit()}>Save</Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setForm(member ? fromMember(member) : blank()); onDiscard?.(); }}>Discard</Button>
           </>}>Save or discard your changes first</Notice>
         )}
         {readOnly && (
@@ -148,18 +170,18 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, showBack = 
         <div className="grid gap-x-4 gap-y-3 @[520px]:grid-cols-2">
           {!member && (
             <Field label="Code" required error={fieldError('code')}>
-              {(p) => <input {...p} className={`${controlClass} font-monospace`} value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} />}
+              {(p) => <input {...p} className={controlClass} value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} />}
             </Field>
           )}
           <Field label="Name" error={fieldError('name')}>
-            {(p) => <input {...p} disabled={readOnly} className={controlClass} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />}
+            {(p) => <input {...p} readOnly={readOnly} className={controlClass} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />}
           </Field>
           {attrs.map((a) => {
             const v = form.values[a.code];
             const capacity = a.dataType === 'text' && a.length ? { used: typeof v === 'string' ? v.length : 0, max: a.length } : undefined;
             return (
               <Field key={a.code} label={a.name} error={fieldError(a.code)} inline={a.dataType === 'bool'} required={a.mandatory} capacity={readOnly ? undefined : capacity}>
-                {(p) => <ValueInput {...p} attr={a} disabled={readOnly} options={options[a.code]} value={v ?? null}
+                {(p) => <ValueInput {...p} attr={a} readOnly={readOnly} options={options[a.code]} value={v ?? null}
                   onChange={(nv) => setForm((f) => ({ ...f, values: { ...f.values, [a.code]: nv } }))} />}
               </Field>
             );
@@ -172,6 +194,7 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, showBack = 
           <div className="flex flex-wrap items-center gap-2">
             <Button type="submit" busy={busy}>{member ? 'Save' : 'Create member'}</Button>
             {member && dirty && <Button variant="ghost" onClick={() => setForm(fromMember(member))}>Undo changes</Button>}
+            <p role="status" className="text-200 text-muted-foreground">{!dirty && saved}</p>
             {moves.length > 0 && (
               <div role="group" aria-label="Change status" className="ml-auto flex flex-wrap items-center gap-2">
                 {moves.filter((st) => st !== 'retired').map((st) => (

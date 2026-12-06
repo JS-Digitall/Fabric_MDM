@@ -29,7 +29,7 @@ describe('CatalogDesigner', () => {
     fireEvent.change(screen.getByLabelText('Code'), { target: { value: '9x' } });
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'X' } });
     fireEvent.click(screen.getByRole('button', { name: /create model/i }));
-    expect(await screen.findByLabelText('Code')).toHaveAccessibleDescription('Use a letter first');
+    expect(await screen.findByLabelText('Code')).toHaveAccessibleDescription('Use a letter first Becomes the SQL schema name');
     expect(screen.getByLabelText('Code')).toHaveAttribute('aria-invalid', 'true');
   });
 

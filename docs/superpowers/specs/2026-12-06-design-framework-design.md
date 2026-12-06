@@ -83,7 +83,7 @@ Status colours are separate tokens (`--color-status-*`). Each status has a text 
 | Status | Text colour |
 |---|---|
 | draft | amber `#8a5a00` |
-| active | green `#1a7f37` |
+| active | green `#17733a` |
 | inactive | grey `#5f6670` |
 | blocked | red `#b42318` |
 | retired | grey `#8b9097` (row text is greyed too) |
@@ -163,7 +163,7 @@ The builder sets exact dark values; they must pass the same contrast checks.
 
 There are no dialogs in this phase. A final action such as Retire uses an **inline confirm**:
 - The button turns into "Retire permanently?" with Confirm (danger) and Cancel, in place.
-- Focus moves to Cancel. Escape cancels, and it cancels itself after 10 s.
+- Focus moves to Cancel. Escape cancels, and it cancels when focus leaves it. No timer (review ruling, WCAG 2.2.1).
 - `DESIGN.md` records this as the pattern for final actions until phase 2 adds dialogs.
 
 ### Dates and numbers

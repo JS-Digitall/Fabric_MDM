@@ -34,7 +34,9 @@ const PAIRS: [string, string, number][] = [
   ['primary-foreground', 'primary', 4.5], ['brand-foreground', 'card', 4.5],
   ['accent-foreground', 'accent', 4.5], ['foreground', 'accent', 4.5],
   ['input', 'card', 3], ['ring', 'card', 3], ['destructive', 'card', 4.5],
-  ...(['draft', 'active', 'inactive', 'blocked', 'retired'] as const).map((s): [string, string, number] => [`status-${s}`, 'card', 4.5]),
+  // Status text also sits on the selected-row tint and the hover ground.
+  ...(['draft', 'active', 'inactive', 'blocked', 'retired'] as const).flatMap((s): [string, string, number][] =>
+    ['card', 'accent', 'hover'].map((bg): [string, string, number] => [`status-${s}`, bg, 4.5])),
 ];
 
 describe.each([['light', light], ['dark', dark]] as const)('%s tokens', (_name, t) => {

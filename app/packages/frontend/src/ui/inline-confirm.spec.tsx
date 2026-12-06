@@ -30,11 +30,25 @@ describe('InlineConfirm', () => {
     expect(screen.queryByText('Retire permanently?')).toBeNull();
   });
 
-  it('cancels itself after 10 seconds', () => {
+  it('waits while focus is inside, with no time limit', () => {
     vi.useFakeTimers();
     setup();
     fireEvent.click(screen.getByRole('button', { name: 'Retire' }));
-    act(() => { vi.advanceTimersByTime(10_000); });
+    act(() => { vi.advanceTimersByTime(60_000); });
+    expect(screen.getByText('Retire permanently?')).toBeVisible();
+  });
+
+  it('withdraws when focus leaves the question', () => {
+    render(<><InlineConfirm label="Retire" question="Retire permanently?" confirmLabel="Retire" onConfirm={() => {}} /><button type="button">Elsewhere</button></>);
+    fireEvent.click(screen.getByRole('button', { name: 'Retire' }));
+    fireEvent.focusOut(screen.getByRole('button', { name: 'Cancel' }), { relatedTarget: screen.getByRole('button', { name: 'Elsewhere' }) });
     expect(screen.queryByText('Retire permanently?')).toBeNull();
+  });
+
+  it('puts focus back on the trigger after Confirm', () => {
+    setup();
+    fireEvent.click(screen.getByRole('button', { name: 'Retire' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retire' }));
+    expect(screen.getByRole('button', { name: 'Retire' })).toHaveFocus();
   });
 });

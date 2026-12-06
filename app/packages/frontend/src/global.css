@@ -13,12 +13,12 @@
   /* END BRAND */
   --color-hover: #f0f0ee; /* row/cell/control hover surface */
 
-  /* Member lifecycle status, as text and dot colours (each ≥ 4.5:1 on card) */
+  /* Member lifecycle status, as text and dot colours (each ≥ 4.5:1 on card, selection tint and hover) */
   --color-status-draft: #8a5a00;
-  --color-status-active: #1a7f37;
+  --color-status-active: #17733a;
   --color-status-inactive: #5f6670;
   --color-status-blocked: #b42318;
-  --color-status-retired: #6b7178;
+  --color-status-retired: #5c6168;
 }
 
 @theme {
@@ -182,7 +182,7 @@
     --color-status-active: #57b46a;
     --color-status-inactive: #a2a8b0;
     --color-status-blocked: #f97066;
-    --color-status-retired: #8d939b;
+    --color-status-retired: #9ba1a9;
   }
 }
 
