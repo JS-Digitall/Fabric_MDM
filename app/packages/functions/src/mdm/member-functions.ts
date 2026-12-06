@@ -11,8 +11,10 @@ import {
   bindParams, buildSelect, cursorFor, ident, ParamBag, schemaIdent, scopePredicate, selectList, SYSTEM_FIELDS,
   type FieldDef, type ScopeGroup,
 } from '../query.js';
-import { callerEmail, inScope, requireScope } from './authz.js';
-import { loadEntity, toField, type EntityMeta } from './catalog.js';
+import {
+  bestAccess, callerEmail, fieldPolicy, inScope, readableIn, requireScope, writableIn, type FieldPolicy,
+} from './authz.js';
+import { loadEntity, loadRules, toField, type EntityMeta } from './catalog.js';
 import { TRANSITIONS, validateValues } from './validate.js';
 
 type In<K extends keyof MdmFunctionsSchema> = MdmFunctionsSchema[K]['input']['input'];
@@ -43,7 +45,8 @@ async function context(ctx: SqlContext, model: string, entity: string, op: 'read
   const meta = await loadEntity(db, String(model), String(entity));
   const scope = requireScope(caller, String(model), String(entity), op, meta?.scopeAttrs ?? NO_SCOPE);
   if (!meta) throw new Error(`Unknown entity ${model}.${entity}`);
-  return { db, caller, meta, scope };
+  const policy = fieldPolicy(caller, meta, await loadRules(db, meta.modelCode, meta.code));
+  return { db, caller, meta, scope, policy };
 }
 
 const table = (meta: EntityMeta) => `${schemaIdent(meta.modelCode)}.${ident(meta.code)}`;
@@ -103,6 +106,23 @@ function scopeOf(meta: EntityMeta, values: Record<string, unknown>): (string | n
   return meta.scopeAttrs.map((attr) => (attr === null ? null : ((values[attr] as string | null | undefined) ?? null)));
 }
 
+/** Drops attribute values the caller can't read on this row (judged by the row's own scope) and lists them in `masked`. */
+export function maskMember(meta: EntityMeta, policy: FieldPolicy, row: MemberRow): MemberRow {
+  const readable = readableIn(policy, scopeOf(meta, row.values));
+  return {
+    ...row,
+    values: Object.fromEntries(Object.entries(row.values).filter(([k]) => readable.has(k))),
+    masked: meta.attributes.map((a) => a.code).filter((c) => !readable.has(c)),
+  };
+}
+
+/** A given attribute must be writable on every one of `rowScopes` (new row and, for updates, stored row). */
+function forbiddenErrors(meta: EntityMeta, policy: FieldPolicy, given: Record<string, unknown>, ...rowScopes: (string | null)[][]): FieldError[] {
+  const writable = rowScopes.map((s) => writableIn(policy, s));
+  return meta.attributes.filter((a) => Object.hasOwn(given, a.code) && !writable.every((w) => w.has(a.code)))
+    .map((a) => fe(a.code, 'forbiddenField', `${a.name} can't be changed with your access`));
+}
+
 function scopeError(meta: EntityMeta): FieldError {
   return fe(meta.scopeAttrs.find((a) => a !== null) ?? null, 'invalid', 'This value is outside your scope');
 }
@@ -139,9 +159,10 @@ const notSupported = (meta: EntityMeta): FieldError[] =>
  */
 async function applyUpdate(
   ctx: SqlContext, key: { modelCode: string; entityCode: string; code: string }, expectedVersion: number, channel: unknown,
+  given: Record<string, unknown>,
   change: (stored: MemberRow, meta: EntityMeta) => { values: Record<string, unknown>; name: string | null; status: MemberStatus } | FieldError[],
 ): Promise<Result<MemberRow>> {
-  const { db, caller, meta, scope } = await context(ctx, key.modelCode, key.entityCode, 'write');
+  const { db, caller, meta, scope, policy } = await context(ctx, key.modelCode, key.entityCode, 'write');
   const blocked = notSupported(meta);
   if (blocked.length) return fail(blocked);
   return inTx(db, async (tx) => {
@@ -158,6 +179,8 @@ async function applyUpdate(
     Object.assign(next.values, changed); // canonical reference codes
     const rowScope = scopeOf(meta, next.values);
     if (!inScope(scope, rowScope)) throw new Refusal([scopeError(meta)]);
+    const forbidden = forbiddenErrors(meta, policy, given, rowScope, scopeOf(meta, stored.values));
+    if (forbidden.length) throw new Refusal(forbidden);
     const bag = new ParamBag();
     const sets = [
       ...meta.attributes.filter((a) => Object.hasOwn(next.values, a.code)).map((a) => `${ident(a.code)} = ${bag.add(toField(a), next.values[a.code])}`),
@@ -172,55 +195,71 @@ async function applyUpdate(
     if (!res.rowsAffected[0]) throw new Refusal([fe(null, 'conflict', 'Someone else changed this member')]);
     const row = toMember(meta, (await readRow(() => tx.request(), meta, stored.code, [{}]))!);
     await writeHistory(tx, meta, row, caller.email, channelOf(channel));
-    return ok(row);
+    return ok(maskMember(meta, policy, row));
   });
 }
 
 udf.func('queryMembers', async (input: In<'queryMembers'>, ctx: SqlContext): Promise<{ rows: MemberRow[]; nextCursor: string | null }> => {
-  const { db, meta, scope } = await context(ctx, input.modelCode, input.entityCode, 'read');
+  const { db, meta, scope, policy } = await context(ctx, input.modelCode, input.entityCode, 'read');
   const req = { search: input.search, filters: input.filters ?? [], orderBy: input.orderBy ?? [], pageSize: input.pageSize, after: input.after };
-  const q = buildSelect(meta.modelCode, meta.code, meta.fields, req, scope);
+  // A filter or sort on a field hidden in any read group would leak values by elimination.
+  const filterable = meta.fields.filter((f) => SYSTEM_FIELDS.some((s) => s.code === f.code) || policy.readEverywhere.has(f.code));
+  const q = buildSelect(meta.modelCode, meta.code, meta.fields, req, scope, filterable);
   const rows = (await bindParams(db.request(), q.params).query(q.text)).recordset as Record<string, unknown>[];
   const last = rows.at(-1);
   return {
-    rows: rows.map((r) => toMember(meta, r)),
+    rows: rows.map((r) => maskMember(meta, policy, toMember(meta, r))),
     nextCursor: last && rows.length === q.params.top.value ? cursorFor(last, req.orderBy) : null,
   };
 }, []);
 
 udf.func('getMember', async (input: In<'getMember'>, ctx: SqlContext): Promise<MemberRow | null> => {
-  const { db, meta, scope } = await context(ctx, input.modelCode, input.entityCode, 'read');
+  const { db, meta, scope, policy } = await context(ctx, input.modelCode, input.entityCode, 'read');
   const raw = await readRow(() => db.request(), meta, String(input.code), scope);
-  return raw ? toMember(meta, raw) : null;
+  return raw ? maskMember(meta, policy, toMember(meta, raw)) : null;
 }, []);
 
 udf.func('getMemberHistory', async (input: In<'getMemberHistory'>, ctx: SqlContext): Promise<HistoryEntry[]> => {
-  const { db, meta, scope } = await context(ctx, input.modelCode, input.entityCode, 'read');
-  if (!(await readRow(() => db.request(), meta, String(input.code), scope))) return [];
+  const { db, meta, scope, policy } = await context(ctx, input.modelCode, input.entityCode, 'read');
+  const current = await readRow(() => db.request(), meta, String(input.code), scope);
+  if (!current) return [];
+  // Judged by the member's current row scope, so access to old values follows access to the member today.
+  const readable = readableIn(policy, scopeOf(meta, toMember(meta, current).values));
+  const masked = meta.attributes.map((a) => a.code).filter((c) => !readable.has(c));
   const r = await db.request().input('m', sql.NVarChar(64), meta.modelCode).input('e', sql.NVarChar(64), meta.code)
     .input('c', sql.NVarChar(100), input.code)
     .query(`SELECT version, status, name, [values], changedBy, changedAt, channel FROM mdm.MemberHistory
             WHERE modelCode = @m AND entityCode = @e AND memberCode = @c ORDER BY version DESC`);
   return r.recordset.map((h: { version: number; status: MemberStatus; name: string | null; values: string; changedBy: string; changedAt: Date; channel: HistoryEntry['channel'] }) => ({
-    version: h.version, status: h.status, name: h.name, values: JSON.parse(h.values) as Record<string, MemberValue>,
-    changedBy: h.changedBy, changedAt: h.changedAt.toISOString(), channel: h.channel, masked: [],
+    version: h.version, status: h.status, name: h.name,
+    values: Object.fromEntries(Object.entries(JSON.parse(h.values) as Record<string, MemberValue>).filter(([k]) => readable.has(k))),
+    changedBy: h.changedBy, changedAt: h.changedAt.toISOString(), channel: h.channel, masked,
   }));
 }, []);
 
 udf.func('createMember', async (input: In<'createMember'>, ctx: SqlContext): Promise<Result<MemberRow>> => {
-  const { db, caller, meta, scope } = await context(ctx, input.modelCode, input.entityCode, 'write');
+  const { db, caller, meta, scope, policy } = await context(ctx, input.modelCode, input.entityCode, 'write');
   const errors = notSupported(meta);
   if (errors.length) return fail(errors);
   if (typeof input.code !== 'string' || !MEMBER_CODE.test(input.code)) errors.push(fe('code', 'invalid', 'Use letters, digits, _ . - (max 100), starting with a letter or digit'));
   if (input.name !== undefined && input.name !== null && (typeof input.name !== 'string' || input.name.length > 200)) errors.push(fe('name', 'tooLong', 'At most 200 characters'));
   const v = validateValues(meta, input.values ?? {}, 'create');
-  if (!v.ok) errors.push(...v.errors);
+  if (!v.ok) {
+    const name = new Map(meta.attributes.map((a) => [a.code, a.name]));
+    // shortcut: "can't write" means in no group (row scope isn't known before validation); only the message differs.
+    const unwritable = (e: FieldError) => e.code === 'required' && e.field !== null && bestAccess(policy, e.field) !== 'write'
+      && !Object.hasOwn(input.values ?? {}, e.field);
+    errors.push(...v.errors.map((e) => (unwritable(e)
+      ? fe(e.field, 'required', `Only someone with access to ${name.get(e.field!)} can create this member`) : e)));
+  }
   if (errors.length || !v.ok) return fail(errors);
   return inTx(db, async (tx) => {
     const refErrors = await referenceErrors(tx, meta, v.values);
     if (refErrors.length) throw new Refusal(refErrors);
     const rowScope = scopeOf(meta, v.values);
     if (!inScope(scope, rowScope)) throw new Refusal([scopeError(meta)]);
+    const forbidden = forbiddenErrors(meta, policy, input.values ?? {}, rowScope);
+    if (forbidden.length) throw new Refusal(forbidden);
     const bag = new ParamBag();
     const cols = ['[code]', '[name]', '[scope1]', '[scope2]', '[scope3]', '[modifiedBy]', ...meta.attributes.map((a) => ident(a.code))];
     const vals = [
@@ -238,12 +277,12 @@ udf.func('createMember', async (input: In<'createMember'>, ctx: SqlContext): Pro
     }
     const row = toMember(meta, (await readRow(() => tx.request(), meta, input.code, [{}]))!);
     await writeHistory(tx, meta, row, caller.email, channelOf(input.channel));
-    return ok(row);
+    return ok(maskMember(meta, policy, row));
   });
 }, []);
 
 udf.func('updateMember', async (input: In<'updateMember'>, ctx: SqlContext): Promise<Result<MemberRow>> =>
-  applyUpdate(ctx, input, input.expectedVersion, input.channel, (stored, meta) => {
+  applyUpdate(ctx, input, input.expectedVersion, input.channel, input.values ?? {}, (stored, meta) => {
     if (stored.status === 'retired') return [fe('status', 'transition', 'Retired members are read-only')];
     const v = validateValues(meta, input.values ?? {}, 'update');
     const errors = v.ok ? [] : [...v.errors];
@@ -257,7 +296,7 @@ udf.func('updateMember', async (input: In<'updateMember'>, ctx: SqlContext): Pro
   }), []);
 
 udf.func('setMemberStatus', async (input: In<'setMemberStatus'>, ctx: SqlContext): Promise<Result<MemberRow>> =>
-  applyUpdate(ctx, input, input.expectedVersion, input.channel, (stored) => {
+  applyUpdate(ctx, input, input.expectedVersion, input.channel, {}, (stored) => {
     if (!STATUSES.has(input.status) || !TRANSITIONS[stored.status].includes(input.status)) {
       return [fe('status', 'transition', `Cannot change status from ${stored.status} to ${String(input.status)}`)];
     }

@@ -141,17 +141,20 @@ function decodeCursor(after: string, expected: number): (string | number | boole
 }
 
 /**
- * Builds a parameterized keyset-paged SELECT. Only fields in `readable` can be selected,
- * filtered or sorted; every value travels as a typed parameter. NULL sorts lowest (SQL Server order).
+ * Builds a parameterized keyset-paged SELECT. Only fields in `readable` can be selected, and only
+ * those in `filterable` filtered or sorted; every value travels as a typed parameter. NULL sorts lowest (SQL Server order).
  */
 export function buildSelect(
   model: string, entity: string, readable: FieldDef[], req: Omit<MemberQuery, 'modelCode' | 'entityCode'>, scope: ScopeGroup[],
+  filterable: FieldDef[] = readable,
 ): { text: string; params: Record<string, SqlParam> } {
   const table = `${schemaIdent(model)}.${ident(entity)}`;
   const byCode = new Map(readable.map((f) => [f.code, f]));
+  const allowed = new Set(filterable.map((f) => f.code));
   const field = (code: string): FieldDef => {
     const f = byCode.get(code);
     if (!f) throw new Error(`Unknown or non-readable field: ${code}`);
+    if (!allowed.has(code)) throw new Error(`Forbidden: field ${code}`);
     return f;
   };
   const bag = new ParamBag();
