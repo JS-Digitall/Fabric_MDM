@@ -14,9 +14,10 @@ export function Popover({ trigger, label, children }: {
         popover="auto"
         role="dialog"
         aria-label={label}
-        onToggle={(e) => {
+        onBeforeToggle={(e) => {
           const open = (e as unknown as ToggleEvent).newState === 'open';
           setExpanded(open);
+          // shortcut: the panel does not follow scroll or resize while open; light-dismiss makes that rare.
           // The top layer ignores the wrapper's position, so place the panel below the trigger by hand.
           const t = open && document.querySelector(`[popovertarget="${id}"]`);
           if (t) { const r = t.getBoundingClientRect(); e.currentTarget.style.inset = `${r.bottom + 4}px auto auto ${r.left}px`; }

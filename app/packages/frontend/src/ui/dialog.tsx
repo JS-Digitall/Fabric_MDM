@@ -15,6 +15,7 @@ export function Dialog({ open, onClose, title, children, footer }: {
     if (!el || !open) return undefined;
     const opener = document.activeElement as HTMLElement | null;
     el.showModal();
+    // A detached opener leaves focus on <body>; callers that remove the opener should refocus themselves.
     return () => { el.close(); opener?.focus(); };
   }, [open]);
 
@@ -23,6 +24,8 @@ export function Dialog({ open, onClose, title, children, footer }: {
       ref={ref}
       aria-labelledby={titleId}
       onCancel={(e) => { e.preventDefault(); onClose(); }}
+      // Native close without React (Chrome allows preventing `cancel` once per user activation): sync state.
+      onClose={() => { if (open) onClose(); }}
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
       className="m-auto w-[min(32rem,calc(100vw-2rem))] rounded-[var(--radius)] border border-border bg-popover p-0 text-popover-foreground shadow-float backdrop:bg-foreground/40"
     >

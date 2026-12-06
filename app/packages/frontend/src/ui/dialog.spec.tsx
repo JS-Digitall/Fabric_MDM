@@ -36,6 +36,16 @@ describe('Dialog', () => {
     expect(ev.defaultPrevented).toBe(true);
   });
 
+  it('a native close that React did not ask for reports onClose', () => {
+    const onClose = vi.fn();
+    const { rerender } = render(ui(true, onClose));
+    screen.getByRole('dialog').dispatchEvent(new Event('close'));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    rerender(ui(false, onClose)); // closing from React must not report again
+    screen.getByRole('dialog', { hidden: true }).dispatchEvent(new Event('close'));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it('a backdrop click closes, a click inside does not', () => {
     const onClose = vi.fn();
     render(ui(true, onClose));
