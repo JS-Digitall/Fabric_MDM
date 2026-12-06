@@ -2,3 +2,4 @@
 // Contract: packages/shared/src/mdm.ts (MdmFunctionsSchema). Every Function takes one `input` parameter.
 import './mdm/catalog-functions.js';
 import './mdm/member-functions.js';
+import './mdm/security-functions.js';

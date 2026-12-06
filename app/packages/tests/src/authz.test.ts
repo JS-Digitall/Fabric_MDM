@@ -54,8 +54,8 @@ describe('callerEmail', () => {
   const ctx = (claims: Record<string, unknown>) => ({ getClaims: () => claims }) as unknown as SqlContext;
   test('callerEmail trims and lower-cases; missing claim throws Forbidden', () => {
     expect(callerEmail(ctx({ email: '  Steward@Example.COM ' }))).toBe('steward@example.com');
-    expect(() => callerEmail(ctx({}))).toThrow(/forbidden/i);
-    expect(() => callerEmail(ctx({ email: '   ' }))).toThrow(/forbidden/i);
+    // Every Function resolves its caller through callerEmail first, so this refuses them all.
+    for (const claims of [{}, { email: '   ' }, { email: null }, { email: 42 }]) expect(() => callerEmail(ctx(claims))).toThrow('Forbidden: no email claim');
   });
 });
 

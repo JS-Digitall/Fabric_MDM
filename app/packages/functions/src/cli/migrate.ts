@@ -37,7 +37,8 @@ async function main(): Promise<void> {
         .query(`IF NOT EXISTS (SELECT 1 FROM mdm.RoleAssignment WHERE userEmail = @e AND role = @r
                   AND ISNULL(modelCode, '') = ISNULL(@m, '') AND ISNULL(entityCode, '') = ISNULL(@n, '')
                   AND scope1 IS NULL AND scope2 IS NULL AND scope3 IS NULL)
-                INSERT INTO mdm.RoleAssignment (userEmail, role, modelCode, entityCode) VALUES (@e, @r, @m, @n)`);
+                INSERT INTO mdm.RoleAssignment (userEmail, role, modelCode, entityCode, grantedBy, grantedAt)
+                  VALUES (@e, @r, @m, @n, 'cli', SYSUTCDATETIME())`);
       console.log(`${r.rowsAffected[0] ? 'Granted' : 'Already granted'}: ${email} ${role}${model ? ` on ${model}${entity ? `.${entity}` : ''}` : ''}`);
     }
   } finally {
