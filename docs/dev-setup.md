@@ -26,8 +26,25 @@ rayfin-local doctor
 $env:MDM_SQL_CONNECTION = (Get-Content packages/tests/.env.local)[0].Substring(19)  # functions read it
 rayfin-local serve --reset          # clean auth DB; backend :7171, frontend :5173
 ```
-- `--sign-in-as user:<email>` signs the browser in as a local test user, for role testing. `--sign-in-as none` shows the app's own sign-in.
-- Integration tests: `npm run test:int` (from `app/`) while `serve` is running.
+- `--sign-in-as user:<email>` signs the browser in as a local test user, for role testing. `--sign-in-as none` shows the app's own sign-in. Restart `serve` to switch user.
+- Functions are rebuilt on change and picked up by `serve` within a few seconds.
+
+## Database schema and roles
+```powershell
+cd app
+npm run db:migrate -- --grant admin@example.com:administrator --grant steward@example.com:steward
+```
+- Applies the `mdm` schema migrations (prints the applied versions, or "Schema up to date").
+- `--grant email:role[:model[:entity]]` adds a role assignment. Roles: `administrator`, `steward`, `requestor`, `approver`, `readonly`. Without model/entity the grant covers everything.
+- A user with no role sees nothing. Sign in (see `--sign-in-as`) as a granted email.
+
+## Tests
+From `app/`:
+- `npm test`: frontend component tests, with axe accessibility checks.
+- `npm run -w @rayfin-app/tests test -- --project unit`: pure query, validation and authz tests.
+- `npm run test:int`: integration tests against `serve` and SQL Server. Needs `serve` running. Start `serve` without `--sign-in-as user:…`: the tests create and sign in their own users, and a pre-created sign-in user with the same email breaks that.
+
+> ⚠️ `npm run test:int` **wipes the MDM database** (`mdm_dev`) and re-migrates it before running, and leaves its test models behind. It refuses to run against anything but `localhost` and a database named `*_dev` or `*_test`. Re-run `db:migrate --grant …` afterwards.
 
 ## Never run
 `npx rayfin up`, `npx rayfin dev`, `npm run dev`. These deploy or provision a backend **in Fabric**.
