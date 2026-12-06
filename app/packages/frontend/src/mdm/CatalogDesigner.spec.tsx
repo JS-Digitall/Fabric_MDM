@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { axe } from 'vitest-axe';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { mdm } from '@/lib/mdm';
@@ -31,6 +31,16 @@ describe('CatalogDesigner', () => {
     fireEvent.click(screen.getByRole('button', { name: /create model/i }));
     expect(await screen.findByLabelText('Code')).toHaveAccessibleDescription('Use a letter first');
     expect(screen.getByLabelText('Code')).toHaveAttribute('aria-invalid', 'true');
+  });
+
+  it('lists models in a table that links to each model', async () => {
+    const { container } = render(<CatalogDesigner catalog={catalogFixture()} onChanged={vi.fn()} />);
+    const table = screen.getByRole('table', { name: 'Models' });
+    const rows = within(table).getAllByRole('row').slice(1);
+    expect(rows).toHaveLength(1);
+    expect(within(rows[0]).getByRole('link', { name: 'CRM' })).toHaveAttribute('href', '#/m/crm');
+    expect(within(rows[0]).getByRole('cell', { name: '2' })).toBeInTheDocument();
+    expect(await axe(container)).toHaveNoViolations();
   });
 
   it('shows entities and attributes of a model, with scope pickers for admins', async () => {

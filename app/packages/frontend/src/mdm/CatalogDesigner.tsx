@@ -3,7 +3,7 @@ import type { CatalogDto, EntityDto, ModelDto, ScopeAttrs } from '@rayfin-app/sh
 import { mdm } from '@/lib/mdm';
 import { AttributeForm } from './AttributeForm';
 import { formatRoute } from './route';
-import { Button, controlClass, Field, FormErrors } from '@/ui';
+import { Button, controlClass, DataTable, EmptyState, Field, FormErrors, PageHeader } from '@/ui';
 import { useAction } from './form';
 
 const TYPE_LABEL: Record<string, string> = { text: 'Text', int: 'Whole number', decimal: 'Decimal', date: 'Date', bool: 'Yes / no', reference: 'Reference' };
@@ -18,23 +18,23 @@ export function CatalogDesigner({ catalog, model, onChanged }: { catalog: Catalo
 
 function ModelList({ catalog, onChanged }: { catalog: CatalogDto; onChanged: () => void }) {
   return (
-    <div className="flex flex-col gap-8">
-      <section aria-labelledby="models-h" className="flex flex-col gap-3">
-        <h2 id="models-h" className="font-heading text-2xl">Models</h2>
+    <div className="flex max-w-5xl flex-col gap-8">
+      <section className="flex flex-col gap-3">
+        <PageHeader title="Models" meta={`${catalog.models.length} ${catalog.models.length === 1 ? 'model' : 'models'}`} />
         {catalog.models.length === 0
-          ? <p className="text-muted-foreground">No models yet{catalog.caller.canCreateModels ? '. Create the first one below.' : '. Ask an administrator for access.'}</p>
+          ? <EmptyState title="No models yet">{catalog.caller.canCreateModels ? 'Create the first one below.' : 'Ask an administrator for access.'}</EmptyState>
           : (
-            <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {catalog.models.map((m) => (
-                <li key={m.code}>
-                  <a href={formatRoute({ view: 'model', model: m.code })} className="block rounded-[var(--radius-lg)] border border-border bg-card p-4 hover:border-primary">
-                    <span className="font-heading text-lg">{m.name}</span>
-                    <span className="ml-2 font-monospace text-xs text-muted-foreground">{m.code}</span>
-                    <span className="mt-1 block text-sm text-muted-foreground">{m.description ?? `${m.entities.length} ${m.entities.length === 1 ? 'entity' : 'entities'}`}</span>
-                  </a>
-                </li>
-              ))}
-            </ul>
+            <div className="overflow-x-auto rounded-[var(--radius)] border border-border bg-card">
+              <DataTable caption="Models" columns={[
+                { key: 'name', header: 'Name' }, { key: 'code', header: 'Code' },
+                { key: 'entities', header: 'Entities', align: 'right' }, { key: 'description', header: 'Description' },
+              ]} rows={catalog.models.map((m) => ({
+                name: <a href={formatRoute({ view: 'model', model: m.code })} className="font-semibold text-brand-foreground underline-offset-2 hover:underline">{m.name}</a>,
+                code: <span className="font-monospace text-200 text-muted-foreground">{m.code}</span>,
+                entities: m.entities.length,
+                description: <span className="text-muted-foreground">{m.description ?? '—'}</span>,
+              }))} />
+            </div>
           )}
       </section>
       {catalog.caller.canCreateModels && <NewModelForm onCreated={onChanged} />}
@@ -55,7 +55,7 @@ function NewModelForm({ onCreated }: { onCreated: () => void }) {
   }
   return (
     <section aria-labelledby="new-model-h" className="max-w-xl">
-      <h2 id="new-model-h" className="mb-3 font-heading text-lg">New model</h2>
+      <h2 id="new-model-h" className="mb-3 text-400 font-semibold">New model</h2>
       <form onSubmit={submit} noValidate className="grid gap-3 sm:grid-cols-2">
         <Field label="Code" error={fieldError('code')} hint="Becomes the SQL schema name">
           {(p) => <input {...p} className={`${controlClass} font-monospace`} value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} />}
@@ -68,7 +68,7 @@ function NewModelForm({ onCreated }: { onCreated: () => void }) {
         </Field>
         <div className="flex flex-col gap-2 sm:col-span-2">
           <FormErrors errors={otherErrors(['code', 'name', 'description'])} />
-          <div><Button type="submit" disabled={busy}>Create model</Button></div>
+          <div><Button type="submit" busy={busy}>Create model</Button></div>
         </div>
       </form>
     </section>
@@ -77,13 +77,12 @@ function NewModelForm({ onCreated }: { onCreated: () => void }) {
 
 function ModelView({ catalog, model, onChanged }: { catalog: CatalogDto; model: ModelDto; onChanged: () => void }) {
   return (
-    <div className="flex flex-col gap-8">
-      <header>
-        <p className="font-monospace text-xs text-muted-foreground">{model.code}</p>
-        <h2 className="font-heading text-2xl">{model.name}</h2>
-        {model.description && <p className="text-muted-foreground">{model.description}</p>}
+    <div className="flex max-w-5xl flex-col gap-6">
+      <header className="flex flex-col gap-1">
+        <PageHeader title={model.name} meta={<span className="font-monospace">{model.code}</span>} />
+        {model.description && <p className="text-130 text-muted-foreground">{model.description}</p>}
       </header>
-      {model.entities.length === 0 && <p className="text-muted-foreground">This model has no entities yet.</p>}
+      {model.entities.length === 0 && <EmptyState title="This model has no entities yet." />}
       {model.entities.map((e) => <EntityCard key={e.code} catalog={catalog} model={model} entity={e} onChanged={onChanged} />)}
       {model.canAdmin && <NewEntityForm modelCode={model.code} onCreated={onChanged} />}
     </div>
@@ -94,34 +93,24 @@ function EntityCard({ catalog, model, entity, onChanged }: { catalog: CatalogDto
   const attrs = [...entity.attributes].sort((a, b) => a.displayOrder - b.displayOrder);
   const headId = `entity-${model.code}-${entity.code}`;
   return (
-    <section aria-labelledby={headId} className="flex flex-col gap-4 rounded-[var(--radius-lg)] border border-border bg-card p-5">
-      <div className="flex flex-wrap items-baseline gap-3">
-        <h3 id={headId} className="font-heading text-xl">{entity.name}</h3>
-        <span className="font-monospace text-xs text-muted-foreground">{entity.code}</span>
-        {entity.isReference && <span className="rounded-sm bg-accent px-1.5 py-0.5 text-xs text-accent-foreground">Reference list</span>}
-        <a className="ml-auto text-sm text-brand-foreground underline-offset-2 hover:underline" href={formatRoute({ view: 'entity', model: model.code, entity: entity.code })}>
+    <section aria-labelledby={headId} className="flex flex-col gap-3 rounded-[var(--radius)] border border-border bg-card p-4">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h3 id={headId} className="text-400 font-semibold">{entity.name}</h3>
+        <span className="font-monospace text-200 text-muted-foreground">{entity.code}</span>
+        {entity.isReference && <span className="rounded-[var(--radius)] border border-border px-1.5 text-200 text-muted-foreground">Reference list</span>}
+        <a className="ml-auto text-130 font-semibold text-brand-foreground underline-offset-2 hover:underline" href={formatRoute({ view: 'entity', model: model.code, entity: entity.code })}>
           Members<span className="sr-only"> of {entity.name}</span> →
         </a>
       </div>
-      {attrs.length === 0 ? <p className="text-sm text-muted-foreground">Only the built-in fields (code, name, status) so far.</p> : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <caption className="sr-only">Attributes of {entity.name}</caption>
-            <thead className="border-b border-border text-xs uppercase tracking-wide text-muted-foreground">
-              <tr><th scope="col" className="py-1.5 pr-4 font-medium">Code</th><th scope="col" className="pr-4 font-medium">Name</th><th scope="col" className="pr-4 font-medium">Type</th><th scope="col" className="pr-4 font-medium">Mandatory</th><th scope="col" className="font-medium">Default</th></tr>
-            </thead>
-            <tbody>
-              {attrs.map((a) => (
-                <tr key={a.code} className="border-b border-border/60 last:border-0">
-                  <td className="py-1.5 pr-4 font-monospace">{a.code}</td>
-                  <td className="pr-4">{a.name}</td>
-                  <td className="pr-4">{typeText(catalog, a)}</td>
-                  <td className="pr-4">{a.mandatory ? 'Yes' : 'No'}</td>
-                  <td className="font-monospace">{a.defaultValue ?? '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      {attrs.length === 0 ? <p className="text-130 text-muted-foreground">Only the built-in fields (code, name, status) so far.</p> : (
+        <div className="overflow-x-auto border-y border-border">
+          <DataTable caption={`Attributes of ${entity.name}`} columns={[
+            { key: 'name', header: 'Name' }, { key: 'code', header: 'Code' }, { key: 'type', header: 'Type' },
+            { key: 'mandatory', header: 'Required' }, { key: 'default', header: 'Default' },
+          ]} rows={attrs.map((a) => ({
+            name: a.name, code: <span className="font-monospace text-200">{a.code}</span>, type: typeText(catalog, a),
+            mandatory: a.mandatory ? 'Yes' : 'No', default: <span className="font-monospace text-200">{a.defaultValue ?? '—'}</span>,
+          }))} />
         </div>
       )}
       {entity.canAdmin && attrs.length > 0 && <ScopePicker model={model} entity={entity} onSaved={onChanged} />}
@@ -166,7 +155,7 @@ function ScopePicker({ model, entity, onSaved }: { model: ModelDto; entity: Enti
         ))}
         <div><Button type="submit" variant="secondary" disabled={busy || !changed}>Save scope</Button></div>
       </div>
-      <p className="text-xs text-muted-foreground">Role grants can be limited to values of these attributes.</p>
+      <p className="text-200 text-muted-foreground">Role grants can be limited to values of these attributes.</p>
       <FormErrors errors={otherErrors([])} />
     </form>
   );
@@ -184,7 +173,7 @@ function NewEntityForm({ modelCode, onCreated }: { modelCode: string; onCreated:
   }
   return (
     <section aria-labelledby="new-entity-h" className="max-w-xl">
-      <h3 id="new-entity-h" className="mb-3 font-heading text-lg">New entity</h3>
+      <h3 id="new-entity-h" className="mb-3 text-400 font-semibold">New entity</h3>
       <form onSubmit={submit} noValidate className="grid gap-3 sm:grid-cols-2">
         <Field label="Code" error={fieldError('code')} hint="Becomes the table name">
           {(p) => <input {...p} className={`${controlClass} font-monospace`} value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} />}
@@ -197,7 +186,7 @@ function NewEntityForm({ modelCode, onCreated }: { modelCode: string; onCreated:
         </Field>
         <div className="flex flex-col gap-2 sm:col-span-2">
           <FormErrors errors={otherErrors(['code', 'name'])} />
-          <div><Button type="submit" disabled={busy}>Create entity</Button></div>
+          <div><Button type="submit" busy={busy}>Create entity</Button></div>
         </div>
       </form>
     </section>
