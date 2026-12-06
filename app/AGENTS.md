@@ -113,6 +113,7 @@ Do not assume `node_modules` or installer-written lockfiles were restored.
 ## Project conventions
 
 - Use Tailwind v4 design tokens from `packages/frontend/src/global.css`.
+- Build UI from the kit in `packages/frontend/src/ui` (import from `@/ui`) and follow the repo-root `DESIGN.md` ("Title Block").
 - Support sign-in inside and outside the Fabric portal without rendering app content before authentication.
 - Keep `assetAccess: protected`, the auth bootstrap, provider, and `AuthGate` intact.
   Local development uses CLI-backed sign-in; standalone browsers can use interactive Microsoft sign-in.
