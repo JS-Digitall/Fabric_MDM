@@ -1,0 +1,19 @@
+{
+  "name": "@rayfin-app/tests",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@microsoft/rayfin-auth": "^2.1.0",
+    "@microsoft/rayfin-client": "^2.1.0",
+    "@microsoft/rayfin-data": "^2.1.0",
+    "@microsoft/rayfin-functions": "^2.1.0",
+    "@rayfin-app/shared": "*"
+  },
+  "devDependencies": {
+    "vitest": "^4.1.8"
+  }
+}
