@@ -172,6 +172,9 @@ async function applyUpdate(
     if (stored.version !== expectedVersion) throw new Refusal([fe(null, 'conflict', 'Someone else changed this member')]);
     const next = change(stored, meta);
     if (Array.isArray(next)) throw new Refusal(next);
+    // Before reference checks: they only see changed values, so their answer would reveal a hidden stored value.
+    const hidden = forbiddenErrors(meta, policy, given, scopeOf(meta, stored.values));
+    if (hidden.length) throw new Refusal(hidden);
     // Only changed references are checked: an existing link to a since-retired member doesn't block other edits.
     const changed = Object.fromEntries(Object.entries(next.values).filter(([k, val]) => val !== stored.values[k]));
     const refErrors = await referenceErrors(tx, meta, changed);
@@ -179,7 +182,7 @@ async function applyUpdate(
     Object.assign(next.values, changed); // canonical reference codes
     const rowScope = scopeOf(meta, next.values);
     if (!inScope(scope, rowScope)) throw new Refusal([scopeError(meta)]);
-    const forbidden = forbiddenErrors(meta, policy, given, rowScope, scopeOf(meta, stored.values));
+    const forbidden = forbiddenErrors(meta, policy, given, rowScope);
     if (forbidden.length) throw new Refusal(forbidden);
     const bag = new ParamBag();
     const sets = [
