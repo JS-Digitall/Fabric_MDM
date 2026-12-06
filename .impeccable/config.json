@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "app/packages/frontend/src/global.css"
+        ],
+        "createdAt": "2026-12-06T22:05:35.910Z",
+        "reason": "Claude: square AG Grid cell (radius 0) selected-row edge, sanctioned in DESIGN.md Shapes; not a rounded box"
+      }
+    ]
+  }
+}
