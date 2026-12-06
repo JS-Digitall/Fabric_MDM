@@ -50,13 +50,18 @@ function nameError(name: unknown): FieldError | null {
   return typeof name === 'string' && name.trim() && name.length <= 200 ? null : fe('name', 'required', 'Name is required (max 200 characters)');
 }
 
+/** Per-caller access hints for each attribute. */
+function withAccess(meta: EntityMeta, caller: CallerRoles): AttributeDto[] {
+  const policy = fieldPolicy(caller, meta, []); // interim: explicit rules arrive with enforcement
+  return meta.attributes.map((a) => ({ ...a, access: bestAccess(policy, a.code), filterable: policy.readEverywhere.has(a.code) }));
+}
+
 function entityDto(meta: EntityMeta, caller: CallerRoles): EntityDto {
   const { modelCode, code, scopeAttrs } = meta;
-  const policy = fieldPolicy(caller, meta, []); // interim: explicit rules arrive with enforcement
   return {
     code, name: meta.name, description: meta.description, isReference: meta.isReference, editMode: meta.editMode,
     scopeAttrs,
-    attributes: meta.attributes.map((a) => ({ ...a, access: bestAccess(policy, a.code), filterable: policy.readEverywhere.has(a.code) })),
+    attributes: withAccess(meta, caller),
     canAdmin: scopeFor(caller, modelCode, code, 'admin', scopeAttrs) !== null,
     canWrite: scopeFor(caller, modelCode, code, 'write', scopeAttrs) !== null,
     owners: [],
@@ -195,7 +200,7 @@ udf.func('addAttribute', async (input: In<'addAttribute'>, ctx: SqlContext): Pro
     // Only a mandatory attribute backfills existing members; defaults otherwise apply to new members.
     await addColumn(tx, meta.modelCode, meta.code, field, attr.mandatory ? backfill : undefined);
   });
-  return ok(attr);
+  return ok(withAccess({ ...meta, attributes: [...meta.attributes, attr] }, caller).find((x) => x.code === attr.code)!);
 }, []);
 
 udf.func('updateAttribute', async (input: In<'updateAttribute'>, ctx: SqlContext): Promise<Result<AttributeDto>> => {
@@ -220,7 +225,7 @@ udf.func('updateAttribute', async (input: In<'updateAttribute'>, ctx: SqlContext
     .input('n', sql.NVarChar(200), next.name).input('d', sql.NVarChar(2000), next.description)
     .input('o', sql.Int, next.displayOrder).input('w', sql.Int, next.displayWidth).input('sens', sql.Bit, next.isSensitive)
     .query('UPDATE mdm.Attribute SET name = @n, description = @d, displayOrder = @o, displayWidth = @w, isSensitive = @sens WHERE entityId = @eid AND code = @c');
-  return ok(next);
+  return ok(withAccess({ ...meta, attributes: meta.attributes.map((x) => (x === current ? next : x)) }, caller).find((x) => x.code === next.code)!);
 }, []);
 
 udf.func('setScopeAttrs', async (input: In<'setScopeAttrs'>, ctx: SqlContext): Promise<Result<EntityDto>> => {

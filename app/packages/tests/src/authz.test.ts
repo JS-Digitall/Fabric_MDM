@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { ScopeAttrs } from '@rayfin-app/shared';
-import { adminReach, bestAccess, callerEmail, canCreateModels, canManage, defaultAccess, fieldPolicy, readableIn, requireScope, scopeFor } from '../../functions/src/mdm/authz.js';
+import { adminReach, bestAccess, callerEmail, canCreateModels, canManage, defaultAccess, fieldPolicy, readableIn, requireScope, scopeFor, writableIn } from '../../functions/src/mdm/authz.js';
 import type { Assignment, CallerRoles, SqlContext } from '../../functions/src/db.js';
 
 const a = (x: Partial<Assignment> & Pick<Assignment, 'role'>): Assignment =>
@@ -84,6 +84,15 @@ describe('fieldPolicy', () => {
     expect(readableIn(p, ['APAC', null, null]).has('salary')).toBe(false);
     expect(p.readEverywhere.has('salary')).toBe(false);
     expect(p.readEverywhere.has('region')).toBe(true);
+  });
+});
+
+describe('writableIn', () => {
+  test('steward write override in a scoped group', () => {
+    const meta = { modelCode: 'crm', code: 'Customer', scopeAttrs: ['region', null, null] as ScopeAttrs, attributes: [{ code: 'salary', isSensitive: true }] as never };
+    const p = fieldPolicy(caller(a({ role: 'steward', scope1: 'EMEA' })), meta, [{ attributeCode: 'salary', role: 'steward', access: 'write' }]);
+    expect(writableIn(p, ['EMEA', null, null]).has('salary')).toBe(true);
+    expect(writableIn(p, ['APAC', null, null]).has('salary')).toBe(false);
   });
 });
 

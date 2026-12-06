@@ -1,6 +1,6 @@
 // Who may do what, on which entity, in which row scope. Pure: callers load the assignments.
 import type { FieldAccess, Role, ScopeAttrs } from '@rayfin-app/shared';
-import type { CallerRoles, SqlContext } from '../db.js';
+import type { Assignment, CallerRoles, SqlContext } from '../db.js';
 import type { ScopeGroup } from '../query.js';
 import type { EntityMeta } from './catalog.js';
 
@@ -33,16 +33,24 @@ export function canCreateModels(c: CallerRoles): boolean {
  * model-wide scope doesn't hide entities without that dimension. `{}` means unrestricted.
  */
 export function scopeFor(c: CallerRoles, model: string, entity: string, op: AccessOp, scopeAttrs: ScopeAttrs): ScopeGroup[] | null {
-  const matching = c.assignments.filter((a) => GRANTS[op].has(a.role) && same(a.modelCode, model) && same(a.entityCode, entity));
+  const matching = assignmentsFor(c, model, entity, op);
   if (!matching.length) return null;
   if (op === 'admin') return [{}];
-  return matching.map((a) => {
-    const g: ScopeGroup = {};
-    ([['scope1', a.scope1], ['scope2', a.scope2], ['scope3', a.scope3]] as const).forEach(([k, v], i) => {
-      if (v !== null && scopeAttrs[i] !== null) g[k] = v;
-    });
-    return g;
+  return matching.map((a) => groupOf(a, scopeAttrs));
+}
+
+/** The caller's assignments that grant `op` on `model.entity`. */
+function assignmentsFor(c: CallerRoles, model: string, entity: string, op: AccessOp): Assignment[] {
+  return c.assignments.filter((a) => GRANTS[op].has(a.role) && same(a.modelCode, model) && same(a.entityCode, entity));
+}
+
+/** One assignment's row-scope group; dimensions the entity doesn't define are dropped. */
+function groupOf(a: Assignment, scopeAttrs: ScopeAttrs): ScopeGroup {
+  const g: ScopeGroup = {};
+  ([['scope1', a.scope1], ['scope2', a.scope2], ['scope3', a.scope3]] as const).forEach(([k, v], i) => {
+    if (v !== null && scopeAttrs[i] !== null) g[k] = v;
   });
+  return g;
 }
 
 export function requireScope(c: CallerRoles, model: string, entity: string, op: AccessOp, scopeAttrs: ScopeAttrs): ScopeGroup[] {
@@ -76,13 +84,10 @@ export function fieldPolicy(
   const scopeCodes = new Set(meta.scopeAttrs.filter((x): x is string => x !== null).map((x) => x.toLowerCase()));
   const read = new Map<string, ScopeGroup[]>();
   const write = new Map<string, ScopeGroup[]>();
-  const assignments = c.assignments.filter((a) => GRANTS.read.has(a.role) && same(a.modelCode, meta.modelCode) && same(a.entityCode, meta.code));
+  const assignments = assignmentsFor(c, meta.modelCode, meta.code, 'read');
   for (const att of meta.attributes) { read.set(att.code, []); write.set(att.code, []); }
   for (const a of assignments) {
-    const g: ScopeGroup = {};
-    ([['scope1', a.scope1], ['scope2', a.scope2], ['scope3', a.scope3]] as const).forEach(([k, v], i) => {
-      if (v !== null && meta.scopeAttrs[i] !== null) g[k] = v;
-    });
+    const g = groupOf(a, meta.scopeAttrs);
     for (const att of meta.attributes) {
       const access = override.get(`${att.code.toLowerCase()}|${a.role}`) ?? defaultAccess(a.role, att.isSensitive);
       if (access !== 'none' || scopeCodes.has(att.code.toLowerCase())) read.get(att.code)!.push(g);
