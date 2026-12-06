@@ -116,8 +116,8 @@ Schema `mdm` holds the system tables, created by our versioned migration scripts
 | B-04 | Mandatory/default/nullable | 🟢 | Validated in Functions from metadata |
 | B-05 | Reference data | 🟢 | Entities flagged `isReference`, FK columns |
 | B-06 | Lifecycle | 🟢 | `status` field, no deletes |
-| B-07 | Search/filter/sort/page | 🟡 | Our own typed filter → parameterized SQL in Functions. Total counts possible (`COUNT(*)`) |
-| B-08 | Bulk grid edit | 🟢 | Grid lib + batched `saveMembers` |
+| B-07 | Search/filter/sort/page | 🟢 | Typed filter → parameterized SQL (proven S2b: 100k rows, page < 1.2 s without indexes) |
+| B-08 | Bulk grid edit | 🟢 | AG Grid Community + batch save Function (S3: 500 rows 628 ms). Range paste needs our own handler (Enterprise feature) |
 | B-09 | Excel/CSV import | 🟡 | Client-side parse, chunked commits (4 MB / 240 s limits) |
 | B-10 | Export | 🟢 | Client-side generation from paged reads |
 | B-11 | Duplicate detection | 🟡 | Configurable exact/normalized/fuzzy rules in a Function. Fuzzy over large entities is slow |
@@ -144,9 +144,11 @@ No requirement is 🔴 today. S1 failing would turn B-20..23 red as designed.
 ## 7. Spikes (phase 0, throwaway)
 
 - **S1 — privileged writes via Rayfin data policies: FAILED (2026-12-06).** Guard field: an excluded field disappears from the write schema. Custom claims: scalar, max 8, eq-only, unsupported locally. App identity on the Rayfin DB: not offered. → Approach B.
-- **S1b — Functions as the only path to a SQL DB.** On rayfin-local + local SQL Server: a steward saves in their own scope via a Function, is blocked outside it, a read-only user is blocked, and a test user has no direct credential to the DB. Also: the connection factory switches between connection string (local) and `ctx.Tokens.Sql` (deployed, compile-checked only).
-- **S2b — runtime DDL + query layer.** Create an entity table from metadata, add a column to a table holding data, run the typed filter → SQL translation with 100k rows: filter + sort + keyset page < 2 s. Identifier injection attempts are rejected.
-- **S3 — grid fit.** AG Grid Community, server-side paging through the read Function, batch save of 500 rows.
+- **S1b — Functions as the only path to a SQL DB: PASSED.** On rayfin-local + local SQL Server: a steward saves in their own scope via a Function, is blocked outside it, a read-only user is blocked, and a test user has no direct credential to the DB. Also: the connection factory switches between connection string (local) and `ctx.Tokens.Sql` (deployed, compile-checked only).
+- **S2b — runtime DDL + query layer: PASSED.** Create an entity table from metadata, add a column to a table holding data, run the typed filter → SQL translation with 100k rows: filter + sort + keyset page < 2 s. Identifier injection attempts are rejected.
+- **S3 — grid fit: PASSED** (paste gap noted). AG Grid Community, server-side paging through the read Function, batch save of 500 rows.
+
+Results and carry-overs: [2026-12-06-phase0-findings.md](2026-12-06-phase0-findings.md).
 
 ## 8. Roadmap
 

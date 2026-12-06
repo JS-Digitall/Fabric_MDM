@@ -13,6 +13,3 @@ udf.func('helloWorld', (firstName: string, lastName: string): string => {
   return `Hello ${firstName} ${lastName}!`;
 }, []);
 
-
-import './spike/s1b.js';
-import './spike/s3.js';
