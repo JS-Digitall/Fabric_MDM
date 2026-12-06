@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { AttributeDto, CatalogDto, HistoryEntry, MemberRow, MemberStatus, MemberValue } from '@rayfin-app/shared';
 import { mdm } from '@/lib/mdm';
-import { Button, controlClass, Field, FormErrors, Notice, StatusBadge } from '@/ui';
+import {
+  Button, changedFields, controlClass, EmptyState, ErrorState, Field, FormErrors, formatDateTime, InlineConfirm, LoadingState,
+  Notice, RevisionTable, StageStrip, StatusBadge, TitleBlock,
+} from '@/ui';
 import { useAction } from './form';
 import { MOVE_LABEL, STATUS_LABEL, TRANSITIONS } from './lifecycle';
 import { formatRoute } from './route';
@@ -79,16 +82,18 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, showBack = 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refKey]);
 
-  if (!model || !entity) return <p className="text-muted-foreground">No entity “{entityCode}”, or you have no access to it.</p>;
+  if (!model || !entity) return <p className="p-4 text-muted-foreground">No entity “{entityCode}”, or you have no access to it.</p>;
   const listHref = formatRoute({ view: 'entity', model: modelCode, entity: entityCode });
-  if (load.state === 'loading') return <p className="text-muted-foreground" aria-live="polite">Loading member…</p>;
-  if (load.state === 'missing') return <p className="text-muted-foreground">No member “{code}” in {entity.name}, or it is outside your scope. <a className="text-brand-foreground underline" href={listHref}>Back to the list</a></p>;
-  if (load.state === 'error') return <p role="alert" className="text-destructive">The member could not load: {load.message}</p>;
+  const back = showBack && <a href={listHref} className="text-200 font-semibold text-brand-foreground underline-offset-2 hover:underline">← Back to list</a>;
+  if (load.state === 'loading') return <div className="p-4"><LoadingState label="Loading member…" /></div>;
+  if (load.state === 'missing') return <div className="flex flex-col gap-2 p-4">{back}<EmptyState title={`No member “${code}” in ${entity.name}`}>It may not exist, or it is outside your scope.</EmptyState></div>;
+  if (load.state === 'error') return <div className="p-4"><ErrorState title="The member could not load." message={load.message} onRetry={() => setReloads((n) => n + 1)} /></div>;
 
   const member = load.member;
   const readOnly = !entity.canWrite || member?.status === 'retired';
   const others = otherErrors(['code', 'name', ...attrs.map((a) => a.code)]);
   const conflict = others.some((e) => e.code === 'conflict');
+  const moves = member && !readOnly ? TRANSITIONS[member.status] : [];
 
   function save(ev: FormEvent) {
     ev.preventDefault();
@@ -108,79 +113,94 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, showBack = 
       (m) => { setReloads((n) => n + 1); onSaved?.(m); });
   }
 
+  const fields = changedFields(load.history);
   return (
-    <div className="flex max-w-4xl flex-col gap-6">
-      <header className="flex flex-col gap-1">
-        {showBack && <a href={listHref} className="text-sm text-brand-foreground underline-offset-2 hover:underline">← Back to list</a>}
-        <div className="flex flex-wrap items-baseline gap-3">
-          <h2 className="font-heading text-2xl">{member ? member.name ?? member.code : `New ${entity.name.toLowerCase()}`}</h2>
-          {member && <span className="font-monospace text-sm text-muted-foreground">{member.code}</span>}
-          {member && <StatusBadge status={member.status} />}
-          {member && <span className="font-numeric text-xs text-muted-foreground">v{member.version}</span>}
-        </div>
-      </header>
-
-      {heldNavigation && dirty && (
-        <Notice tone="warning" actions={<>
-          <Button size="sm" busy={busy} onClick={() => formRef.current?.requestSubmit()}>Save</Button>
-          <Button size="sm" variant="secondary" onClick={() => { setForm(member ? fromMember(member) : blank()); onDiscard?.(); }}>Discard</Button>
-        </>}>Save or discard your changes first</Notice>
+    <div className="@container flex flex-col">
+      {back && <div className="px-4 pt-3">{back}</div>}
+      <h2 className="sr-only">{member ? member.name ?? member.code : `New ${entity.name.toLowerCase()}`}</h2>
+      {member ? (
+        <TitleBlock label="Member" cells={[
+          { label: 'Name', value: member.name ?? '—', span: 2 },
+          { label: 'Code', value: member.code },
+          { label: 'Status', value: <StatusBadge status={member.status} /> },
+          { label: 'Version', value: member.version },
+          { label: 'Modified', value: <>{formatDateTime(member.modifiedAt)}{member.modifiedBy && <span className="block truncate text-200 font-normal text-muted-foreground">{member.modifiedBy}</span>}</> },
+        ]} />
+      ) : (
+        <div className="border-b border-border px-4 py-3"><p className="text-400 font-semibold" aria-hidden>New {entity.name.toLowerCase()}</p></div>
+      )}
+      {member && (
+        <StageStrip className="border-b border-border px-4 py-3" current={member.status} reachable={moves}
+          done={[...new Set(load.history.map((h) => h.status))].filter((st) => st !== member.status)}
+          stages={STAGES.map((st) => ({ id: st, label: STATUS_LABEL[st] }))} />
       )}
 
-      {member && !readOnly && TRANSITIONS[member.status].length > 0 && (
-        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Change status">
-          {TRANSITIONS[member.status].map((s) => (
-            <Button key={s} variant={s === 'retired' || s === 'blocked' ? 'secondary' : 'primary'} disabled={busy || dirty} onClick={() => move(s)}>{MOVE_LABEL[s]}</Button>
-          ))}
-          {dirty && (<>
-            <span className="text-sm text-muted-foreground">Save or undo your changes before changing the status.</span>
-            <Button variant="ghost" onClick={() => setForm(fromMember(member))}>Undo changes</Button>
-          </>)}
-        </div>
-      )}
-
-      <form ref={formRef} onSubmit={save} noValidate className="grid gap-4 rounded-[var(--radius-lg)] border border-border bg-card p-5 sm:grid-cols-2">
-        {!member && (
-          <Field label="Code" error={fieldError('code')}>
-            {(p) => <input {...p} className={`${controlClass} font-monospace`} value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} />}
-          </Field>
+      <form ref={formRef} onSubmit={save} noValidate className="flex flex-col gap-4 border-b border-border p-4">
+        {heldNavigation && dirty && (
+          <Notice tone="warning" actions={<>
+            <Button size="sm" busy={busy} onClick={() => formRef.current?.requestSubmit()}>Save</Button>
+            <Button size="sm" variant="secondary" onClick={() => { setForm(member ? fromMember(member) : blank()); onDiscard?.(); }}>Discard</Button>
+          </>}>Save or discard your changes first</Notice>
         )}
-        <Field label="Name" error={fieldError('name')}>
-          {(p) => <input {...p} disabled={readOnly} className={controlClass} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />}
-        </Field>
-        {attrs.map((a) => (
-          <Field key={a.code} label={a.name} error={fieldError(a.code)} inline={a.dataType === 'bool'} hint={a.mandatory ? 'Required' : undefined}>
-            {(p) => <ValueInput {...p} attr={a} disabled={readOnly} options={options[a.code]} value={form.values[a.code] ?? null}
-              onChange={(v) => setForm((f) => ({ ...f, values: { ...f.values, [a.code]: v } }))} />}
+        {readOnly && (
+          <Notice tone="info">{member?.status === 'retired' ? 'Retired members are kept for history and cannot be changed.' : 'You can view this member but not change it.'}</Notice>
+        )}
+        <div className="grid gap-x-4 gap-y-3 @[520px]:grid-cols-2">
+          {!member && (
+            <Field label="Code" required error={fieldError('code')}>
+              {(p) => <input {...p} className={`${controlClass} font-monospace`} value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} />}
+            </Field>
+          )}
+          <Field label="Name" error={fieldError('name')}>
+            {(p) => <input {...p} disabled={readOnly} className={controlClass} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />}
           </Field>
-        ))}
-        <div className="flex flex-col gap-2 sm:col-span-2">
-          {conflict ? (
-            <div role="alert" className="flex flex-wrap items-center gap-3 rounded-[var(--radius)] border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm">
-              <span>{CONFLICT}</span>
-              <Button variant="secondary" onClick={() => setReloads((n) => n + 1)}>Reload</Button>
-            </div>
-          ) : <FormErrors errors={others} />}
-          {!readOnly && <div><Button type="submit" disabled={busy}>{member ? 'Save' : 'Create member'}</Button></div>}
-          {readOnly && <p className="text-sm text-muted-foreground">{member?.status === 'retired' ? 'Retired members are kept for history and cannot be changed.' : 'You can view this member but not change it.'}</p>}
+          {attrs.map((a) => {
+            const v = form.values[a.code];
+            const capacity = a.dataType === 'text' && a.length ? { used: typeof v === 'string' ? v.length : 0, max: a.length } : undefined;
+            return (
+              <Field key={a.code} label={a.name} error={fieldError(a.code)} inline={a.dataType === 'bool'} required={a.mandatory} capacity={readOnly ? undefined : capacity}>
+                {(p) => <ValueInput {...p} attr={a} disabled={readOnly} options={options[a.code]} value={v ?? null}
+                  onChange={(nv) => setForm((f) => ({ ...f, values: { ...f.values, [a.code]: nv } }))} />}
+              </Field>
+            );
+          })}
         </div>
+        {conflict ? (
+          <Notice tone="danger" actions={<Button size="sm" variant="secondary" onClick={() => setReloads((n) => n + 1)}>Reload</Button>}>{CONFLICT}</Notice>
+        ) : <FormErrors errors={others} />}
+        {!readOnly && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="submit" busy={busy}>{member ? 'Save' : 'Create member'}</Button>
+            {member && dirty && <Button variant="ghost" onClick={() => setForm(fromMember(member))}>Undo changes</Button>}
+            {moves.length > 0 && (
+              <div role="group" aria-label="Change status" className="ml-auto flex flex-wrap items-center gap-2">
+                {moves.filter((st) => st !== 'retired').map((st) => (
+                  <Button key={st} variant="secondary" disabled={busy || dirty} onClick={() => move(st)}>{MOVE_LABEL[st]}</Button>
+                ))}
+                {moves.includes('retired') && (
+                  <div className="ml-4">
+                    <InlineConfirm label={MOVE_LABEL.retired} question="Retire permanently?" confirmLabel={MOVE_LABEL.retired}
+                      disabled={busy || dirty} onConfirm={() => move('retired')} />
+                  </div>
+                )}
+              </div>
+            )}
+            {member && dirty && moves.length > 0 && <p className="w-full text-200 text-muted-foreground">Save or undo your changes before changing the status.</p>}
+          </div>
+        )}
       </form>
 
       {member && (
-        <section aria-labelledby="history-h" className="flex flex-col gap-2">
-          <h3 id="history-h" className="font-heading text-lg">History</h3>
-          <ol className="flex flex-col border-l border-border">
-            {[...load.history].sort((a, b) => b.version - a.version).map((h) => (
-              <li key={h.version} className="relative py-1.5 pl-4 text-sm">
-                <span aria-hidden className="absolute -left-[3px] top-3 size-1.5 rounded-full bg-primary" />
-                <span className="font-numeric">Version {h.version}</span>
-                <span className="text-muted-foreground"> · {STATUS_LABEL[h.status]} · {h.changedBy} · {new Date(h.changedAt).toLocaleString()} · {h.channel}</span>
-              </li>
-            ))}
-          </ol>
+        <section aria-labelledby="revisions-h" className="flex flex-col gap-1 p-4">
+          <h3 id="revisions-h" className="text-110 font-semibold uppercase tracking-[0.06em] text-muted-foreground">Revisions</h3>
+          <RevisionTable rows={[...load.history].sort((a, b) => b.version - a.version).map((h) => ({
+            version: h.version, status: <StatusBadge status={h.status} />, changedAt: formatDateTime(h.changedAt),
+            changedBy: h.changedBy, channel: h.channel, fields: fields.get(h.version) ?? [],
+          }))} />
         </section>
       )}
     </div>
   );
 }
 
+const STAGES: MemberStatus[] = ['draft', 'active', 'inactive', 'blocked', 'retired'];

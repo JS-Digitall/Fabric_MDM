@@ -14,8 +14,8 @@ function serve(member: MemberRow, save?: Result<MemberRow>) {
     switch (name) {
       case 'getMember': return member;
       case 'getMemberHistory': return [
-        { version: 2, status: 'active', values: {}, name: null, changedBy: 'b@example.com', changedAt: '2026-01-02T00:00:00Z', channel: 'ui' },
-        { version: 1, status: 'draft', values: {}, name: null, changedBy: 'a@example.com', changedAt: '2026-01-01T00:00:00Z', channel: 'api' },
+        { version: 2, status: 'draft', values: { segment: 'Mid' }, name: null, changedBy: 'b@example.com', changedAt: '2026-01-02T00:00:00Z', channel: 'ui' },
+        { version: 1, status: 'draft', values: { segment: 'SMB' }, name: null, changedBy: 'a@example.com', changedAt: '2026-01-01T00:00:00Z', channel: 'api' },
       ];
       case 'queryMembers': return { rows: [memberFixture('EMEA'), memberFixture('APAC')], nextCursor: null };
       default: return save;
@@ -57,14 +57,38 @@ describe('MemberDetail', () => {
     renderDetail();
     expect(await screen.findByLabelText('Revenue')).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /retire|activate/i })).toBeNull();
+    expect(screen.getByRole('list', { name: 'Lifecycle' }).querySelector('[aria-current="step"]')).toHaveTextContent('Retired');
   });
 
-  it('lists history newest first', async () => {
+  it('lists revisions newest first with what each changed', async () => {
     serve(memberFixture('C1', { version: 2 }));
     renderDetail();
-    const history = await screen.findByRole('region', { name: /history/i });
-    const items = await within(history).findAllByRole('listitem');
-    expect(items.map((i) => i.textContent)).toEqual([expect.stringContaining('Version 2'), expect.stringContaining('Version 1')]);
+    const revisions = await screen.findByRole('region', { name: 'Revisions' });
+    const rows = within(revisions).getAllByRole('row').slice(1);
+    expect(rows.map((r) => within(r).getAllByRole('cell')[0].textContent)).toEqual(['2', '1']);
+    expect(within(rows[0]).getByRole('cell', { name: 'segment' })).toBeInTheDocument();
+    expect(within(rows[1]).getByRole('cell', { name: 'created' })).toBeInTheDocument();
+  });
+
+  it('heads the member with a title block and its lifecycle stage', async () => {
+    serve(memberFixture('C1', { status: 'draft', version: 2 }));
+    const { container } = renderDetail();
+    const version = (await screen.findByText('Version', { selector: 'dt' })).nextElementSibling;
+    expect(version).toHaveTextContent('2');
+    const lifecycle = screen.getByRole('list', { name: 'Lifecycle' });
+    expect(lifecycle.querySelector('[aria-current="step"]')).toHaveTextContent('Draft');
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it('asks before retiring', async () => {
+    serve(memberFixture('C1', { status: 'active' }), { ok: true, value: memberFixture('C1', { status: 'retired', version: 2 }) });
+    renderDetail();
+    fireEvent.click(await screen.findByRole('button', { name: 'Retire' }));
+    expect(mdmMock).not.toHaveBeenCalledWith('setMemberStatus', expect.anything());
+    expect(screen.getByText('Retire permanently?')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Retire' }));
+    expect(mdmMock).toHaveBeenCalledWith('setMemberStatus', expect.objectContaining({ status: 'retired', expectedVersion: 1 }));
   });
 
   it('holds status moves while there are unsaved edits', async () => {

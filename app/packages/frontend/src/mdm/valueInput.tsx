@@ -19,7 +19,7 @@ export function ValueInput({ attr, value, onChange, options, disabled, ...p }: C
       return <input {...p} type="date" disabled={disabled} className={controlClass} value={str.slice(0, 10)} onChange={(e) => text(e.target.value)} />;
     case 'int':
     case 'decimal':
-      return <input {...p} type="text" inputMode={attr.dataType === 'int' ? 'numeric' : 'decimal'} disabled={disabled} className={`${controlClass} font-numeric text-right`} value={str} onChange={(e) => text(e.target.value)} />;
+      return <input {...p} type="text" inputMode={attr.dataType === 'int' ? 'numeric' : 'decimal'} disabled={disabled} className={`${controlClass} tabular text-right`} value={str} onChange={(e) => text(e.target.value)} />;
     case 'reference': {
       const known = options?.some((o) => o.code === str);
       return (

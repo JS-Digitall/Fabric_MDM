@@ -48,7 +48,7 @@ export function EntityWorkspace({ catalog, modelCode, entityCode, code, isNew }:
     />
   );
 
-  if (detail && !wide) return <div className="min-h-0 flex-1 overflow-auto">{detail}</div>;
+  if (detail && !wide) return <div className="min-h-0 flex-1 overflow-auto"><div className="max-w-3xl">{detail}</div></div>;
   return (
     <div className="flex min-h-0 flex-1">
       <MemberList catalog={catalog} modelCode={modelCode} entityCode={entityCode}
