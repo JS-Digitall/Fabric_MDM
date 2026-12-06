@@ -3,6 +3,7 @@ import { AllCommunityModule, ModuleRegistry, themeQuartz, type ColDef, type Sort
 import { AgGridReact } from 'ag-grid-react';
 import type { CatalogDto, Filter, MemberRow, MemberStatus, OrderBy } from '@rayfin-app/shared';
 import { mdm } from '@/lib/mdm';
+import { cn } from '@/lib/utils';
 import { controlClass } from './form';
 import { STATUS_LABEL } from './lifecycle';
 import { formatRoute } from './route';
@@ -105,9 +106,9 @@ export function MemberList({ catalog, modelCode, entityCode }: { catalog: Catalo
       </header>
       <div className="flex flex-wrap items-end gap-3">
         <input type="search" aria-label="Search members by code or name" placeholder="Search code or name, then Enter"
-          className={`${controlClass} max-w-sm`} value={draft} onChange={(e) => setDraft(e.target.value)}
+          className={cn(controlClass, 'max-w-sm')} value={draft} onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') setQ((s) => ({ ...s, search: draft.trim() })); }} />
-        <select aria-label="Status filter" className={`${controlClass} w-44`} value={q.status} onChange={(e) => setQ((s) => ({ ...s, status: e.target.value }))}>
+        <select aria-label="Status filter" className={cn(controlClass, 'w-44')} value={q.status} onChange={(e) => setQ((s) => ({ ...s, status: e.target.value }))}>
           <option value="live">Not retired</option>
           <option value="all">All statuses</option>
           {Object.entries(STATUS_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}

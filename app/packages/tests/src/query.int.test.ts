@@ -69,6 +69,17 @@ describe('query layer against SQL Server', () => {
     expect((await bindParams(db.request(), q.params).query(q.text)).recordset).toHaveLength(1);
   });
 
+  test('decimals sort and page numerically, not as their text form', async () => {
+    const amt: FieldDef = { code: 'amt', type: 'decimal', precision: 18, scale: 2, mandatory: false };
+    const model = await entityWith([amt]);
+    const db = await sqlAdmin();
+    for (const [c, v] of [['A', '1200.50'], ['B', '300.00'], ['C', '5000.00'], ['D', '45.10']]) {
+      await db.request().input('c', c).input('v', sql.Decimal(18, 2), v).query(`INSERT INTO [${model}].[E] (code, amt) VALUES (@c, @v)`);
+    }
+    expect(await pageAll(model, [...SYSTEM_FIELDS, amt], [{ field: 'amt', dir: 'asc' }], 2)).toEqual(['D', 'B', 'A', 'C']);
+    expect(await pageAll(model, [...SYSTEM_FIELDS, amt], [{ field: 'amt', dir: 'desc' }], 2)).toEqual(['C', 'A', 'B', 'D']);
+  });
+
   test('date cursor does not repeat or skip rows in the same millisecond', async () => {
     const model = await entityWith([]);
     const db = await sqlAdmin();

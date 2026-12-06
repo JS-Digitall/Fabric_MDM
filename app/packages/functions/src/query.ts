@@ -209,7 +209,8 @@ export function buildSelect(
   bag.params.top = { type: sql.Int, value: Math.min(Math.max(Math.floor(req.pageSize) || 1, 1), MAX_PAGE) };
   const text = `SELECT TOP (@top) ${selectList(readable)} FROM ${table}` +
     (where.length ? ` WHERE ${where.join(' AND ')}` : '') +
-    ` ORDER BY ${order.map((o) => `${ident(o.f.code)} ${o.desc ? 'DESC' : 'ASC'}`).join(', ')}`;
+    // Table-qualified: a bare name would bind to the select-list alias, which is text for decimals.
+    ` ORDER BY ${order.map((o) => `${table}.${ident(o.f.code)} ${o.desc ? 'DESC' : 'ASC'}`).join(', ')}`;
   return { text, params: bag.params };
 }
 

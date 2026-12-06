@@ -27,6 +27,9 @@ export function AppShell() {
     return () => { live = false; };
   }, [reloads]);
 
+  const routeKey = formatRoute(route);
+  useEffect(() => { window.scrollTo(0, 0); }, [routeKey]); // each view starts at its top; braces: newer browsers return a Promise
+
   const catalog = load.state === 'ready' ? load.catalog : null;
   return (
     <div className="flex min-h-screen flex-col">

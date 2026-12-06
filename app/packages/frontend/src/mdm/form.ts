@@ -3,7 +3,8 @@ import type { FieldError, Result } from '@rayfin-app/shared';
 
 export const controlClass =
   'h-9 w-full rounded-[var(--radius)] border border-input bg-card px-2.5 text-sm text-foreground ' +
-  'focus:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-[invalid=true]:border-destructive';
+  'focus:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-[invalid=true]:border-destructive ' +
+  'disabled:cursor-not-allowed disabled:border-border disabled:bg-muted';
 
 /** Runs a Function that returns `Result`, tracking busy state and field errors. */
 export function useAction() {

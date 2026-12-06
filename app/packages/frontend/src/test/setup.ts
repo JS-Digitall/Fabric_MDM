@@ -26,3 +26,7 @@ if (!window.matchMedia) {
     dispatchEvent: () => false,
   }) as MediaQueryList;
 }
+
+// jsdom logs "not implemented" for scrollTo. Newer browsers return a Promise from it; mirror that so an
+// effect that returns scrollTo's result fails here too.
+window.scrollTo = (() => Promise.resolve()) as unknown as typeof window.scrollTo;

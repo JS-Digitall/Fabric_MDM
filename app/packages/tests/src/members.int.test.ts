@@ -114,7 +114,7 @@ describe('member functions', () => {
 
   test('search, filter and sort', async () => {
     const tok = uniqueCode('acme');
-    for (const [code, name, revenue] of [['S1', `${tok} One`, '10'], ['S2', `${tok} Two`, '30'], ['S3', 'Other', '20'], ['S4', `${tok} Draft`, '40']] as const) {
+    for (const [code, name, revenue] of [['S1', `${tok} One`, '9'], ['S2', `${tok} Two`, '30'], ['S3', 'Other', '20'], ['S4', `${tok} Draft`, '40']] as const) {
       await create(steward, code, { region: 'EMEA', revenue }, name);
       if (code !== 'S4') await steward.functions.setMemberStatus.invoke({ input: { ...key(code), expectedVersion: 1, status: 'active' } });
     }
