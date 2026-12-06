@@ -4,7 +4,7 @@ export const controlClass =
   'transition-colors duration-[120ms] ease-out hover:border-foreground/60 ' +
   'aria-[invalid=true]:border-destructive placeholder:text-muted-foreground ' +
   'disabled:cursor-not-allowed disabled:border-border disabled:bg-muted disabled:text-muted-foreground ' +
-  'read-only:bg-muted';
+  '[&[readonly]]:bg-muted'; // attribute, not :read-only, which also matches every select
 
 /** Props a Field hands its control: the label target, the description and the invalid flag. */
 export interface ControlProps {

@@ -144,6 +144,7 @@
 
 @layer base {
   .dark {
+    color-scheme: dark; /* native controls (date picker, scrollbars) follow */
     /* Color tokens — dark theme: neutral graphite */
     --color-background: #17191c;
     --color-foreground: #e6e8eb;
@@ -256,6 +257,7 @@ body,
 .ag-row.is-selected {
   background-color: var(--color-accent);
 }
-.ag-row.is-selected .ag-cell:first-child {
+/* One accent edge per selected row: on the pinned code column only, not at each container's start. */
+.ag-pinned-left-cols-container .ag-row.is-selected .ag-cell:first-child {
   box-shadow: inset 2px 0 0 var(--color-primary);
 }
