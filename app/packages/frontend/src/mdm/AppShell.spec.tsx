@@ -47,6 +47,17 @@ describe('AppShell', () => {
     expect(screen.queryByRole('button', { name: /create model/i })).toBeNull();
   });
 
+  it('shows the Security rail item to admins only', async () => {
+    mdmMock.mockResolvedValue(catalogFixture());
+    const { unmount } = render(<AppShell />);
+    expect(await screen.findByRole('link', { name: 'Security' })).toHaveAttribute('href', '#/security');
+    unmount();
+    mdmMock.mockResolvedValue(catalogFixture(false)); // a steward: no admin reach anywhere
+    render(<AppShell />);
+    await screen.findByRole('navigation', { name: /models/i });
+    expect(screen.queryByRole('link', { name: 'Security' })).toBeNull();
+  });
+
   it('shows an actionable error when the catalog cannot load', async () => {
     mdmMock.mockRejectedValue(new Error('Forbidden: nope'));
     render(<AppShell />);

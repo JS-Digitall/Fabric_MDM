@@ -1,9 +1,6 @@
-import type { AccessGrant, Role } from '@rayfin-app/shared';
+import type { AccessGrant } from '@rayfin-app/shared';
 import { Button, Popover } from '@/ui';
-
-const ROLE_LABEL: Record<Role, string> = {
-  administrator: 'Administrator', steward: 'Steward', requestor: 'Requestor', approver: 'Approver', readonly: 'Read-only',
-};
+import { ROLE_LABEL } from './lifecycle';
 
 /** The caller's own role assignments, from the catalog: role, where, and which rows. */
 export function MyAccess({ assignments }: { assignments: AccessGrant[] }) {

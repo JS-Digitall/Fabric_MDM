@@ -9,6 +9,9 @@ describe('route', () => {
     { view: 'entity', model: 'crm', entity: 'Customer' },
     { view: 'member', model: 'crm', entity: 'Customer', code: 'C-1.a' },
     { view: 'newMember', model: 'crm', entity: 'Customer' },
+    { view: 'security', model: null, entity: null },
+    { view: 'security', model: 'crm', entity: null },
+    { view: 'security', model: 'crm', entity: 'Customer' },
   ];
   it.each(routes)('round-trips %o', (r) => {
     expect(parseRoute(formatRoute(r))).toEqual(r);
@@ -16,9 +19,12 @@ describe('route', () => {
   it('uses the documented hash format', () => {
     expect(formatRoute({ view: 'member', model: 'crm', entity: 'Customer', code: 'C1' })).toBe('#/m/crm/e/Customer/c/C1');
     expect(formatRoute({ view: 'newMember', model: 'crm', entity: 'Customer' })).toBe('#/m/crm/e/Customer/new');
+    expect(formatRoute({ view: 'security', model: null, entity: null })).toBe('#/security');
+    expect(formatRoute({ view: 'security', model: 'crm', entity: null })).toBe('#/security/m/crm');
+    expect(formatRoute({ view: 'security', model: 'crm', entity: 'Customer' })).toBe('#/security/m/crm/e/Customer');
   });
   it('unknown hashes go home', () => {
-    for (const h of ['', '#', '#/x/y', '#/m/', '#/m/crm/e/Customer/c/']) expect(parseRoute(h)).toEqual({ view: 'home' });
+    for (const h of ['', '#', '#/x/y', '#/m/', '#/m/crm/e/Customer/c/', '#/security/x', '#/security/m/crm/e/']) expect(parseRoute(h)).toEqual({ view: 'home' });
   });
 });
 

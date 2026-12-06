@@ -6,6 +6,7 @@ import { mdm } from '@/lib/mdm';
 import { CatalogDesigner } from './CatalogDesigner';
 import { EntityWorkspace } from './EntityWorkspace';
 import { MyAccess } from './MyAccess';
+import { SecurityScreen } from './security/SecurityScreen';
 import { formatRoute, useRoute, type Route } from './route';
 import { appName, logo } from '@/brand';
 import { Button, ErrorState, LoadingState } from '@/ui';
@@ -61,7 +62,7 @@ export function AppShell() {
   );
 }
 
-const routeModel = (r: Route) => (r.view === 'home' ? undefined : r.model);
+const routeModel = (r: Route) => (r.view === 'home' || r.view === 'security' ? undefined : r.model);
 const routeEntity = (r: Route) => (r.view === 'entity' || r.view === 'member' || r.view === 'newMember' ? r.entity : undefined);
 
 function Breadcrumb({ catalog, route }: { catalog: CatalogDto; route: Route }) {
@@ -94,12 +95,16 @@ function Page({ catalog, route, onChanged }: { catalog: CatalogDto; route: Route
       // Keyed by entity only: moving between its members keeps the list mounted.
       return <EntityWorkspace key={`${route.model}/${route.entity}`} catalog={catalog} modelCode={route.model} entityCode={route.entity}
         code={route.view === 'member' ? route.code : undefined} isNew={route.view === 'newMember'} />;
+    case 'security': return <SecurityScreen catalog={catalog} model={route.model} entity={route.entity} onChanged={onChanged} />;
   }
 }
 
 const railLink = 'flex items-center px-2 py-1.5 text-130 text-foreground transition-colors duration-[120ms] hover:bg-hover ' +
   'aria-[current=page]:bg-card aria-[current=page]:font-semibold aria-[current=page]:shadow-[inset_2px_0_0_var(--color-primary)]';
 const railLabel = 'px-2 pb-1 pt-2 text-110 font-semibold uppercase tracking-[0.06em] text-muted-foreground';
+
+/** Admin reach anywhere: the Security screen has something to show. */
+const canAdminAny = (c: CatalogDto) => c.caller.canCreateModels || c.models.some((m) => m.canAdmin || m.entities.some((e) => e.canAdmin));
 
 /** Models, then the current model's entities. The current item is marked with the accent edge. */
 function Rail({ catalog, route }: { catalog: CatalogDto; route: Route }) {
@@ -124,6 +129,12 @@ function Rail({ catalog, route }: { catalog: CatalogDto; route: Route }) {
               <a href={formatRoute({ view: 'entity', model: model.code, entity: e.code })} aria-current={e.code === entity ? 'page' : undefined} className={railLink}>{e.name}</a>
             </li>
           ))}
+        </ul>
+      </>)}
+      {canAdminAny(catalog) && (<>
+        <p className={`${railLabel} mt-3`}>Administration</p>
+        <ul>
+          <li><a href={formatRoute({ view: 'security', model: null, entity: null })} aria-current={route.view === 'security' ? 'page' : undefined} className={railLink}>Security</a></li>
         </ul>
       </>)}
     </nav>
