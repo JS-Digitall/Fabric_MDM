@@ -4,6 +4,8 @@ import type { CatalogDto } from '@rayfin-app/shared';
 import { useAppTheme } from '@/hooks/use-theme';
 import { mdm } from '@/lib/mdm';
 import { CatalogDesigner } from './CatalogDesigner';
+import { MemberDetail } from './MemberDetail';
+import { MemberList } from './MemberList';
 import { formatRoute, useRoute, type Route } from './route';
 import { Button } from './ui';
 
@@ -57,8 +59,13 @@ export function AppShell() {
 }
 
 function Page({ catalog, route, onChanged }: { catalog: CatalogDto; route: Route; onChanged: () => void }) {
-  // shortcut: entity/member routes show the model designer until the member screens land (Task 7).
-  return <CatalogDesigner catalog={catalog} model={route.view === 'home' ? undefined : route.model} onChanged={onChanged} />;
+  switch (route.view) {
+    case 'home': return <CatalogDesigner catalog={catalog} onChanged={onChanged} />;
+    case 'model': return <CatalogDesigner catalog={catalog} model={route.model} onChanged={onChanged} />;
+    case 'entity': return <MemberList key={formatRoute(route)} catalog={catalog} modelCode={route.model} entityCode={route.entity} />;
+    case 'member': return <MemberDetail key={formatRoute(route)} catalog={catalog} modelCode={route.model} entityCode={route.entity} code={route.code} />;
+    case 'newMember': return <MemberDetail key={formatRoute(route)} catalog={catalog} modelCode={route.model} entityCode={route.entity} />;
+  }
 }
 
 function ModelNav({ catalog, route }: { catalog: CatalogDto; route: Route }) {

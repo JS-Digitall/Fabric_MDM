@@ -6,6 +6,6 @@
     "types": ["node"],
     "tsBuildInfoFile": ".tsbuildinfo"
   },
-  "include": ["src/**/*", "vitest.config.ts", "../functions/src/**/*"],
+  "include": ["src/**/*", "vitest.config.ts", "../functions/src/**/*", "../frontend/src/mdm/lifecycle.ts"],
   "references": [{ "path": "../shared" }]
 }
