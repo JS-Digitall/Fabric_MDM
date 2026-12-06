@@ -7,10 +7,13 @@
 
 import { createRoot } from 'react-dom/client';
 
+import { appName } from './brand';
 import { Root } from './Root';
 import { bootstrapAuth } from './services/rayfin-auth.service';
 
 import './global.css';
+
+document.title = appName;
 
 const rayfinAuthService = await bootstrapAuth();
 
