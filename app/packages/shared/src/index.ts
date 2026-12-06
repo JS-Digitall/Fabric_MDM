@@ -14,6 +14,24 @@ export interface ItemRecord {
   owner_id: string;
 }
 
+// SPIKE S1 (throwaway)
+export interface SpikeMemberRecord {
+  id: string;
+  code: string;
+  txt01?: string;
+  scope1: string;
+  writeGuard: string;
+}
+
+export interface SpikeRoleAssignmentRecord {
+  id: string;
+  userEmail: string;
+  role: 'steward' | 'readonly';
+  scope1?: string;
+}
+
 export type UniversalAppSchema = {
   Item: ItemRecord;
+  SpikeMember: SpikeMemberRecord;
+  SpikeRoleAssignment: SpikeRoleAssignmentRecord;
 };

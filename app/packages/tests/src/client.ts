@@ -1,6 +1,8 @@
 import { browserSession } from '@microsoft/rayfin-auth';
 import { RayfinClient } from '@microsoft/rayfin-client';
 import { dataService } from '@microsoft/rayfin-data';
+import { functionsService } from '@microsoft/rayfin-functions';
+import type { AppFunctionsSchema } from '../../functions/src/types.js';
 import type { UniversalAppSchema } from '@rayfin-app/shared';
 import { API_URL, DEFAULT_PASSWORD } from './config.js';
 
@@ -21,7 +23,10 @@ function createClient(key: string) {
     baseUrl: API_URL,
     publishableKey: key,
     auth: browserSession({ storage: false }),
-    services: { data: dataService<UniversalAppSchema>() },
+    services: {
+      data: dataService<UniversalAppSchema>(),
+      functions: functionsService<AppFunctionsSchema>(),
+    },
   });
 }
 
