@@ -78,15 +78,19 @@ async function readRow(rq: () => sql.Request, meta: EntityMeta, code: string, sc
   return (r.recordset[0] as Record<string, unknown> | undefined) ?? null;
 }
 
-/** Each non-null reference must point at an existing, non-retired member. */
+/**
+ * Each non-null reference must point at an existing, non-retired member. Matching follows the
+ * database collation (case-insensitive), so `values` is rewritten to the target's stored code.
+ */
 async function referenceErrors(tx: sql.Transaction, meta: EntityMeta, values: Record<string, unknown>): Promise<FieldError[]> {
   const errors: FieldError[] = [];
   for (const a of meta.attributes) {
     const v = values[a.code];
     if (a.dataType !== 'reference' || v === null || v === undefined || !a.reference) continue;
     const r = await tx.request().input('c', sql.NVarChar(100), v)
-      .query<{ status: string }>(`SELECT status FROM ${schemaIdent(a.reference.modelCode)}.${ident(a.reference.entityCode)} WHERE code = @c`);
+      .query<{ code: string; status: string }>(`SELECT code, status FROM ${schemaIdent(a.reference.modelCode)}.${ident(a.reference.entityCode)} WHERE code = @c`);
     const status = r.recordset[0]?.status;
+    if (status) values[a.code] = r.recordset[0].code;
     if (!status) errors.push(fe(a.code, 'reference', `No ${a.reference.entityCode} with code ${String(v)}`));
     else if (status === 'retired') errors.push(fe(a.code, 'reference', `${a.reference.entityCode} ${String(v)} is retired`));
   }
@@ -98,8 +102,10 @@ function scopeOf(meta: EntityMeta, values: Record<string, unknown>): (string | n
   return meta.scopeAttrs.map((attr) => (attr === null ? null : ((values[attr] as string | null | undefined) ?? null)));
 }
 
+/** Same rule as the SQL scope predicate, whose collation ignores case. */
 function inScope(scope: ScopeGroup[], rowScope: (string | null)[]): boolean {
-  return scope.some((g) => Object.entries(g).every(([k, v]) => rowScope[Number(k.slice(5)) - 1] === v));
+  const same = (a: string | null | undefined, b: string | null) => (a ?? null) === b || (a != null && b != null && a.toLowerCase() === b.toLowerCase());
+  return scope.some((g) => Object.entries(g).every(([k, v]) => same(rowScope[Number(k.slice(5)) - 1], v)));
 }
 
 function scopeError(meta: EntityMeta): FieldError {
@@ -154,6 +160,7 @@ async function applyUpdate(
     const changed = Object.fromEntries(Object.entries(next.values).filter(([k, val]) => val !== stored.values[k]));
     const refErrors = await referenceErrors(tx, meta, changed);
     if (refErrors.length) throw new Refusal(refErrors);
+    Object.assign(next.values, changed); // canonical reference codes
     const rowScope = scopeOf(meta, next.values);
     if (!inScope(scope, rowScope)) throw new Refusal([scopeError(meta)]);
     const bag = new ParamBag();

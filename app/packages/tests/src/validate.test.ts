@@ -33,6 +33,17 @@ describe('coerce', () => {
     const v = '1234567890123456789012345678901234.5678';
     expect(coerce(f({ type: 'decimal', precision: 38, scale: 4 }), v)).toEqual({ ok: true, value: v });
   });
+  test('bool accepts the strings "true"/"false" (how defaults are stored)', () => {
+    expect(coerce(f({ type: 'bool' }), 'true')).toEqual({ ok: true, value: true });
+    expect(coerce(f({ type: 'bool' }), 'false')).toEqual({ ok: true, value: false });
+  });
+  test('decimal with scale equal to precision accepts values below 1, with or without a leading 0', () => {
+    const rate = f({ type: 'decimal', precision: 4, scale: 4 });
+    expect(coerce(rate, '0.1234')).toEqual({ ok: true, value: '0.1234' });
+    expect(coerce(rate, '.5')).toEqual({ ok: true, value: '0.5' });
+    expect(errCode(coerce(rate, '1.0'))).toBe('precision');
+    expect(errCode(coerce(rate, '.'))).toBe('type');
+  });
   test('bool needs a boolean; reference needs a string code', () => {
     expect(errCode(coerce(f({ type: 'bool' }), 'yes'))).toBe('type');
     expect(errCode(coerce(f({ type: 'reference' }), 5))).toBe('type');

@@ -90,6 +90,15 @@ describe('member functions', () => {
       .toEqual(['status:transition']);
   });
 
+  test('scope matching ignores case and stores the canonical reference code', async () => {
+    await grant('steward.lower@example.com', 'steward', { model: m, scope1: 'emea' });
+    const lower = await signInAs('steward.lower@example.com');
+    expect(errorsOf(await create(lower, 'L1', { region: 'EMEA' }))).toEqual([]);
+    expect(errorsOf(await create(lower, 'L2', { region: 'emea' }))).toEqual([]);
+    expect(await admin.functions.getMember.invoke({ input: key('L2') })).toMatchObject({ values: { region: 'EMEA' } });
+    expect(errorsOf(await lower.functions.updateMember.invoke({ input: { ...key('L1'), expectedVersion: 1, values: { segment: 'Mid' } } }))).toEqual([]);
+  });
+
   test('duplicate member code is a field error', async () => {
     await create(steward, 'D1', { region: 'EMEA' });
     expect(errorsOf(await create(steward, 'D1', { region: 'EMEA' }))).toEqual(['code:duplicate']);

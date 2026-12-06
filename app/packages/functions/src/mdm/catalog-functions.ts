@@ -147,6 +147,8 @@ udf.func('addAttribute', async (input: In<'addAttribute'>, ctx: SqlContext): Pro
   let target: EntityMeta | null = null;
   if (a.dataType === 'reference') {
     target = a.reference ? await loadEntity(db, a.reference.modelCode, a.reference.entityCode) : null;
+    // The admin must be able to read the target, or the default check below would reveal its codes.
+    if (a.reference) requireScope(caller, String(a.reference.modelCode), String(a.reference.entityCode), 'read', target?.scopeAttrs ?? NO_SCOPE);
     if (!target) return fail([fe('reference', 'reference', 'Choose an existing entity to reference')]);
   }
   const attr: AttributeDto = {

@@ -7,7 +7,7 @@ import { toField, type EntityMeta } from './catalog.js';
 export type Coerced = { ok: true; value: unknown } | { ok: false; error: FieldError };
 
 const INT_MIN = -2147483648, INT_MAX = 2147483647;
-const DECIMAL = /^-?(\d+)(?:\.(\d+))?$/;
+const DECIMAL = /^(-?)(\d*)(?:\.(\d+))?$/;
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
 const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
 
@@ -34,14 +34,14 @@ export function coerce(f: FieldDef, v: unknown): Coerced {
     case 'decimal': {
       const s = typeof v === 'number' && Number.isFinite(v) ? String(v) : typeof v === 'string' ? v.trim() : '';
       const m = DECIMAL.exec(s);
-      if (!m) return err(f, 'type', 'Expected a decimal number such as 1234.56');
+      if (!m || (m[2] === '' && m[3] === undefined)) return err(f, 'type', 'Expected a decimal number such as 1234.56');
       const p = f.precision ?? 18, sc = f.scale ?? 2;
-      const intDigits = m[1].replace(/^0+(?=\d)/, '').length;
-      const fracDigits = m[2]?.length ?? 0;
+      const intDigits = m[2].replace(/^0+/, '').length; // leading zeros, and a lone 0, take no precision
+      const fracDigits = m[3]?.length ?? 0;
       if (intDigits > p - sc || fracDigits > sc) {
         return err(f, 'precision', `At most ${p - sc} digits before and ${sc} after the decimal point`);
       }
-      return { ok: true, value: s };
+      return { ok: true, value: m[2] === '' ? `${m[1]}0${s.slice(m[1].length)}` : s };
     }
     case 'date': {
       if (typeof v !== 'string') return err(f, 'type', 'Expected a date (YYYY-MM-DD)');
@@ -58,6 +58,8 @@ export function coerce(f: FieldDef, v: unknown): Coerced {
       return err(f, 'type', 'Not a valid date');
     }
     case 'bool':
+      // Defaults are stored as text, so 'true'/'false' are accepted too.
+      if (v === 'true' || v === 'false') return { ok: true, value: v === 'true' };
       return typeof v === 'boolean' ? { ok: true, value: v } : err(f, 'type', 'Expected true or false');
     case 'uuid':
       return typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)

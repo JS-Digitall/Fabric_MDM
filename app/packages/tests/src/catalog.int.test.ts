@@ -94,6 +94,28 @@ describe('metadata functions', () => {
     expect((await db.request().query(`SELECT COUNT(*) AS n FROM [${m}].[Customer] WHERE qty = 0`)).recordset[0].n).toBe(2);
   });
 
+  test('mandatory Yes/No attribute on populated entity takes a "true" default and backfills', async () => {
+    const m = await model();
+    const db = await sqlAdmin();
+    for (const c of ['A', 'B']) await db.request().input('c', c).query(`INSERT INTO [${m}].[Customer] (code) VALUES (@c)`);
+    const r = await admin.functions.addAttribute.invoke({ input: { modelCode: m, entityCode: 'Customer', attribute: attr({ code: 'vip', dataType: 'bool', mandatory: true, defaultValue: 'true' }) } });
+    expect(errorsOf(r)).toEqual([]);
+    expect((await db.request().query(`SELECT COUNT(*) AS n FROM [${m}].[Customer] WHERE vip = 1`)).recordset[0].n).toBe(2);
+  });
+
+  test('a reference may only target an entity the admin can read', async () => {
+    const mine = await model();
+    const other = await model('Secret');
+    await grant('modeladmin@example.com', 'administrator', { model: mine });
+    const modelAdmin = await signInAs('modeladmin@example.com');
+    const ownRef = await modelAdmin.functions.addAttribute.invoke({ input: { modelCode: mine, entityCode: 'Customer',
+      attribute: attr({ code: 'parent', dataType: 'reference', reference: { modelCode: mine, entityCode: 'Customer' } }) } });
+    expect(errorsOf(ownRef)).toEqual([]);
+    await expect(modelAdmin.functions.addAttribute.invoke({ input: { modelCode: mine, entityCode: 'Customer',
+      attribute: attr({ code: 'leak', dataType: 'reference', reference: { modelCode: other, entityCode: 'Secret' }, mandatory: false }) } }))
+      .rejects.toThrow(/forbidden/i);
+  });
+
   test('decimal precision 39 and text length 0 are field errors', async () => {
     const m = await model();
     expect(errorsOf(await admin.functions.addAttribute.invoke({ input: { modelCode: m, entityCode: 'Customer', attribute: attr({ code: 'd', dataType: 'decimal', precision: 39, scale: 2 }) } })))

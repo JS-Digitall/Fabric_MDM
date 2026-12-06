@@ -66,4 +66,25 @@ describe('MemberDetail', () => {
     const items = await within(history).findAllByRole('listitem');
     expect(items.map((i) => i.textContent)).toEqual([expect.stringContaining('Version 2'), expect.stringContaining('Version 1')]);
   });
+
+  it('holds status moves while there are unsaved edits', async () => {
+    serve(memberFixture('C1', { status: 'draft' }));
+    renderDetail();
+    expect(await screen.findByRole('button', { name: 'Activate' })).toBeEnabled();
+    fireEvent.change(screen.getByLabelText('Segment'), { target: { value: 'Enterprise' } });
+    expect(screen.getByRole('button', { name: 'Activate' })).toBeDisabled();
+    expect(screen.getByText(/save or undo your changes/i)).toBeVisible();
+  });
+
+  it('sends an unticked Yes/No as false on create', async () => {
+    const catalog = catalogFixture();
+    catalog.models[0].entities[1].attributes.push({ code: 'vip', name: 'VIP', dataType: 'bool', mandatory: true, defaultValue: null,
+      displayOrder: 5, displayWidth: null, description: null, reference: null, length: null, precision: null, scale: null });
+    serve(memberFixture('X'), { ok: true, value: memberFixture('N1') });
+    render(<MemberDetail catalog={catalog} modelCode="crm" entityCode="Customer" />);
+    fireEvent.change(await screen.findByLabelText('Code'), { target: { value: 'N1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create member' }));
+    expect(mdmMock).toHaveBeenCalledWith('createMember', expect.objectContaining({ values: expect.objectContaining({ vip: false }) }));
+  });
 });
+

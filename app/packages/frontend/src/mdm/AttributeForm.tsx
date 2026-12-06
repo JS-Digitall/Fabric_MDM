@@ -21,7 +21,7 @@ export function AttributeForm({ catalog, modelCode, entityCode, onAdded }: {
 
   function submit(ev: FormEvent) {
     ev.preventDefault();
-    const t = f.dataType === 'reference' ? targets[Number(f.target)]?.ref ?? null : null;
+    const t = f.dataType === 'reference' && f.target !== '' ? targets[Number(f.target)]?.ref ?? null : null;
     void run(() => mdm('addAttribute', {
       modelCode, entityCode,
       attribute: {

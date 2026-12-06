@@ -41,4 +41,13 @@ describe('AttributeForm', () => {
     }));
     expect(await screen.findByLabelText('Default value')).toHaveAccessibleDescription('Existing members need a value');
   });
+
+  it('sends no reference target until one is chosen', () => {
+    mdmMock.mockResolvedValue({ ok: false, errors: [{ field: 'reference', code: 'reference', message: 'Choose an existing entity to reference' }] });
+    renderForm();
+    fireEvent.change(screen.getByLabelText('Code'), { target: { value: 'parent' } });
+    fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'reference' } });
+    fireEvent.click(screen.getByRole('button', { name: /add attribute/i }));
+    expect(mdmMock).toHaveBeenCalledWith('addAttribute', expect.objectContaining({ attribute: expect.objectContaining({ reference: null }) }));
+  });
 });

@@ -10,7 +10,8 @@ import { ValueInput, type RefOption } from './valueInput';
 type Form = { code: string; name: string; values: Record<string, MemberValue> };
 type Load = { state: 'loading' } | { state: 'missing' } | { state: 'error'; message: string } | { state: 'ready'; member: MemberRow | null; history: HistoryEntry[] };
 
-const defaultOf = (a: AttributeDto): MemberValue => a.defaultValue === null ? null : a.dataType === 'bool' ? a.defaultValue === 'true' : a.defaultValue;
+// An unticked Yes/No means No, so a new member starts at false rather than empty.
+const defaultOf = (a: AttributeDto): MemberValue => a.dataType === 'bool' ? a.defaultValue === 'true' : a.defaultValue;
 const CONFLICT = 'Someone else changed this member. Reload to see their version.';
 
 /** Create (no `code`) or view/edit one member: values, lifecycle moves and history. */
@@ -34,7 +35,7 @@ export function MemberDetail({ catalog, modelCode, entityCode, code }: { catalog
         if (!live) return;
         if (!member) { setLoad({ state: 'missing' }); return; }
         setLoad({ state: 'ready', member, history });
-        setForm({ code: member.code, name: member.name ?? '', values: { ...member.values } });
+        setForm({ code: member.code, name: member.name ?? '', values: { ...member.values } }); // same shape as fromMember
       },
       (e: unknown) => { if (live) setLoad({ state: 'error', message: e instanceof Error ? e.message : String(e) }); },
     );
@@ -65,6 +66,8 @@ export function MemberDetail({ catalog, modelCode, entityCode, code }: { catalog
   const readOnly = !entity.canWrite || member?.status === 'retired';
   const others = otherErrors(['code', 'name', ...attrs.map((a) => a.code)]);
   const conflict = others.some((e) => e.code === 'conflict');
+  const fromMember = (m: MemberRow): Form => ({ code: m.code, name: m.name ?? '', values: { ...m.values } });
+  const dirty = !!member && JSON.stringify(fromMember(member)) !== JSON.stringify({ ...form, values: { ...member.values, ...form.values } });
 
   function save(ev: FormEvent) {
     ev.preventDefault();
@@ -98,8 +101,12 @@ export function MemberDetail({ catalog, modelCode, entityCode, code }: { catalog
       {member && !readOnly && TRANSITIONS[member.status].length > 0 && (
         <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Change status">
           {TRANSITIONS[member.status].map((s) => (
-            <Button key={s} variant={s === 'retired' || s === 'blocked' ? 'secondary' : 'primary'} disabled={busy} onClick={() => move(s)}>{MOVE_LABEL[s]}</Button>
+            <Button key={s} variant={s === 'retired' || s === 'blocked' ? 'secondary' : 'primary'} disabled={busy || dirty} onClick={() => move(s)}>{MOVE_LABEL[s]}</Button>
           ))}
+          {dirty && (<>
+            <span className="text-sm text-muted-foreground">Save or undo your changes before changing the status.</span>
+            <Button variant="ghost" onClick={() => setForm(fromMember(member))}>Undo changes</Button>
+          </>)}
         </div>
       )}
 
