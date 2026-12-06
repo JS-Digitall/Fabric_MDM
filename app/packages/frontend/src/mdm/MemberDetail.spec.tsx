@@ -155,7 +155,8 @@ describe('MemberDetail', () => {
   it('sends an unticked Yes/No as false on create', async () => {
     const catalog = catalogFixture();
     catalog.models[0].entities[1].attributes.push({ code: 'vip', name: 'VIP', dataType: 'bool', mandatory: true, defaultValue: null,
-      displayOrder: 5, displayWidth: null, description: null, reference: null, length: null, precision: null, scale: null });
+      displayOrder: 5, displayWidth: null, description: null, reference: null, length: null, precision: null, scale: null,
+      isSensitive: false, access: 'write', filterable: true });
     serve(memberFixture('X'), { ok: true, value: memberFixture('N1') });
     render(<MemberDetail catalog={catalog} modelCode="crm" entityCode="Customer" />);
     fireEvent.change(await screen.findByLabelText('Code'), { target: { value: 'N1' } });

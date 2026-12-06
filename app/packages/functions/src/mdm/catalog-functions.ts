@@ -6,7 +6,7 @@ import type {
 } from '@rayfin-app/shared';
 import { getPool, loadCaller, type CallerRoles, type SqlContext } from '../db.js';
 import { addColumn, createEntityTable, ident, RESERVED_ATTRIBUTE_CODES, schemaIdent } from '../query.js';
-import { canCreateModels, callerEmail, requireScope, scopeFor } from './authz.js';
+import { bestAccess, canCreateModels, callerEmail, fieldPolicy, requireScope, scopeFor } from './authz.js';
 import { loadAll, loadEntity, toField, type EntityMeta } from './catalog.js';
 import { coerce } from './validate.js';
 
@@ -52,11 +52,14 @@ function nameError(name: unknown): FieldError | null {
 
 function entityDto(meta: EntityMeta, caller: CallerRoles): EntityDto {
   const { modelCode, code, scopeAttrs } = meta;
+  const policy = fieldPolicy(caller, meta, []); // interim: explicit rules arrive with enforcement
   return {
     code, name: meta.name, description: meta.description, isReference: meta.isReference, editMode: meta.editMode,
-    scopeAttrs, attributes: meta.attributes,
+    scopeAttrs,
+    attributes: meta.attributes.map((a) => ({ ...a, access: bestAccess(policy, a.code), filterable: policy.readEverywhere.has(a.code) })),
     canAdmin: scopeFor(caller, modelCode, code, 'admin', scopeAttrs) !== null,
     canWrite: scopeFor(caller, modelCode, code, 'write', scopeAttrs) !== null,
+    owners: [],
   };
 }
 
@@ -75,10 +78,10 @@ udf.func('getCatalog', async (input: In<'getCatalog'>, ctx: SqlContext): Promise
     if (!entities.length && !modelWide.length) continue;
     models.push({
       code: m.code, name: m.name, description: m.description, entities,
-      canAdmin: modelWide.some((a) => a.role === 'administrator'),
+      canAdmin: modelWide.some((a) => a.role === 'administrator'), owners: [],
     });
   }
-  return { caller: { email: caller.email, canCreateModels: canCreateModels(caller) }, models };
+  return { caller: { email: caller.email, canCreateModels: canCreateModels(caller), assignments: [] }, models };
 }, []);
 
 udf.func('createModel', async (input: In<'createModel'>, ctx: SqlContext): Promise<Result<ModelDto>> => {
@@ -91,7 +94,7 @@ udf.func('createModel', async (input: In<'createModel'>, ctx: SqlContext): Promi
   await db.request().input('c', sql.NVarChar(64), input.code).input('n', sql.NVarChar(200), input.name.trim())
     .input('d', sql.NVarChar(2000), input.description ?? null).input('by', sql.NVarChar(254), caller.email)
     .query('INSERT INTO mdm.Model (code, name, description, createdBy) VALUES (@c, @n, @d, @by)');
-  return ok({ code: input.code, name: input.name.trim(), description: input.description ?? null, entities: [], canAdmin: true });
+  return ok({ code: input.code, name: input.name.trim(), description: input.description ?? null, entities: [], canAdmin: true, owners: [] });
 }, []);
 
 udf.func('createEntity', async (input: In<'createEntity'>, ctx: SqlContext): Promise<Result<EntityDto>> => {
@@ -160,6 +163,7 @@ udf.func('addAttribute', async (input: In<'addAttribute'>, ctx: SqlContext): Pro
     displayOrder: a.displayOrder ?? Math.max(0, ...meta.attributes.map((x) => x.displayOrder)) + 1,
     displayWidth: a.displayWidth ?? null, description: a.description ?? null,
     reference: target ? { modelCode: target.modelCode, entityCode: target.code } : null,
+    isSensitive: !!a.isSensitive, access: 'write', filterable: true,
   };
   const field = toField(attr);
   let backfill: unknown;
@@ -184,10 +188,10 @@ udf.func('addAttribute', async (input: In<'addAttribute'>, ctx: SqlContext): Pro
       .input('t', sql.NVarChar(10), attr.dataType).input('len', sql.Int, attr.length)
       .input('p', sql.Int, attr.precision).input('s', sql.Int, attr.scale).input('mand', sql.Bit, attr.mandatory)
       .input('def', sql.NVarChar(4000), attr.defaultValue).input('ord', sql.Int, attr.displayOrder)
-      .input('w', sql.Int, attr.displayWidth).input('ref', sql.UniqueIdentifier, target?.id ?? null)
+      .input('w', sql.Int, attr.displayWidth).input('sens', sql.Bit, attr.isSensitive).input('ref', sql.UniqueIdentifier, target?.id ?? null)
       .query(`INSERT INTO mdm.Attribute (entityId, code, name, description, dataType, length, precision, scale, mandatory,
-                defaultValue, displayOrder, displayWidth, referenceEntityId)
-              VALUES (@eid, @c, @n, @d, @t, @len, @p, @s, @mand, @def, @ord, @w, @ref)`);
+                defaultValue, displayOrder, displayWidth, referenceEntityId, isSensitive)
+              VALUES (@eid, @c, @n, @d, @t, @len, @p, @s, @mand, @def, @ord, @w, @ref, @sens)`);
     // Only a mandatory attribute backfills existing members; defaults otherwise apply to new members.
     await addColumn(tx, meta.modelCode, meta.code, field, attr.mandatory ? backfill : undefined);
   });
@@ -206,6 +210,7 @@ udf.func('updateAttribute', async (input: In<'updateAttribute'>, ctx: SqlContext
     description: input.description !== undefined ? input.description : current.description,
     displayOrder: input.displayOrder ?? current.displayOrder,
     displayWidth: input.displayWidth !== undefined ? input.displayWidth : current.displayWidth,
+    isSensitive: input.isSensitive ?? current.isSensitive,
   };
   const errors = [nameError(next.name)].filter((e): e is FieldError => !!e);
   if (!Number.isInteger(next.displayOrder) || next.displayOrder < 0) errors.push(fe('displayOrder', 'range', 'Order must be a whole number ≥ 0'));
@@ -213,8 +218,8 @@ udf.func('updateAttribute', async (input: In<'updateAttribute'>, ctx: SqlContext
   if (errors.length) return fail(errors);
   await db.request().input('eid', sql.UniqueIdentifier, meta.id).input('c', sql.NVarChar(64), current.code)
     .input('n', sql.NVarChar(200), next.name).input('d', sql.NVarChar(2000), next.description)
-    .input('o', sql.Int, next.displayOrder).input('w', sql.Int, next.displayWidth)
-    .query('UPDATE mdm.Attribute SET name = @n, description = @d, displayOrder = @o, displayWidth = @w WHERE entityId = @eid AND code = @c');
+    .input('o', sql.Int, next.displayOrder).input('w', sql.Int, next.displayWidth).input('sens', sql.Bit, next.isSensitive)
+    .query('UPDATE mdm.Attribute SET name = @n, description = @d, displayOrder = @o, displayWidth = @w, isSensitive = @sens WHERE entityId = @eid AND code = @c');
   return ok(next);
 }, []);
 

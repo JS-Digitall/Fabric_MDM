@@ -11,7 +11,7 @@ import {
   bindParams, buildSelect, cursorFor, ident, ParamBag, schemaIdent, scopePredicate, selectList, SYSTEM_FIELDS,
   type FieldDef, type ScopeGroup,
 } from '../query.js';
-import { callerEmail, requireScope } from './authz.js';
+import { callerEmail, inScope, requireScope } from './authz.js';
 import { loadEntity, toField, type EntityMeta } from './catalog.js';
 import { TRANSITIONS, validateValues } from './validate.js';
 
@@ -64,6 +64,7 @@ function toMember(meta: EntityMeta, r: Record<string, unknown>): MemberRow {
     version: Number(r.version), modifiedBy: (r.modifiedBy as string | null) ?? null,
     modifiedAt: r.modifiedAt instanceof Date ? r.modifiedAt.toISOString() : String(r.modifiedAt),
     values: Object.fromEntries(meta.attributes.map((a) => [a.code, toValue(toField(a), r[a.code])])),
+    masked: [],
   };
 }
 
@@ -100,12 +101,6 @@ async function referenceErrors(tx: sql.Transaction, meta: EntityMeta, values: Re
 /** scope1..3 for a row, taken from the entity's scope attributes. */
 function scopeOf(meta: EntityMeta, values: Record<string, unknown>): (string | null)[] {
   return meta.scopeAttrs.map((attr) => (attr === null ? null : ((values[attr] as string | null | undefined) ?? null)));
-}
-
-/** Same rule as the SQL scope predicate, whose collation ignores case. */
-function inScope(scope: ScopeGroup[], rowScope: (string | null)[]): boolean {
-  const same = (a: string | null | undefined, b: string | null) => (a ?? null) === b || (a != null && b != null && a.toLowerCase() === b.toLowerCase());
-  return scope.some((g) => Object.entries(g).every(([k, v]) => same(rowScope[Number(k.slice(5)) - 1], v)));
 }
 
 function scopeError(meta: EntityMeta): FieldError {
@@ -208,7 +203,7 @@ udf.func('getMemberHistory', async (input: In<'getMemberHistory'>, ctx: SqlConte
             WHERE modelCode = @m AND entityCode = @e AND memberCode = @c ORDER BY version DESC`);
   return r.recordset.map((h: { version: number; status: MemberStatus; name: string | null; values: string; changedBy: string; changedAt: Date; channel: HistoryEntry['channel'] }) => ({
     version: h.version, status: h.status, name: h.name, values: JSON.parse(h.values) as Record<string, MemberValue>,
-    changedBy: h.changedBy, changedAt: h.changedAt.toISOString(), channel: h.channel,
+    changedBy: h.changedBy, changedAt: h.changedAt.toISOString(), channel: h.channel, masked: [],
   }));
 }, []);
 

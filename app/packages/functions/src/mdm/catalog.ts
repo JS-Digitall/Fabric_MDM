@@ -1,9 +1,10 @@
 // Loads model/entity/attribute metadata from the mdm schema.
 import sql from 'mssql';
 import type { AttributeDto, DataType, EntityDto, ScopeAttrs } from '@rayfin-app/shared';
+import type { AttributeRule } from './authz.js';
 import { SYSTEM_FIELDS, type FieldDef } from '../query.js';
 
-export interface EntityMeta extends Omit<EntityDto, 'canAdmin' | 'canWrite'> {
+export interface EntityMeta extends Omit<EntityDto, 'canAdmin' | 'canWrite' | 'owners'> {
   id: string;
   modelCode: string;
   /** System fields followed by attributes in display order. */
@@ -14,7 +15,7 @@ interface AttrRow {
   entityId: string; code: string; name: string; description: string | null; dataType: DataType;
   length: number | null; precision: number | null; scale: number | null; mandatory: boolean;
   defaultValue: string | null; displayOrder: number; displayWidth: number | null;
-  refModel: string | null; refEntity: string | null;
+  refModel: string | null; refEntity: string | null; isSensitive: boolean;
 }
 
 interface EntityRow {
@@ -24,7 +25,7 @@ interface EntityRow {
 
 const ATTR_SELECT = `
   SELECT a.entityId, a.code, a.name, a.description, a.dataType, a.length, a.precision, a.scale, a.mandatory,
-         a.defaultValue, a.displayOrder, a.displayWidth, rm.code AS refModel, re.code AS refEntity
+         a.defaultValue, a.displayOrder, a.displayWidth, a.isSensitive, rm.code AS refModel, re.code AS refEntity
   FROM mdm.Attribute a
   LEFT JOIN mdm.Entity re ON re.id = a.referenceEntityId
   LEFT JOIN mdm.Model rm ON rm.id = re.modelId`;
@@ -39,6 +40,7 @@ export function toAttributeDto(r: AttrRow): AttributeDto {
     code: r.code, name: r.name, dataType: r.dataType, length: r.length, precision: r.precision, scale: r.scale,
     mandatory: r.mandatory, defaultValue: r.defaultValue, displayOrder: r.displayOrder, displayWidth: r.displayWidth,
     description: r.description, reference: r.refModel && r.refEntity ? { modelCode: r.refModel, entityCode: r.refEntity } : null,
+    isSensitive: !!r.isSensitive, access: 'write', filterable: true, // access/filterable are per caller: getCatalog overwrites them
   };
 }
 
@@ -64,6 +66,16 @@ export async function loadEntity(db: sql.ConnectionPool | sql.Transaction, model
   if (!row) return null;
   const a = await rq().input('id', sql.UniqueIdentifier, row.id).query<AttrRow>(`${ATTR_SELECT} WHERE a.entityId = @id`);
   return toMeta(row, a.recordset.map(toAttributeDto));
+}
+
+/** Explicit field-access overrides for one entity, from mdm.AttributePermission. */
+export async function loadRules(db: sql.ConnectionPool | sql.Transaction, modelCode: string, entityCode: string): Promise<AttributeRule[]> {
+  const r = await db.request().input('m', sql.NVarChar(64), modelCode).input('e', sql.NVarChar(64), entityCode)
+    .query<AttributeRule>(`SELECT a.code AS attributeCode, p.role, p.access
+      FROM mdm.AttributePermission p JOIN mdm.Attribute a ON a.id = p.attributeId
+      JOIN mdm.Entity e ON e.id = a.entityId JOIN mdm.Model m ON m.id = e.modelId
+      WHERE m.code = @m AND e.code = @e`);
+  return r.recordset;
 }
 
 export interface CatalogModel { code: string; name: string; description: string | null; entities: EntityMeta[] }

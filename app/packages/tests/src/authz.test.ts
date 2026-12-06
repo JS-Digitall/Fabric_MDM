@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { ScopeAttrs } from '@rayfin-app/shared';
-import { callerEmail, canCreateModels, requireScope, scopeFor } from '../../functions/src/mdm/authz.js';
+import { adminReach, bestAccess, callerEmail, canCreateModels, canManage, defaultAccess, fieldPolicy, readableIn, requireScope, scopeFor } from '../../functions/src/mdm/authz.js';
 import type { Assignment, CallerRoles, SqlContext } from '../../functions/src/db.js';
 
 const a = (x: Partial<Assignment> & Pick<Assignment, 'role'>): Assignment =>
@@ -56,5 +56,49 @@ describe('callerEmail', () => {
     expect(callerEmail(ctx({ email: '  Steward@Example.COM ' }))).toBe('steward@example.com');
     expect(() => callerEmail(ctx({}))).toThrow(/forbidden/i);
     expect(() => callerEmail(ctx({ email: '   ' }))).toThrow(/forbidden/i);
+  });
+});
+
+describe('fieldPolicy', () => {
+  const attr = (code: string, isSensitive = false) => ({ code, isSensitive }) as never;
+  const meta = { modelCode: 'crm', code: 'Customer', scopeAttrs: ['region', null, null] as ScopeAttrs, attributes: [attr('region'), attr('salary', true)] };
+
+  test('defaults', () => {
+    expect(defaultAccess('steward', false)).toBe('write');
+    expect(defaultAccess('readonly', false)).toBe('read');
+    expect(defaultAccess('administrator', true)).toBe('none');
+  });
+  test('override replaces default', () => {
+    const p = fieldPolicy(caller(a({ role: 'readonly' })), meta, [{ attributeCode: 'salary', role: 'readonly', access: 'read' }]);
+    expect(p.read.get('salary')).toHaveLength(1);
+    expect(bestAccess(p, 'salary')).toBe('read');
+  });
+  test('write needs a write role', () => {
+    const p = fieldPolicy(caller(a({ role: 'readonly' })), meta, [{ attributeCode: 'salary', role: 'readonly', access: 'write' }]);
+    expect(p.write.get('salary')).toEqual([]);
+  });
+  test('mixed scopes', () => {
+    const c = caller(a({ role: 'steward', scope1: 'EMEA' }), a({ role: 'readonly' }));
+    const p = fieldPolicy(c, meta, [{ attributeCode: 'salary', role: 'steward', access: 'read' }]);
+    expect(readableIn(p, ['EMEA', null, null]).has('salary')).toBe(true);
+    expect(readableIn(p, ['APAC', null, null]).has('salary')).toBe(false);
+    expect(p.readEverywhere.has('salary')).toBe(false);
+    expect(p.readEverywhere.has('region')).toBe(true);
+  });
+});
+
+describe('adminReach', () => {
+  test('global, model and entity administrators', () => {
+    const g = adminReach(caller(a({ role: 'administrator' })));
+    expect(canManage(g, null, null)).toBe(true);
+    const m = adminReach(caller(a({ role: 'administrator', modelCode: 'crm' })));
+    expect(canManage(m, 'crm', null)).toBe(true);
+    expect(canManage(m, 'CRM', 'Customer')).toBe(true);
+    expect(canManage(m, null, null)).toBe(false);
+    expect(canManage(m, 'hr', null)).toBe(false);
+    const e = adminReach(caller(a({ role: 'administrator', modelCode: 'crm', entityCode: 'Customer' })));
+    expect(canManage(e, 'crm', 'Customer')).toBe(true);
+    expect(canManage(e, 'crm', null)).toBe(false);
+    expect(canManage(e, 'crm', 'Region')).toBe(false);
   });
 });
