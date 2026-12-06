@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from './button';
 
 /**
- * A final action that asks in place before it runs (no dialogs yet). Focus lands on Cancel,
+ * A final action that asks in place before it runs. Focus lands on Cancel,
  * Escape cancels, and the question withdraws when focus leaves it. No timer (WCAG 2.2.1).
  */
 export function InlineConfirm({ label, question, confirmLabel, onConfirm, disabled, busy }: {
