@@ -1,68 +1,234 @@
-// Runtime DDL from metadata + typed filter -> parameterized SQL (kept from spike S2b).
-import type sql from 'mssql';
+// Runtime DDL from metadata + typed filter -> parameterized, keyset-paged SQL.
+import sql from 'mssql';
+import type { DataType, FilterOp, MemberQuery, OrderBy } from '@rayfin-app/shared';
 
-export interface AttrDef {
+export interface FieldDef {
   code: string;
-  type: 'text' | 'int' | 'decimal' | 'date' | 'bool';
-  length?: number;
-  precision?: number;
-  scale?: number;
+  type: DataType | 'uuid' | 'status';
+  length?: number | null;
+  precision?: number | null;
+  scale?: number | null;
   mandatory: boolean;
+  reference?: { modelCode: string; entityCode: string } | null;
 }
 
-export type Op = 'eq' | 'ne' | 'lt' | 'le' | 'gt' | 'ge' | 'contains' | 'startsWith' | 'in' | 'isNull';
+/** Fixed columns of every entity table. */
+export const SYSTEM_FIELDS: FieldDef[] = [
+  { code: 'id', type: 'uuid', mandatory: true },
+  { code: 'code', type: 'text', length: 100, mandatory: true },
+  { code: 'name', type: 'text', length: 200, mandatory: false },
+  { code: 'status', type: 'status', mandatory: true },
+  { code: 'scope1', type: 'text', length: 100, mandatory: false },
+  { code: 'scope2', type: 'text', length: 100, mandatory: false },
+  { code: 'scope3', type: 'text', length: 100, mandatory: false },
+  { code: 'version', type: 'int', mandatory: true },
+  { code: 'modifiedBy', type: 'text', length: 254, mandatory: false },
+  { code: 'modifiedAt', type: 'date', mandatory: true },
+];
 
-export interface QueryRequest {
-  filters: { field: string; op: Op; value?: unknown }[];
-  orderBy: { field: string; dir: 'asc' | 'desc' }[];
-  pageSize: number;
-  after?: string;
-}
+export const RESERVED_ATTRIBUTE_CODES = new Set(SYSTEM_FIELDS.map((f) => f.code.toLowerCase()));
 
 /** One assignment's row scope; groups are OR'ed, keys inside a group AND'ed. `{}` = unrestricted. */
 export type ScopeGroup = Partial<Record<'scope1' | 'scope2' | 'scope3', string>>;
 
+export interface SqlParam { type: sql.ISqlType | (() => sql.ISqlType); value: unknown }
+
 const IDENT = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 const MAX_PAGE = 500;
+const MAX_IN = 500;
 
-function ident(name: string): string {
-  if (!IDENT.test(name)) throw new Error(`Invalid identifier: ${name}`);
+export function ident(name: string): string {
+  if (typeof name !== 'string' || !IDENT.test(name)) throw new Error(`Invalid identifier: ${String(name)}`);
   return `[${name}]`;
 }
 
 // Model codes become SQL schemas; these hold system objects and must never be reachable.
 const RESERVED_SCHEMAS = new Set(['mdm', 'dbo', 'sys', 'guest', 'information_schema']);
 
-function schemaIdent(model: string): string {
-  if (RESERVED_SCHEMAS.has(model.toLowerCase())) throw new Error(`Reserved schema name: ${model}`);
+export function schemaIdent(model: string): string {
+  if (typeof model === 'string' && RESERVED_SCHEMAS.has(model.toLowerCase())) throw new Error(`Reserved schema name: ${model}`);
   return ident(model);
 }
 
-const isInt = (v: unknown, min: number, max: number): v is number => Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
+const isInt = (v: unknown, min: number, max: number): v is number =>
+  Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
 
-// AttrDef arrives as JSON metadata, so every number spliced into DDL is checked at runtime.
-function columnType(a: AttrDef): string {
-  switch (a.type) {
-    case 'text': {
-      const len = a.length ?? 255;
-      if (!isInt(len, 1, Number.MAX_SAFE_INTEGER)) throw new Error(`Invalid text length for ${a.code}`);
-      return len > 4000 ? 'nvarchar(max)' : `nvarchar(${len})`;
-    }
+function textLength(f: FieldDef): number | 'max' {
+  if (f.length === undefined || f.length === null) return 'max';
+  if (!isInt(f.length, 1, Number.MAX_SAFE_INTEGER)) throw new Error(`Invalid text length for ${f.code}`);
+  return f.length > 4000 ? 'max' : f.length;
+}
+
+function decimalSpec(f: FieldDef): [number, number] {
+  const p = f.precision ?? 18, s = f.scale ?? 2;
+  if (!isInt(p, 1, 38) || !isInt(s, 0, p)) throw new Error(`Invalid decimal precision/scale for ${f.code}`);
+  return [p, s];
+}
+
+// FieldDef arrives from JSON metadata, so every number spliced into DDL is checked at runtime.
+export function columnType(f: FieldDef): string {
+  switch (f.type) {
+    case 'text': return `nvarchar(${textLength(f)})`;
     case 'int': return 'int';
-    case 'decimal': {
-      const prec = a.precision ?? 18, scale = a.scale ?? 2;
-      if (!isInt(prec, 1, 38) || !isInt(scale, 0, prec)) throw new Error(`Invalid decimal precision/scale for ${a.code}`);
-      return `decimal(${prec},${scale})`;
-    }
+    case 'decimal': { const [p, s] = decimalSpec(f); return `decimal(${p},${s})`; }
     // ms precision: mssql returns JS Dates (ms), so finer values would break keyset cursors.
     case 'date': return 'datetime2(3)';
     case 'bool': return 'bit';
-    default: throw new Error(`Unknown attribute type for ${a.code}: ${String(a.type)}`);
+    case 'reference': return 'nvarchar(100)';
+    case 'uuid': return 'uniqueidentifier';
+    case 'status': return 'nvarchar(20)';
+    default: throw new Error(`Unknown attribute type for ${f.code}: ${String((f as FieldDef).type)}`);
   }
 }
 
-const SYSTEM_COLUMNS = `
-  [id] uniqueidentifier NOT NULL CONSTRAINT DF_id DEFAULT NEWSEQUENTIALID() PRIMARY KEY,
+/** Typed parameter for a value of field `f`; decimals travel as text and are CAST in SQL. */
+export function paramFor(f: FieldDef, value: unknown): { sqlRef: (name: string) => string; param: SqlParam } {
+  const at = (name: string) => `@${name}`;
+  switch (f.type) {
+    case 'decimal': {
+      const [p, s] = decimalSpec(f);
+      return { sqlRef: (n) => `CAST(@${n} AS decimal(${p},${s}))`, param: { type: sql.NVarChar(60), value: value === null ? null : String(value) } };
+    }
+    case 'int': return { sqlRef: at, param: { type: sql.Int, value } };
+    case 'bool': return { sqlRef: at, param: { type: sql.Bit, value } };
+    case 'date': return { sqlRef: at, param: { type: sql.DateTime2(3), value: value === null || value instanceof Date ? value : new Date(String(value)) } };
+    case 'uuid': return { sqlRef: at, param: { type: sql.UniqueIdentifier, value } };
+    case 'status': return { sqlRef: at, param: { type: sql.NVarChar(20), value } };
+    case 'reference': return { sqlRef: at, param: { type: sql.NVarChar(100), value } };
+    case 'text': { const len = textLength(f); return { sqlRef: at, param: { type: sql.NVarChar(len === 'max' ? sql.MAX : len), value } }; }
+    default: throw new Error(`Unknown attribute type for ${f.code}`);
+  }
+}
+
+/** Collects typed parameters while building a statement. */
+export class ParamBag {
+  readonly params: Record<string, SqlParam> = {};
+  private n = 0;
+  add(f: FieldDef, value: unknown): string {
+    const name = `p${this.n++}`;
+    const { sqlRef, param } = paramFor(f, value);
+    this.params[name] = param;
+    return sqlRef(name);
+  }
+}
+
+export function bindParams(rq: sql.Request, params: Record<string, SqlParam>): sql.Request {
+  for (const [k, p] of Object.entries(params)) rq.input(k, p.type, p.value);
+  return rq;
+}
+
+/** Select list for `fields`, always starting with [id]; decimals come back as exact strings. */
+export function selectList(fields: FieldDef[]): string {
+  const cols = fields.some((f) => f.code === 'id') ? fields : [SYSTEM_FIELDS[0], ...fields];
+  return cols.map((f) => (f.type === 'decimal' ? `CONVERT(nvarchar(60), ${ident(f.code)}) AS ${ident(f.code)}` : ident(f.code))).join(', ');
+}
+
+const COMPARE: Partial<Record<FilterOp, string>> = { eq: '=', ne: '<>', lt: '<', le: '<=', gt: '>', ge: '>=' };
+const LIKE_TYPES = new Set<FieldDef['type']>(['text', 'reference', 'status']);
+const likeEscape = (v: string) => v.replace(/[\\%_[]/g, (c) => `\\${c}`);
+const SCOPE_FIELD = (k: string): FieldDef => ({ code: k, type: 'text', length: 100, mandatory: false });
+
+function decodeCursor(after: string, expected: number): (string | number | boolean | null)[] {
+  let values: unknown;
+  try {
+    values = JSON.parse(Buffer.from(after, 'base64').toString('utf8'));
+  } catch {
+    throw new Error('Invalid cursor');
+  }
+  const primitive = (v: unknown) => v === null || ['string', 'number', 'boolean'].includes(typeof v);
+  if (!Array.isArray(values) || values.length !== expected || !values.every(primitive)) throw new Error('Invalid cursor');
+  return values as (string | number | boolean | null)[];
+}
+
+/**
+ * Builds a parameterized keyset-paged SELECT. Only fields in `readable` can be selected,
+ * filtered or sorted; every value travels as a typed parameter. NULL sorts lowest (SQL Server order).
+ */
+export function buildSelect(
+  model: string, entity: string, readable: FieldDef[], req: Omit<MemberQuery, 'modelCode' | 'entityCode'>, scope: ScopeGroup[],
+): { text: string; params: Record<string, SqlParam> } {
+  const table = `${schemaIdent(model)}.${ident(entity)}`;
+  const byCode = new Map(readable.map((f) => [f.code, f]));
+  const field = (code: string): FieldDef => {
+    const f = byCode.get(code);
+    if (!f) throw new Error(`Unknown or non-readable field: ${code}`);
+    return f;
+  };
+  const bag = new ParamBag();
+  const where: string[] = [];
+  const sp = scopePredicate(scope, bag);
+  if (sp) where.push(sp);
+
+  if (req.search) {
+    const pattern = `%${likeEscape(req.search)}%`;
+    const text = SYSTEM_FIELDS[1];
+    where.push(`([code] LIKE ${bag.add(text, pattern)} ESCAPE '\\' OR [name] LIKE ${bag.add(text, pattern)} ESCAPE '\\')`);
+  }
+
+  for (const flt of req.filters ?? []) {
+    const f = field(flt.field);
+    const col = ident(f.code);
+    const op = flt.op;
+    if (op === 'contains' || op === 'startsWith') {
+      if (!LIKE_TYPES.has(f.type)) throw new Error(`Operator ${op} is not valid for field ${f.code}`);
+      const pattern = `${op === 'contains' ? '%' : ''}${likeEscape(String(flt.value))}%`;
+      where.push(`${col} LIKE ${bag.add({ ...f, type: 'text', length: null }, pattern)} ESCAPE '\\'`);
+    } else if (op === 'isNull') {
+      where.push(`${col} IS ${flt.value === false ? 'NOT ' : ''}NULL`);
+    } else if (op === 'in') {
+      const vs = Array.isArray(flt.value) ? flt.value : [];
+      if (vs.length > MAX_IN) throw new Error(`Too many values in 'in' filter (max ${MAX_IN})`);
+      where.push(vs.length ? `${col} IN (${vs.map((v) => bag.add(f, v)).join(', ')})` : '1 = 0');
+    } else if (typeof op === 'string' && Object.hasOwn(COMPARE, op)) {
+      if (flt.value === null && (op === 'eq' || op === 'ne')) where.push(`${col} IS ${op === 'ne' ? 'NOT ' : ''}NULL`);
+      else where.push(`${col} ${COMPARE[op]} ${bag.add(f, flt.value)}`);
+    } else {
+      throw new Error(`Unknown operator: ${String(op)}`);
+    }
+  }
+
+  const order = [...(req.orderBy ?? []).map((o) => ({ f: field(o.field), desc: o.dir === 'desc' })), { f: SYSTEM_FIELDS[0], desc: false }];
+  if (req.after) {
+    const values = decodeCursor(req.after, order.length);
+    const isEq = (i: number) => (values[i] === null ? `${ident(order[i].f.code)} IS NULL` : `${ident(order[i].f.code)} = ${bag.add(order[i].f, values[i])}`);
+    // "after" on one column: NULL is the lowest value.
+    const isAfter = (i: number): string | null => {
+      const col = ident(order[i].f.code);
+      const v = values[i];
+      if (!order[i].desc) return v === null ? `${col} IS NOT NULL` : `${col} > ${bag.add(order[i].f, v)}`;
+      return v === null ? null : `(${col} < ${bag.add(order[i].f, v)} OR ${col} IS NULL)`;
+    };
+    const disjuncts: string[] = [];
+    order.forEach((_, i) => {
+      const after = isAfter(i);
+      if (after) disjuncts.push(`(${[...order.slice(0, i).map((__, j) => isEq(j)), after].join(' AND ')})`);
+    });
+    where.push(disjuncts.length ? `(${disjuncts.join(' OR ')})` : '1 = 0');
+  }
+
+  bag.params.top = { type: sql.Int, value: Math.min(Math.max(Math.floor(req.pageSize) || 1, 1), MAX_PAGE) };
+  const text = `SELECT TOP (@top) ${selectList(readable)} FROM ${table}` +
+    (where.length ? ` WHERE ${where.join(' AND ')}` : '') +
+    ` ORDER BY ${order.map((o) => `${ident(o.f.code)} ${o.desc ? 'DESC' : 'ASC'}`).join(', ')}`;
+  return { text, params: bag.params };
+}
+
+/** Row-scope predicate shared by reads and writes; `null` means unrestricted. */
+export function scopePredicate(scope: ScopeGroup[], bag: ParamBag): string | null {
+  if (scope.length === 0) return '1 = 0';
+  if (scope.some((g) => Object.keys(g).length === 0)) return null;
+  return '(' + scope.map((g) =>
+    '(' + Object.entries(g).map(([k, v]) => `${ident(k)} = ${bag.add(SCOPE_FIELD(k), v)}`).join(' AND ') + ')').join(' OR ') + ')';
+}
+
+/** Opaque keyset cursor for the last row of a page. */
+export function cursorFor(row: Record<string, unknown>, orderBy: OrderBy[]): string {
+  const v = (x: unknown) => (x instanceof Date ? x.toISOString() : x ?? null);
+  return Buffer.from(JSON.stringify([...orderBy.map((o) => v(row[o.field])), v(row.id)])).toString('base64');
+}
+
+const SYSTEM_COLUMNS_DDL = `
+  [id] uniqueidentifier NOT NULL DEFAULT NEWSEQUENTIALID() PRIMARY KEY,
   [code] nvarchar(100) NOT NULL UNIQUE,
   [name] nvarchar(200) NULL,
   [status] nvarchar(20) NOT NULL DEFAULT 'draft'
@@ -72,99 +238,35 @@ const SYSTEM_COLUMNS = `
   [modifiedBy] nvarchar(254) NULL,
   [modifiedAt] datetime2(3) NOT NULL DEFAULT SYSUTCDATETIME()`;
 
-export async function createEntityTable(db: sql.ConnectionPool, model: string, entity: string, attrs: AttrDef[]): Promise<void> {
+/** Creates `[model].[entity]` with system columns inside the caller's transaction (constraints auto-named). */
+export async function createEntityTable(tx: sql.Transaction, model: string, entity: string): Promise<void> {
   const schema = schemaIdent(model);
-  const cols = attrs.map((a) => `${ident(a.code)} ${columnType(a)} ${a.mandatory ? 'NOT NULL' : 'NULL'}`);
-  // Constraint names must be unique per schema, so the id default is named after the table.
-  const system = SYSTEM_COLUMNS.replace('DF_id', ident(`DF_${model}_${entity}_id`));
-  await db.batch(`IF SCHEMA_ID(N'${model}') IS NULL EXEC(N'CREATE SCHEMA ${schema}');`);
-  await db.batch(`CREATE TABLE ${schema}.${ident(entity)} (${system}${cols.length ? ',\n' + cols.join(',\n') : ''});`);
+  const table = `${schema}.${ident(entity)}`;
+  await tx.request().input('s', sql.NVarChar(128), model)
+    .query(`IF SCHEMA_ID(@s) IS NULL EXEC(N'CREATE SCHEMA ${schema}')`);
+  await tx.request().batch(`CREATE TABLE ${table} (${SYSTEM_COLUMNS_DDL});`);
+  await tx.request().batch(`CREATE INDEX [IX_status] ON ${table} ([status]);`);
 }
-
-export async function addAttribute(db: sql.ConnectionPool, model: string, entity: string, attr: AttrDef): Promise<void> {
-  const table = `${schemaIdent(model)}.${ident(entity)}`;
-  if (attr.mandatory) {
-    const r = await db.request().query(`SELECT TOP (1) 1 AS x FROM ${table}`);
-    if (r.recordset.length) throw new Error(`Cannot add mandatory attribute ${attr.code} to a table that already has rows`);
-  }
-  await db.batch(`ALTER TABLE ${table} ADD ${ident(attr.code)} ${columnType(attr)} ${attr.mandatory ? 'NOT NULL' : 'NULL'};`);
-}
-
-const OPS: Record<Exclude<Op, 'contains' | 'startsWith' | 'in' | 'isNull'>, string> = {
-  eq: '=', ne: '<>', lt: '<', le: '<=', gt: '>', ge: '>=',
-};
-
-const likeEscape = (v: string) => v.replace(/[\\%_[]/g, (c) => `\\${c}`);
 
 /**
- * Builds a parameterized keyset-paged SELECT. Only fields in `readable` can be selected,
- * filtered or sorted; every value travels as a parameter.
- * shortcut: keyset paging assumes non-NULL sort columns; NULL-safe seek predicates come in phase 1.
+ * Adds an attribute column. Always added as NULL; `backfill` fills existing rows through a typed
+ * parameter (no literals in DDL), then a mandatory column is made NOT NULL.
  */
-export function buildSelect(
-  model: string, entity: string, readable: string[], req: QueryRequest, scope: ScopeGroup[],
-): { text: string; params: Record<string, unknown> } {
+export async function addColumn(tx: sql.Transaction, model: string, entity: string, f: FieldDef, backfill?: unknown): Promise<void> {
   const table = `${schemaIdent(model)}.${ident(entity)}`;
-  const allowed = new Set(readable);
-  const field = (f: string) => {
-    if (!allowed.has(f)) throw new Error(`Unknown or non-readable field: ${f}`);
-    return ident(f);
-  };
-  const params: Record<string, unknown> = {};
-  let n = 0;
-  const p = (v: unknown) => { const k = `p${n++}`; params[k] = v; return `@${k}`; };
-
-  const where: string[] = [];
-  const sp = scopePredicate(scope, p);
-  if (sp) where.push(sp);
-
-  for (const f of req.filters) {
-    const col = field(f.field);
-    switch (f.op) {
-      case 'contains': where.push(`${col} LIKE ${p(`%${likeEscape(String(f.value))}%`)} ESCAPE '\\'`); break;
-      case 'startsWith': where.push(`${col} LIKE ${p(`${likeEscape(String(f.value))}%`)} ESCAPE '\\'`); break;
-      case 'isNull': where.push(`${col} IS ${f.value === false ? 'NOT ' : ''}NULL`); break;
-      case 'in': {
-        const vs = Array.isArray(f.value) ? f.value : [];
-        where.push(vs.length ? `${col} IN (${vs.map(p).join(', ')})` : '1 = 0');
-        break;
-      }
-      default: {
-        const op = OPS[f.op];
-        if (!op) throw new Error(`Unknown operator: ${String(f.op)}`);
-        where.push(`${col} ${op} ${p(f.value)}`);
-      }
-    }
+  const col = ident(f.code);
+  const type = columnType(f);
+  await tx.request().batch(`ALTER TABLE ${table} ADD ${col} ${type} NULL;`);
+  if (f.type === 'reference') {
+    if (!f.reference) throw new Error(`Reference attribute ${f.code} needs a target entity`);
+    const target = `${schemaIdent(f.reference.modelCode)}.${ident(f.reference.entityCode)}`;
+    await tx.request().batch(`ALTER TABLE ${table} ADD FOREIGN KEY (${col}) REFERENCES ${target} ([code]);`);
+    await tx.request().batch(`CREATE INDEX [IX_${f.code}] ON ${table} (${col});`); // code already passed ident()
   }
-
-  const order = [...req.orderBy.map((o) => ({ col: field(o.field), dir: o.dir === 'desc' ? 'desc' : 'asc' })), { col: '[id]', dir: 'asc' }];
-  if (req.after) {
-    const values = JSON.parse(Buffer.from(req.after, 'base64').toString('utf8')) as unknown[];
-    if (values.length !== order.length) throw new Error('Cursor does not match orderBy');
-    const seek = order.map((o, i) => {
-      const eqs = order.slice(0, i).map((e, j) => `${e.col} = ${p(values[j])}`);
-      return '(' + [...eqs, `${o.col} ${o.dir === 'asc' ? '>' : '<'} ${p(values[i])}`].join(' AND ') + ')';
-    });
-    where.push('(' + seek.join(' OR ') + ')');
+  if (backfill !== undefined && backfill !== null) {
+    const bag = new ParamBag();
+    const ref = bag.add(f, backfill);
+    await bindParams(tx.request(), bag.params).query(`UPDATE ${table} SET ${col} = ${ref} WHERE ${col} IS NULL`);
   }
-
-  params.top = Math.min(Math.max(Math.floor(req.pageSize) || 1, 1), MAX_PAGE);
-  const cols = readable.map(field).join(', ');
-  const text = `SELECT TOP (@top) ${cols} FROM ${table}` +
-    (where.length ? ` WHERE ${where.join(' AND ')}` : '') +
-    ` ORDER BY ${order.map((o) => `${o.col} ${o.dir.toUpperCase()}`).join(', ')}`;
-  return { text, params };
-}
-
-/** Row-scope predicate shared by reads and writes; `null` means unrestricted. */
-export function scopePredicate(scope: ScopeGroup[], p: (v: unknown) => string): string | null {
-  if (scope.length === 0) return '1 = 0';
-  if (scope.some((g) => Object.keys(g).length === 0)) return null;
-  return '(' + scope.map((g) =>
-    '(' + Object.entries(g).map(([k, v]) => `${ident(k)} = ${p(v)}`).join(' AND ') + ')').join(' OR ') + ')';
-}
-
-/** Opaque keyset cursor for the last row of a page. */
-export function cursorFor(row: Record<string, unknown>, orderBy: QueryRequest['orderBy']): string {
-  return Buffer.from(JSON.stringify([...orderBy.map((o) => row[o.field]), row.id])).toString('base64');
+  if (f.mandatory) await tx.request().batch(`ALTER TABLE ${table} ALTER COLUMN ${col} ${type} NOT NULL;`);
 }
