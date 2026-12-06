@@ -1,5 +1,6 @@
 import sql from 'mssql';
 import type { RayfinContext, AudienceType } from '@microsoft/fabric-user-data-functions';
+import type { Role } from '@rayfin-app/shared';
 
 export type SqlContext = RayfinContext<Record<string, never>, AudienceType.Sql>;
 
@@ -30,7 +31,7 @@ function connect(ctx: SqlContext): Promise<sql.ConnectionPool> {
   }).connect();
 }
 
-export type Role = 'administrator' | 'steward' | 'requestor' | 'approver' | 'readonly';
+export type { Role };
 
 export interface Assignment {
   role: Role;
@@ -46,10 +47,11 @@ export interface CallerRoles {
   assignments: Assignment[];
 }
 
-/** Roles for the host-verified caller; never trust an email passed as a parameter. */
+/** Roles for the host-verified caller (see callerEmail); never trust an email passed as input. */
 export async function loadCaller(db: sql.ConnectionPool, email: string): Promise<CallerRoles> {
-  const r = await db.request().input('email', sql.NVarChar(254), email.trim().toLowerCase())
+  const normalized = email.trim().toLowerCase(); // userEmail is stored normalized (CHECK), so the index applies
+  const r = await db.request().input('email', sql.NVarChar(254), normalized)
     .query<Assignment>(`SELECT role, modelCode, entityCode, scope1, scope2, scope3
-                        FROM mdm.RoleAssignment WHERE LOWER(userEmail) = @email`);
-  return { email, assignments: r.recordset };
+                        FROM mdm.RoleAssignment WHERE userEmail = @email`);
+  return { email: normalized, assignments: r.recordset };
 }
