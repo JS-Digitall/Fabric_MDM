@@ -1,3 +1,3 @@
 // Entry point: each module registers its MDM Functions on import.
 // Contract: packages/shared/src/mdm.ts (MdmFunctionsSchema). Every Function takes one `input` parameter.
-export {};
+import './mdm/catalog-functions.js';

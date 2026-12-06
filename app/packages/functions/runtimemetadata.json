@@ -2,26 +2,153 @@
   "schemaVersion": "3.0",
   "functions": [
     {
-      "functionName": "helloWorld",
+      "functionName": "getCatalog",
       "delegateParameters": [
         {
-          "name": "firstName",
-          "type": "string",
+          "name": "input",
+          "type": "In<'getCatalog'>",
           "optional": false,
           "hasDefault": false,
           "position": 0,
           "isFabricParameter": false
         },
         {
-          "name": "lastName",
-          "type": "string",
+          "name": "ctx",
+          "type": "RayfinContext",
           "optional": false,
           "hasDefault": false,
           "position": 1,
           "isFabricParameter": false
         }
       ],
-      "contextAudiences": [],
+      "contextAudiences": [
+        "Sql"
+      ],
+      "capabilities": []
+    },
+    {
+      "functionName": "createModel",
+      "delegateParameters": [
+        {
+          "name": "input",
+          "type": "In<'createModel'>",
+          "optional": false,
+          "hasDefault": false,
+          "position": 0,
+          "isFabricParameter": false
+        },
+        {
+          "name": "ctx",
+          "type": "RayfinContext",
+          "optional": false,
+          "hasDefault": false,
+          "position": 1,
+          "isFabricParameter": false
+        }
+      ],
+      "contextAudiences": [
+        "Sql"
+      ],
+      "capabilities": []
+    },
+    {
+      "functionName": "createEntity",
+      "delegateParameters": [
+        {
+          "name": "input",
+          "type": "In<'createEntity'>",
+          "optional": false,
+          "hasDefault": false,
+          "position": 0,
+          "isFabricParameter": false
+        },
+        {
+          "name": "ctx",
+          "type": "RayfinContext",
+          "optional": false,
+          "hasDefault": false,
+          "position": 1,
+          "isFabricParameter": false
+        }
+      ],
+      "contextAudiences": [
+        "Sql"
+      ],
+      "capabilities": []
+    },
+    {
+      "functionName": "addAttribute",
+      "delegateParameters": [
+        {
+          "name": "input",
+          "type": "In<'addAttribute'>",
+          "optional": false,
+          "hasDefault": false,
+          "position": 0,
+          "isFabricParameter": false
+        },
+        {
+          "name": "ctx",
+          "type": "RayfinContext",
+          "optional": false,
+          "hasDefault": false,
+          "position": 1,
+          "isFabricParameter": false
+        }
+      ],
+      "contextAudiences": [
+        "Sql"
+      ],
+      "capabilities": []
+    },
+    {
+      "functionName": "updateAttribute",
+      "delegateParameters": [
+        {
+          "name": "input",
+          "type": "In<'updateAttribute'>",
+          "optional": false,
+          "hasDefault": false,
+          "position": 0,
+          "isFabricParameter": false
+        },
+        {
+          "name": "ctx",
+          "type": "RayfinContext",
+          "optional": false,
+          "hasDefault": false,
+          "position": 1,
+          "isFabricParameter": false
+        }
+      ],
+      "contextAudiences": [
+        "Sql"
+      ],
+      "capabilities": []
+    },
+    {
+      "functionName": "setScopeAttrs",
+      "delegateParameters": [
+        {
+          "name": "input",
+          "type": "In<'setScopeAttrs'>",
+          "optional": false,
+          "hasDefault": false,
+          "position": 0,
+          "isFabricParameter": false
+        },
+        {
+          "name": "ctx",
+          "type": "RayfinContext",
+          "optional": false,
+          "hasDefault": false,
+          "position": 1,
+          "isFabricParameter": false
+        }
+      ],
+      "contextAudiences": [
+        "Sql"
+      ],
       "capabilities": []
     }
   ]
