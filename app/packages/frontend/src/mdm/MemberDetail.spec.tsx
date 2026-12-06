@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { axe } from 'vitest-axe';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MemberRow, Result } from '@rayfin-app/shared';
@@ -14,8 +14,8 @@ function serve(member: MemberRow, save?: Result<MemberRow>) {
     switch (name) {
       case 'getMember': return member;
       case 'getMemberHistory': return [
-        { version: 2, status: 'active', values: {}, name: null, changedBy: 'b@example.com', changedAt: '2026-01-02T00:00:00Z', channel: 'ui' },
-        { version: 1, status: 'draft', values: {}, name: null, changedBy: 'a@example.com', changedAt: '2026-01-01T00:00:00Z', channel: 'api' },
+        { version: 2, status: 'draft', values: { segment: 'Mid' }, name: null, changedBy: 'b@example.com', changedAt: '2026-01-02T00:00:00Z', channel: 'ui' },
+        { version: 1, status: 'draft', values: { segment: 'SMB' }, name: null, changedBy: 'a@example.com', changedAt: '2026-01-01T00:00:00Z', channel: 'api' },
       ];
       case 'queryMembers': return { rows: [memberFixture('EMEA'), memberFixture('APAC')], nextCursor: null };
       default: return save;
@@ -32,6 +32,7 @@ describe('MemberDetail', () => {
     const { container } = renderDetail();
     fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
     expect(await screen.findByLabelText('Revenue')).toHaveAccessibleDescription('At most 4 digits after the point');
+    await waitFor(() => expect(screen.getByLabelText('Revenue')).toHaveFocus()); // focus goes to what needs fixing
     expect(mdmMock).toHaveBeenCalledWith('updateMember', expect.objectContaining({ code: 'C1', expectedVersion: 1, channel: 'ui' }));
     expect(await axe(container)).toHaveNoViolations();
   });
@@ -55,16 +56,42 @@ describe('MemberDetail', () => {
   it('shows a retired member read-only', async () => {
     serve(memberFixture('C1', { status: 'retired' }));
     renderDetail();
-    expect(await screen.findByLabelText('Revenue')).toBeDisabled();
+    const revenue = await screen.findByLabelText('Revenue');
+    expect(revenue).toHaveAttribute('readonly'); // focusable and copyable, not disabled
+    expect(revenue).not.toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /retire|activate/i })).toBeNull();
+    expect(screen.getByRole('list', { name: 'Lifecycle' }).querySelector('[aria-current="step"]')).toHaveTextContent('Retired');
   });
 
-  it('lists history newest first', async () => {
+  it('lists revisions newest first with what each changed', async () => {
     serve(memberFixture('C1', { version: 2 }));
     renderDetail();
-    const history = await screen.findByRole('region', { name: /history/i });
-    const items = await within(history).findAllByRole('listitem');
-    expect(items.map((i) => i.textContent)).toEqual([expect.stringContaining('Version 2'), expect.stringContaining('Version 1')]);
+    const revisions = await screen.findByRole('region', { name: 'Revisions' });
+    const rows = within(revisions).getAllByRole('row').slice(1);
+    expect(rows.map((r) => within(r).getAllByRole('cell')[0].textContent)).toEqual(['2', '1']);
+    expect(within(rows[0]).getByRole('cell', { name: 'segment' })).toBeInTheDocument();
+    expect(within(rows[1]).getByRole('cell', { name: 'created' })).toBeInTheDocument();
+  });
+
+  it('heads the member with a title block and its lifecycle stage', async () => {
+    serve(memberFixture('C1', { status: 'draft', version: 2 }));
+    const { container } = renderDetail();
+    const version = (await screen.findByText('Version', { selector: 'dt' })).nextElementSibling;
+    expect(version).toHaveTextContent('2');
+    const lifecycle = screen.getByRole('list', { name: 'Lifecycle' });
+    expect(lifecycle.querySelector('[aria-current="step"]')).toHaveTextContent('Draft');
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it('asks before retiring', async () => {
+    serve(memberFixture('C1', { status: 'active' }), { ok: true, value: memberFixture('C1', { status: 'retired', version: 2 }) });
+    renderDetail();
+    fireEvent.click(await screen.findByRole('button', { name: 'Retire' }));
+    expect(mdmMock).not.toHaveBeenCalledWith('setMemberStatus', expect.anything());
+    expect(screen.getByText('Retire permanently?')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Retire' }));
+    expect(mdmMock).toHaveBeenCalledWith('setMemberStatus', expect.objectContaining({ status: 'retired', expectedVersion: 1 }));
   });
 
   it('holds status moves while there are unsaved edits', async () => {
@@ -74,6 +101,55 @@ describe('MemberDetail', () => {
     fireEvent.change(screen.getByLabelText('Segment'), { target: { value: 'Enterprise' } });
     expect(screen.getByRole('button', { name: 'Activate' })).toBeDisabled();
     expect(screen.getByText(/save or undo your changes/i)).toBeVisible();
+  });
+
+  it('announces a save and shows the saved values at once', async () => {
+    serve(memberFixture('C1', { status: 'draft' }), { ok: true, value: memberFixture('C1', { status: 'draft', version: 2, values: { ...memberFixture('C1').values, segment: 'Enterprise' } }) });
+    renderDetail();
+    fireEvent.change(await screen.findByLabelText('Segment'), { target: { value: 'Enterprise' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Saved, version 2')).toBeInTheDocument();
+    expect(screen.getByText('Saved, version 2').closest('[role="status"]')).not.toBeNull();
+    expect(screen.queryByRole('button', { name: 'Undo changes' })).toBeNull();
+  });
+
+  it('moves focus to the held-navigation notice', async () => {
+    serve(memberFixture('C1', { status: 'draft' }));
+    const props = { catalog: catalogFixture(), modelCode: 'crm', entityCode: 'Customer', code: 'C1' };
+    const { rerender } = render(<MemberDetail {...props} />);
+    fireEvent.change(await screen.findByLabelText('Segment'), { target: { value: 'Enterprise' } });
+    rerender(<MemberDetail {...props} heldNavigation />);
+    const notice = screen.getByText('Save or discard your changes first').closest('[role="alert"]') as HTMLElement;
+    expect(within(notice).getByRole('button', { name: 'Save' })).toHaveFocus();
+  });
+
+  it('sends one save while a save is running, however often it is submitted', async () => {
+    serve(memberFixture('C1', { status: 'draft' }));
+    mdmMock.mockImplementation((async (name: string) => name === 'updateMember' ? new Promise(() => {}) : name === 'getMember' ? memberFixture('C1', { status: 'draft' }) : name === 'getMemberHistory' ? [] : { rows: [], nextCursor: null }) as never);
+    renderDetail();
+    const save = await screen.findByRole('button', { name: 'Save' });
+    fireEvent.submit(save.closest('form')!);
+    fireEvent.submit(save.closest('form')!);
+    await waitFor(() => expect(save).toHaveAttribute('aria-busy', 'true'));
+    fireEvent.submit(save.closest('form')!);
+    expect(mdmMock.mock.calls.filter((c) => c[0] === 'updateMember')).toHaveLength(1);
+  });
+
+  it('never submits a read-only member', async () => {
+    serve(memberFixture('C1', { status: 'retired' }));
+    renderDetail();
+    fireEvent.submit((await screen.findByLabelText('Name')).closest('form')!);
+    expect(mdmMock).not.toHaveBeenCalledWith('updateMember', expect.anything());
+  });
+
+  it('keeps focus on Retire while the move runs', async () => {
+    serve(memberFixture('C1', { status: 'active' }));
+    mdmMock.mockImplementation((async (name: string) => name === 'setMemberStatus' ? new Promise(() => {}) : name === 'getMember' ? memberFixture('C1', { status: 'active' }) : name === 'getMemberHistory' ? [] : { rows: [], nextCursor: null }) as never);
+    renderDetail();
+    fireEvent.click(await screen.findByRole('button', { name: 'Retire' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retire' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Retire' })).toHaveAttribute('aria-busy', 'true'));
+    expect(screen.getByRole('button', { name: 'Retire' })).toHaveFocus();
   });
 
   it('sends an unticked Yes/No as false on create', async () => {

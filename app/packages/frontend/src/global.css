@@ -2,50 +2,59 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* Bridged tokens — kept in `@theme static` so the CSS vars are always
-   emitted, not tree-shaken when no Tailwind utility consumes them.
-   Required because <VegaVisual> and <DataGrid> read these at runtime via
-   `useCssTheme()` and project them into a JS theme object (Vega's SVG output
-   cannot resolve `var()` references). */
+/* Tokens that must always be emitted as CSS variables (not tree-shaken when no
+   utility uses them): AG Grid's theme (src/ui/grid-theme.ts) reads them at runtime. */
 @theme static {
-  --color-brand: #0b5563; /* bar/area fills, button-like brand surfaces */
-  --color-brand-foreground: #0b5563; /* line/point marks, branded text & emphasis */
-  --color-hover: #efede6; /* row/cell hover surface in DataGrid + visuals */
+  /* BRAND — the only values a client changes to rebrand (plus src/brand.ts and
+     public/brand-mark.svg). Keep --color-primary-foreground ≥ 4.5:1 on --color-primary;
+     src/ui/tokens.spec.ts checks it. Dark counterparts are in the .dark block below. */
+  --color-brand: #11706a; /* the accent: selection, primary action, focus, links */
+  --color-brand-foreground: #11706a; /* accent as text (links) */
+  /* END BRAND */
+  --color-hover: #f0f0ee; /* row/cell/control hover surface */
+
+  /* Member lifecycle status, as text and dot colours (each ≥ 4.5:1 on card, selection tint and hover) */
+  --color-status-draft: #8a5a00;
+  --color-status-active: #17733a;
+  --color-status-inactive: #5f6670;
+  --color-status-blocked: #b42318;
+  --color-status-retired: #5c6168;
 }
 
 @theme {
-  /* Color tokens — light theme
+  /* Color tokens — light theme ("Title Block": neutral shell, white work surface, one accent).
      Usage: bg-*, text-*, border-* (e.g. bg-primary text-primary-foreground)
      Each token has a -foreground pair for text on that surface. */
-  --color-background: #f7f6f2; /* page background */
-  --color-foreground: #1d2125; /* default text */
+  --color-background: #f4f4f3; /* shell ground: rail, page */
+  --color-foreground: #1f2328; /* default text */
 
-  --color-card: #ffffff; /* card surfaces */
-  --color-card-foreground: #1d2125;
+  --color-card: #ffffff; /* work surface: grid, detail, forms */
+  --color-card-foreground: #1f2328;
 
-  --color-popover: #ffffff; /* popover/dropdown surfaces */
-  --color-popover-foreground: #1d2125;
+  --color-popover: #ffffff;
+  --color-popover-foreground: #1f2328;
 
-  --color-primary: #0b5563; /* primary actions & buttons */
+  /* BRAND */
+  --color-primary: #11706a; /* primary action */
   --color-primary-foreground: #ffffff;
+  --color-accent: #e6f2f0; /* selection tint: selected row, current nav item */
+  --color-accent-foreground: #0b4a46;
+  --color-ring: #11706a; /* focus */
+  /* END BRAND */
 
-  --color-secondary: #efede6; /* secondary actions */
-  --color-secondary-foreground: #1d2125;
+  --color-secondary: #f0f0ee;
+  --color-secondary-foreground: #1f2328;
 
-  --color-muted: #ecebe5; /* subtle backgrounds */
-  --color-muted-foreground: #565c66; /* subdued text */
+  --color-muted: #f4f4f3; /* table headers, subtle grounds */
+  --color-muted-foreground: #5f6670; /* labels, secondary text */
 
-  --color-accent: #e3efee; /* accent highlights */
-  --color-accent-foreground: #0b3d47;
-
-  --color-destructive: #b42318; /* errors & destructive actions */
+  --color-destructive: #b42318;
   --color-destructive-foreground: #ffffff;
 
-  --color-border: #d9d6cc; /* default border */
-  --color-input: #a9a596; /* input field borders */
-  --color-ring: #0b5563; /* focus rings */
+  --color-border: #e3e3e0; /* hairline rules */
+  --color-input: #8c8c87; /* control borders (≥ 3:1 on card) */
 
-  --radius-none: 0;
+--radius-none: 0;
   --radius-sm: 2px;
   --radius-md: 4px;
   --radius-lg: 4px;
@@ -56,7 +65,7 @@
   --radius-5xl: 32px;
   --radius-6xl: 40px;
   --radius-full: 9999px;
-  --radius: 3px;
+  --radius: 4px;
 
   /* Spacing — 4px grid; use only these tokens, no interpolation. *-nudge = base − 2px.
      Usage: p-*, m-*, gap-* (e.g. p-400 gap-300) */
@@ -76,6 +85,8 @@
   /* Font Sizes — 100-based scale 
      Usage: text-* (e.g. text-300, text-hero-900) */
   --text-100: 10px;
+  --text-110: 11px; /* caps labels */
+  --text-130: 13px; /* base UI and table text */
   --text-200: 12px;
   --text-300: 14px;
   --text-400: 16px;
@@ -89,6 +100,8 @@
   /* Line Heights — paired with font sizes
      Usage: leading-* (e.g. leading-300) */
   --leading-100: 14px;
+  --leading-110: 16px;
+  --leading-130: 20px;
   --leading-200: 16px;
   --leading-300: 20px;
   --leading-400: 22px;
@@ -108,10 +121,10 @@
 
   /* Font Families
      Usage: font-* (e.g. font-heading, font-base) */
-  --font-heading: 'IBM Plex Serif', Georgia, 'Times New Roman', serif; /* headings, titles */
-  --font-base: 'IBM Plex Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif; /* body, labels, controls */
-  --font-monospace: 'IBM Plex Mono', Consolas, 'Courier New', monospace; /* codes, keys, values */
-  --font-numeric: 'IBM Plex Mono', Consolas, monospace; /* numbers, versions */
+  --font-heading: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif; /* same family as body; weight carries headings */
+  --font-base: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif; /* body, labels, controls */
+  --font-monospace: 'Cascadia Mono', Consolas, ui-monospace, monospace; /* codes in the designer only */
+  --font-numeric: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif; /* numbers; pair with .tabular */
 
   /* Icon Sizes — 100-based scale
      Usage: icon-size-* custom utility (e.g. icon-size-200) */
@@ -131,38 +144,45 @@
 
 @layer base {
   .dark {
-    /* Color tokens — dark theme */
-    --color-background: #15181b;
-    --color-foreground: #e8e6df;
+    color-scheme: dark; /* native controls (date picker, scrollbars) follow */
+    /* Color tokens — dark theme: neutral graphite */
+    --color-background: #17191c;
+    --color-foreground: #e6e8eb;
 
-    --color-card: #1c2024;
-    --color-card-foreground: #e8e6df;
+    --color-card: #1f2226;
+    --color-card-foreground: #e6e8eb;
 
-    --color-popover: #1c2024;
-    --color-popover-foreground: #e8e6df;
+    --color-popover: #1f2226;
+    --color-popover-foreground: #e6e8eb;
 
-    --color-primary: #4fb3bf;
-    --color-primary-foreground: #0c1a1d;
+    /* BRAND (dark) */
+    --color-primary: #4fb3a9;
+    --color-primary-foreground: #0d1f1d;
+    --color-accent: #1d3633;
+    --color-accent-foreground: #d3efeb;
+    --color-ring: #4fb3a9;
+    --color-brand: #4fb3a9;
+    --color-brand-foreground: #5cc2b7;
+    /* END BRAND */
 
-    --color-secondary: #23282d;
-    --color-secondary-foreground: #e8e6df;
+    --color-secondary: #272a2f;
+    --color-secondary-foreground: #e6e8eb;
 
-    --color-muted: #1a1e22;
-    --color-muted-foreground: #a3aab2;
-
-    --color-accent: #18363b;
-    --color-accent-foreground: #d6f0f2;
+    --color-muted: #1b1d21;
+    --color-muted-foreground: #a2a8b0;
 
     --color-destructive: #f97066;
     --color-destructive-foreground: #1a0b09;
 
-    --color-border: #33393f;
-    --color-input: #5d656d;
-    --color-ring: #4fb3bf;
+    --color-border: #31353b;
+    --color-input: #6c737c;
+    --color-hover: #272a2f;
 
-    --color-brand: #4fb3bf;
-    --color-brand-foreground: #4fb3bf;
-    --color-hover: #23282d;
+    --color-status-draft: #e0a33a;
+    --color-status-active: #57b46a;
+    --color-status-inactive: #a2a8b0;
+    --color-status-blocked: #f97066;
+    --color-status-retired: #9ba1a9;
   }
 }
 
@@ -182,10 +202,62 @@
   button {
     font-family: inherit;
   }
+
+  body {
+    font-size: var(--text-130);
+    line-height: var(--leading-130);
+    caret-color: var(--color-primary);
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--color-primary) 22%, transparent);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 1px;
+  }
+
+  * {
+    scrollbar-color: var(--color-input) transparent;
+  }
+}
+
+/* Numbers in columns line up: tables, title block, revision table, number inputs. */
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
 }
 
 html,
 body,
 #root {
   height: 100%;
+}
+
+/* AG Grid: Title Block header labels and member row states (theme in src/ui/grid-theme.ts). */
+.ag-header-cell-text {
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.ag-cell {
+  font-variant-numeric: tabular-nums;
+}
+.ag-row.is-retired .ag-cell {
+  color: var(--color-status-retired);
+}
+.ag-row.is-selected {
+  background-color: var(--color-accent);
+}
+/* One accent edge per selected row: on the pinned code column only, not at each container's start. */
+.ag-pinned-left-cols-container .ag-row.is-selected .ag-cell:first-child {
+  box-shadow: inset 2px 0 0 var(--color-primary);
 }

@@ -14,8 +14,9 @@ describe('AppShell', () => {
     window.location.hash = '';
   });
 
-  it('lists models and entities from the catalog', async () => {
+  it('lists models, and the entities of the current model, from the catalog', async () => {
     mdmMock.mockResolvedValue(catalogFixture());
+    window.location.hash = '#/m/crm';
     const { container } = render(<AppShell />);
     const nav = await screen.findByRole('navigation', { name: /models/i });
     expect(nav).toHaveTextContent('CRM');
@@ -23,6 +24,19 @@ describe('AppShell', () => {
     expect(screen.getByText('admin@example.com')).toBeVisible();
     expect(mdmMock).toHaveBeenCalledWith('getCatalog', {});
     expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it('shows where you are: breadcrumb and current rail item', async () => {
+    mdmMock.mockImplementation(async (name: string) => (name === 'getCatalog' ? catalogFixture() : { rows: [], nextCursor: null }) as never);
+    window.location.hash = '#/m/crm/e/Customer';
+    const { container } = render(<AppShell />);
+    const crumbs = await screen.findByRole('navigation', { name: 'Breadcrumb' });
+    expect(crumbs).toHaveTextContent('CRM/Customer');
+    expect(crumbs.querySelector('[aria-current="page"]')).toHaveTextContent('Customer');
+    expect(screen.getByRole('navigation', { name: /models/i }).querySelector('a[aria-current="page"]')).toHaveTextContent('Customer');
+    // The member grid has its own spec; check the shell's parts here.
+    expect(await axe(container.querySelector('header')!)).toHaveNoViolations();
+    expect(await axe(screen.getByRole('navigation', { name: /models/i }))).toHaveNoViolations();
   });
 
   it('hides "New model" from non-admins', async () => {

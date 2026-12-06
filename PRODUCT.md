@@ -1,0 +1,57 @@
+# Product
+
+<!-- impeccable:product-schema 1 -->
+
+## Platform
+
+web
+
+## Users
+
+- **Data stewards (primary).** They spend hours a day in member grids and detail forms: finding records, fixing values, moving members through their lifecycle, checking history. The design is optimised for them: dense, fast, keyboard-friendly daily work.
+- **Administrators.** They design models, entities and attributes now and then, and grant access.
+- **Readers.** They look up members; they cannot change data.
+
+## Product Purpose
+
+A reusable, open-source master data management app that runs inside Microsoft Fabric. It replaces SQL Server Master Data Services (MDS) for teams moving to Fabric. Success means stewards find it clearly more modern and faster to work in than MDS, while keeping the same mental model: models, entities, attributes, members, versions and history.
+
+## Positioning
+
+Native to Fabric: it is a Fabric App, stores master data in SQL Server in the customer's own workspace, and reaches the data only through governed functions. It keeps the MDS mental model, so MDS users don't have to relearn the domain.
+
+## Operating Context
+
+- Opened from inside the Microsoft Fabric portal, next to Fluent 2 based Microsoft tools.
+- Used on desktop browsers during the working day, often for long sessions.
+- Enterprise tenants, some of them locked down.
+
+## Capabilities and Constraints
+
+- Phase 1 (shipped): metadata designer (models, entities, attributes, reference entities, scope attributes) and member maintenance (grid with search, filter, sort and paging; detail form; lifecycle draft, active, inactive, blocked, retired; optimistic concurrency; full history).
+- Phase 2 next: security (roles, scopes). Later phases add workflows and more.
+- Stack: React 19, Vite, Tailwind v4, AG Grid Community, lucide icons, Rayfin SDK.
+- **Rebrandable per client:** the app is open source and reused by other organisations; no hard-coded brand beyond a replaceable accent and logo.
+- **No external CDNs:** fonts and icons ship with the app or come from the system; locked-down tenants block Google Fonts and similar.
+- UI language is English for now. German is not a confirmed requirement.
+
+## Brand Commitments
+
+Working name "Master Data". No logo, palette or voice is fixed yet.
+
+## Evidence on Hand
+
+- Requirements: `docs/requirements.md`; overall design: `docs/superpowers/specs/2026-12-06-fabric-mdm-design.md`.
+- No customers, testimonials or benchmarks exist; do not invent any.
+
+## Product Principles
+
+1. The steward's working day comes first: fewer clicks, visible state and keyboard paths beat decoration.
+2. Never lose or silently change data: conflicts, validation errors and lifecycle limits are always shown plainly.
+3. Feel at home in Fabric, but be a tool of its own.
+4. Familiar to MDS users: same nouns, same structure.
+5. Reusable by others: everything brand-specific is a token.
+
+## Accessibility & Inclusion
+
+WCAG 2.2 AA (requirement B-29): contrast, full keyboard use, visible focus, and clear error messages.

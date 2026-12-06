@@ -19,9 +19,11 @@ declare module 'vitest' {
 }
 
 // jsdom has no matchMedia; components that follow the system theme need one.
+// `(min-width: Npx)` is answered from window.innerWidth so layout tests can pick a width.
 if (!window.matchMedia) {
   window.matchMedia = (query: string) => ({
-    matches: false, media: query, onchange: null,
+    matches: /min-width:\s*(\d+)px/.test(query) && window.innerWidth >= Number(/min-width:\s*(\d+)px/.exec(query)![1]),
+    media: query, onchange: null,
     addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {},
     dispatchEvent: () => false,
   }) as MediaQueryList;

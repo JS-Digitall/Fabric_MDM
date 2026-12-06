@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import type { AttributeDto, CatalogDto, DataType } from '@rayfin-app/shared';
 import { mdm } from '@/lib/mdm';
-import { controlClass, useAction } from './form';
-import { Button, Field, FormErrors } from './ui';
+import { Button, controlClass, Field, FormErrors } from '@/ui';
+import { useAction } from './form';
 
 const TYPES: [DataType, string][] = [
   ['text', 'Text'], ['int', 'Whole number'], ['decimal', 'Decimal'], ['date', 'Date'], ['bool', 'Yes / no'], ['reference', 'Reference'],
@@ -36,8 +36,8 @@ export function AttributeForm({ catalog, modelCode, entityCode, onAdded }: {
   }
 
   return (
-    <form onSubmit={submit} noValidate className="grid gap-3 rounded-[var(--radius-lg)] border border-dashed border-border p-4 sm:grid-cols-4">
-      <p className="text-sm font-medium sm:col-span-4">New attribute</p>
+    <form onSubmit={submit} noValidate aria-label={`New attribute for ${entityCode}`} className="grid gap-3 border-t border-border pt-3 sm:grid-cols-4">
+      <p className="text-110 font-semibold uppercase tracking-[0.06em] text-muted-foreground sm:col-span-4">New attribute</p>
       <Field label="Code" error={fieldError('code')} hint="Letters, digits and _">
         {(p) => <input {...p} className={`${controlClass} font-monospace`} value={f.code} onChange={(e) => set('code', e.target.value)} />}
       </Field>
@@ -82,7 +82,7 @@ export function AttributeForm({ catalog, modelCode, entityCode, onAdded }: {
       </Field>
       <div className="flex flex-col gap-2 sm:col-span-4">
         <FormErrors errors={otherErrors(OWN)} />
-        <div><Button type="submit" disabled={busy}>Add attribute</Button></div>
+        <div><Button type="submit" variant="secondary" busy={busy}>Add attribute</Button></div>
       </div>
     </form>
   );

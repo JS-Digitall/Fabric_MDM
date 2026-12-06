@@ -1,16 +1,14 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { FieldError, Result } from '@rayfin-app/shared';
-
-export const controlClass =
-  'h-9 w-full rounded-[var(--radius)] border border-input bg-card px-2.5 text-sm text-foreground ' +
-  'focus:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-[invalid=true]:border-destructive ' +
-  'disabled:cursor-not-allowed disabled:border-border disabled:bg-muted';
 
 /** Runs a Function that returns `Result`, tracking busy state and field errors. */
 export function useAction() {
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<FieldError[]>([]);
+  const inFlight = useRef(false); // a busy button stays focusable, so Enter or a second click must not send again
   async function run<T>(call: () => Promise<Result<T>>, onOk: (v: T) => void) {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     setErrors([]);
     try {
@@ -20,12 +18,14 @@ export function useAction() {
     } catch (e) {
       setErrors([{ field: null, code: 'invalid', message: e instanceof Error ? e.message : String(e) }]);
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   }
   return {
     busy,
     run,
+    errors,
     fieldError: (f: string) => errors.find((e) => e.field === f)?.message,
     /** Errors not owned by one of `fields`. */
     otherErrors: (fields: string[]) => errors.filter((e) => !e.field || !fields.includes(e.field)),
