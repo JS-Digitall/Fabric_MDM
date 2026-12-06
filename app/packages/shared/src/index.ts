@@ -17,3 +17,5 @@ export interface ItemRecord {
 export type UniversalAppSchema = {
   Item: ItemRecord;
 };
+
+export * from './mdm.js';
