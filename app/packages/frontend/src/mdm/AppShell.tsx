@@ -5,6 +5,7 @@ import { useAppTheme } from '@/hooks/use-theme';
 import { mdm } from '@/lib/mdm';
 import { CatalogDesigner } from './CatalogDesigner';
 import { EntityWorkspace } from './EntityWorkspace';
+import { MyAccess } from './MyAccess';
 import { formatRoute, useRoute, type Route } from './route';
 import { appName, logo } from '@/brand';
 import { Button, ErrorState, LoadingState } from '@/ui';
@@ -41,6 +42,7 @@ export function AppShell() {
         </a>
         {catalog && <Breadcrumb catalog={catalog} route={route} />}
         <span className="ml-auto truncate text-200 text-muted-foreground">{catalog?.caller.email}</span>
+        {catalog && <MyAccess assignments={catalog.caller.assignments} />}
         <Button variant="ghost" className="size-8 px-0" aria-label={isDark ? 'Use light theme' : 'Use dark theme'} onClick={toggleTheme}>
           {isDark ? <Sun className="size-4" /> : <Moon className="size-4" />}
         </Button>

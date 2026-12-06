@@ -19,6 +19,11 @@ describe('changedFields', () => {
     expect(m.get(2)).toEqual(['segment']);
     expect(m.get(3)).toEqual(['status']);
   });
+
+  it('does not count a field masked in either version as changed', () => {
+    const m = changedFields([h(1, 'draft', { segment: 'SMB' }), { ...h(2, 'draft', {}), masked: ['segment'] }]);
+    expect(m.get(2)).toEqual([]);
+  });
 });
 
 describe('RevisionTable', () => {

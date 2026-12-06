@@ -42,6 +42,25 @@ describe('AttributeForm', () => {
     expect(await screen.findByLabelText('Default value')).toHaveAccessibleDescription('Existing members need a value Fills existing members');
   });
 
+  it('marks an attribute sensitive', () => {
+    mdmMock.mockResolvedValue({ ok: false, errors: [] });
+    renderForm();
+    fireEvent.change(screen.getByLabelText('Code'), { target: { value: 'salary' } });
+    const sensitive = screen.getByLabelText('Sensitive');
+    expect(sensitive).toHaveAccessibleDescription('Hidden from everyone until granted in Security.');
+    fireEvent.click(sensitive);
+    fireEvent.click(screen.getByRole('button', { name: /add attribute/i }));
+    expect(mdmMock).toHaveBeenCalledWith('addAttribute', expect.objectContaining({ attribute: expect.objectContaining({ code: 'salary', isSensitive: true }) }));
+  });
+
+  it('does not offer Sensitive for a scope attribute', () => {
+    const catalog = catalogFixture();
+    catalog.models[0].entities[1].scopeAttrs = ['region', null, null];
+    render(<AttributeForm catalog={catalog} modelCode="crm" entityCode="Customer" onAdded={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('Code'), { target: { value: 'Region' } });
+    expect(screen.getByLabelText('Sensitive')).toBeDisabled();
+  });
+
   it('sends no reference target until one is chosen', () => {
     mdmMock.mockResolvedValue({ ok: false, errors: [{ field: 'reference', code: 'reference', message: 'Choose an existing entity to reference' }] });
     renderForm();

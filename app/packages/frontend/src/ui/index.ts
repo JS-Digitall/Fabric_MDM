@@ -5,6 +5,7 @@ export { FormErrors, Notice } from './notice';
 export { DataTable } from './data-table';
 export { formatDate, formatDateTime, formatDecimal, formatInt } from './format';
 export { InlineConfirm } from './inline-confirm';
+export { MaskedValue } from './masked-value';
 export { Dialog } from './dialog';
 export { Popover } from './popover';
 export { changedFields } from './history';

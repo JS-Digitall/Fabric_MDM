@@ -14,8 +14,8 @@ function serve(member: MemberRow, save?: Result<MemberRow>) {
     switch (name) {
       case 'getMember': return member;
       case 'getMemberHistory': return [
-        { version: 2, status: 'draft', values: { segment: 'Mid' }, name: null, changedBy: 'b@example.com', changedAt: '2026-01-02T00:00:00Z', channel: 'ui' },
-        { version: 1, status: 'draft', values: { segment: 'SMB' }, name: null, changedBy: 'a@example.com', changedAt: '2026-01-01T00:00:00Z', channel: 'api' },
+        { version: 2, status: 'draft', values: { segment: 'Mid' }, masked: [], name: null, changedBy: 'b@example.com', changedAt: '2026-01-02T00:00:00Z', channel: 'ui' },
+        { version: 1, status: 'draft', values: { segment: 'SMB' }, masked: [], name: null, changedBy: 'a@example.com', changedAt: '2026-01-01T00:00:00Z', channel: 'api' },
       ];
       case 'queryMembers': return { rows: [memberFixture('EMEA'), memberFixture('APAC')], nextCursor: null };
       default: return save;
@@ -150,6 +150,36 @@ describe('MemberDetail', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retire' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Retire' })).toHaveAttribute('aria-busy', 'true'));
     expect(screen.getByRole('button', { name: 'Retire' })).toHaveFocus();
+  });
+
+  it('shows masked fields hidden and read-only fields fixed, and saves neither', async () => {
+    const catalog = catalogFixture();
+    catalog.models[0].entities[1].attributes.find((a) => a.code === 'segment')!.access = 'read';
+    const masked = memberFixture('C1', { status: 'draft', masked: ['revenue'] });
+    delete masked.values.revenue;
+    serve(masked, { ok: true, value: memberFixture('C1', { version: 2 }) });
+    const { container } = render(<MemberDetail catalog={catalog} modelCode="crm" entityCode="Customer" code="C1" />);
+    expect(await screen.findByLabelText('Segment')).toHaveAttribute('readonly');
+    expect(screen.getByRole('img', { name: 'hidden — no access' })).toHaveTextContent('••••••');
+    expect(screen.queryByRole('textbox', { name: 'Revenue' })).toBeNull();
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Renamed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mdmMock).toHaveBeenCalledWith('updateMember', expect.objectContaining({ name: 'Renamed' })));
+    const sent = mdmMock.mock.calls.find((c) => c[0] === 'updateMember')![1] as { values: Record<string, unknown> };
+    expect(Object.keys(sent.values).sort()).toEqual(['founded', 'region']);
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it('shows a field masked in history as hidden, not as changed', async () => {
+    mdmMock.mockImplementation((async (name: string) => name === 'getMember' ? memberFixture('C1', { version: 2, masked: ['revenue'] }) : name === 'getMemberHistory' ? [
+      { version: 2, status: 'draft', values: { segment: 'Mid' }, masked: ['revenue'], name: null, changedBy: 'b@example.com', changedAt: '2026-01-02T00:00:00Z', channel: 'ui' },
+      { version: 1, status: 'draft', values: { segment: 'SMB', revenue: '1.0000' }, masked: [], name: null, changedBy: 'a@example.com', changedAt: '2026-01-01T00:00:00Z', channel: 'api' },
+    ] : { rows: [], nextCursor: null }) as never);
+    renderDetail();
+    const revisions = await screen.findByRole('region', { name: 'Revisions' });
+    const v2 = within(revisions).getAllByRole('row')[1];
+    expect(within(v2).getAllByRole('cell')[5]).toHaveTextContent(/^segment.*revenue.*••••••$/);
+    expect(within(v2).getByRole('img', { name: 'hidden — no access' })).toBeInTheDocument();
   });
 
   it('sends an unticked Yes/No as false on create', async () => {

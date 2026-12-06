@@ -6,7 +6,7 @@ import { mdm } from '@/lib/mdm';
 import { cn } from '@/lib/utils';
 import { STATUS_LABEL } from './lifecycle';
 import { formatRoute } from './route';
-import { Button, controlClass, formatDate, formatDecimal, formatInt, gridTheme, LoadingState, PageHeader, StatusBadge } from '@/ui';
+import { Button, controlClass, formatDate, formatDecimal, formatInt, gridTheme, LoadingState, MaskedValue, PageHeader, StatusBadge } from '@/ui';
 
 ModuleRegistry.registerModules([AllCommunityModule]);
 
@@ -94,6 +94,8 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
         cellRenderer: (p: { value: MemberStatus }) => <StatusBadge status={p.value} /> },
       ...attrs.map((a): ColDef<MemberRow> => ({
         colId: a.code, headerName: a.name, width: a.displayWidth ?? 160, comparator: noClientSort,
+        sortable: a.filterable, // the server refuses to sort by a field the caller cannot read on every row
+        cellRendererSelector: (p) => (p.data?.masked.includes(a.code) ? { component: MaskedValue } : undefined),
         valueGetter: (p) => p.data?.values[a.code] ?? null,
         valueFormatter: (p) => p.value === null ? '' : a.dataType === 'bool' ? (p.value ? 'Yes' : 'No') : a.dataType === 'date' ? formatDate(String(p.value))
           : a.dataType === 'decimal' ? formatDecimal(String(p.value)) : a.dataType === 'int' ? formatInt(Number(p.value)) : String(p.value),

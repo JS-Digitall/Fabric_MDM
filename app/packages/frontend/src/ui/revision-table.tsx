@@ -1,6 +1,11 @@
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
+import { MaskedValue } from './masked-value';
 
-export interface RevisionRow { version: number; status: ReactNode; changedAt: string; changedBy: string; channel: string; fields: string[] }
+export interface RevisionRow {
+  version: number; status: ReactNode; changedAt: string; changedBy: string; channel: string; fields: string[];
+  /** Fields the caller may not read in this version: listed as hidden, never as changed. */
+  masked?: string[];
+}
 
 const th = 'px-2 py-1.5 text-left text-110 font-semibold uppercase tracking-[0.06em] text-muted-foreground';
 
@@ -21,7 +26,7 @@ export function RevisionTable({ rows, caption }: { rows: RevisionRow[]; caption?
             <td className="whitespace-nowrap px-2 py-1.5">{r.changedAt}</td>
             <td className="max-w-40 truncate px-2 py-1.5" title={r.changedBy}>{r.changedBy}</td>
             <td className="px-2 py-1.5 text-muted-foreground">{r.channel}</td>
-            <td className="px-2 py-1.5">{r.fields.join(', ')}</td>
+            <td className="px-2 py-1.5">{[...r.fields, ...(r.masked ?? []).map((m) => <span key={m}>{m} <MaskedValue /></span>)].map((f, i) => <Fragment key={i}>{i > 0 && ', '}{f}</Fragment>)}</td>
           </tr>
         ))}
       </tbody>

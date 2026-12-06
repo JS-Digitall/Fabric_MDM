@@ -2,10 +2,10 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { AttributeDto, CatalogDto, HistoryEntry, MemberRow, MemberStatus, MemberValue } from '@rayfin-app/shared';
 import { mdm } from '@/lib/mdm';
 import {
-  Button, changedFields, controlClass, EmptyState, ErrorState, Field, FormErrors, formatDateTime, InlineConfirm, LoadingState,
+  Button, changedFields, controlClass, EmptyState, ErrorState, Field, FormErrors, formatDateTime, InlineConfirm, LoadingState, MaskedValue,
   Notice, RevisionTable, StageStrip, StatusBadge, TitleBlock,
 } from '@/ui';
-import { useAction } from './form';
+import { useAction, writableValues } from './form';
 import { MOVE_LABEL, STATUS_LABEL, TRANSITIONS } from './lifecycle';
 import { formatRoute } from './route';
 import { ValueInput, type RefOption } from './valueInput';
@@ -111,7 +111,7 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, showBack = 
   function save(ev: FormEvent) {
     ev.preventDefault();
     if (readOnly) return; // Enter in a lone text field submits even with no Save button
-    const common = { modelCode, entityCode, name: form.name.trim() === '' ? null : form.name.trim(), values: form.values, channel: 'ui' as const };
+    const common = { modelCode, entityCode, name: form.name.trim() === '' ? null : form.name.trim(), values: writableValues(form.values, attrs, member?.masked ?? []), channel: 'ui' as const };
     if (!member) {
       void run(() => mdm('createMember', { ...common, code: form.code.trim() }), (m) => {
         onCreated?.(m);
@@ -179,10 +179,18 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, showBack = 
           </Field>
           {attrs.map((a) => {
             const v = form.values[a.code];
+            if (member?.masked.includes(a.code)) {
+              return (
+                <Field key={a.code} label={a.name}>
+                  {(p) => <div {...p} className={`${controlClass} flex items-center bg-muted`}><MaskedValue /></div>}
+                </Field>
+              );
+            }
+            const fixed = readOnly || a.access !== 'write';
             const capacity = a.dataType === 'text' && a.length ? { used: typeof v === 'string' ? v.length : 0, max: a.length } : undefined;
             return (
-              <Field key={a.code} label={a.name} error={fieldError(a.code)} inline={a.dataType === 'bool'} required={a.mandatory} capacity={readOnly ? undefined : capacity}>
-                {(p) => <ValueInput {...p} attr={a} readOnly={readOnly} options={options[a.code]} value={v ?? null}
+              <Field key={a.code} label={a.name} error={fieldError(a.code)} inline={a.dataType === 'bool'} required={a.mandatory} capacity={fixed ? undefined : capacity}>
+                {(p) => <ValueInput {...p} attr={a} readOnly={fixed} options={options[a.code]} value={v ?? null}
                   onChange={(nv) => setForm((f) => ({ ...f, values: { ...f.values, [a.code]: nv } }))} />}
               </Field>
             );
@@ -219,7 +227,7 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, showBack = 
           <h3 id="revisions-h" className="text-110 font-semibold uppercase tracking-[0.06em] text-muted-foreground">Revisions</h3>
           <RevisionTable rows={[...load.history].sort((a, b) => b.version - a.version).map((h) => ({
             version: h.version, status: <StatusBadge status={h.status} />, changedAt: formatDateTime(h.changedAt),
-            changedBy: h.changedBy, channel: h.channel, fields: fields.get(h.version) ?? [],
+            changedBy: h.changedBy, channel: h.channel, fields: fields.get(h.version) ?? [], masked: h.masked,
           }))} />
         </section>
       )}

@@ -13,7 +13,12 @@ const entity = (x: Partial<EntityDto> & Pick<EntityDto, 'code'>): EntityDto => (
 /** Test catalog: model crm with Region (reference) and Customer. */
 export function catalogFixture(admin = true): CatalogDto {
   return {
-    caller: { email: admin ? 'admin@example.com' : 'reader@example.com', canCreateModels: admin, assignments: [] },
+    caller: { email: admin ? 'admin@example.com' : 'reader@example.com', canCreateModels: admin, assignments: [
+      { id: 'g1', userEmail: 'admin@example.com', role: 'steward', modelCode: 'crm', entityCode: 'Customer', scopes: ['EMEA', null, 'Retail'],
+        grantedBy: 'owner@example.com', grantedAt: '2026-01-01T00:00:00.000Z', inherited: false },
+      { id: 'g2', userEmail: 'admin@example.com', role: 'readonly', modelCode: null, entityCode: null, scopes: [null, null, null],
+        grantedBy: null, grantedAt: null, inherited: false },
+    ] },
     models: [{
       code: 'crm', name: 'CRM', description: null, canAdmin: admin, owners: [],
       entities: [

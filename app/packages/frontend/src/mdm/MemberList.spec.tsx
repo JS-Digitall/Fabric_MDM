@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { axe } from 'vitest-axe';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { mdm } from '@/lib/mdm';
@@ -92,6 +92,21 @@ describe('MemberList', () => {
     expect(status.querySelector('[aria-hidden]')).not.toBeNull();
     expect(screen.getByText('C3').closest('.ag-row')).toHaveClass('is-retired');
     expect(screen.getByText('C1').closest('.ag-row')).not.toHaveClass('is-retired');
+  });
+
+  it('hides masked values, and does not sort by a field the caller cannot read everywhere', async () => {
+    const catalog = catalogFixture();
+    const revenue = catalog.models[0].entities[1].attributes.find((a) => a.code === 'revenue')!;
+    revenue.filterable = false;
+    mdmMock.mockResolvedValue({ rows: [memberFixture('C1', { masked: ['revenue'] }, { revenue: undefined as never })], nextCursor: null });
+    const { container } = render(<MemberList catalog={catalog} modelCode="crm" entityCode="Customer" />);
+    await screen.findByText('C1');
+    const cell = document.querySelector('.ag-row[row-id="id-C1"] [col-id="revenue"]')!;
+    expect(within(cell as HTMLElement).getByLabelText('hidden — no access')).toHaveTextContent('••••••');
+    fireEvent.click(screen.getByText('Revenue'));
+    fireEvent.click(screen.getByText('Segment'));
+    await waitFor(() => expect(lastQuery()).toMatchObject({ orderBy: [{ field: 'segment', dir: 'asc' }] }));
+    expect(await axe(container)).toHaveNoViolations();
   });
 
   it('marks the selected member', async () => {
