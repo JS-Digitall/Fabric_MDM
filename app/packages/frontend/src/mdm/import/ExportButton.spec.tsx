@@ -45,6 +45,19 @@ describe('ExportButton', () => {
     expect(URL.createObjectURL).not.toHaveBeenCalled();
   });
 
+  it('does not download after unmount', async () => {
+    let release!: (v: never) => void;
+    mdmMock.mockReturnValueOnce(new Promise((r) => { release = r; }));
+    const { unmount } = renderButton();
+    choose('CSV');
+    await screen.findByText('Exporting 0 members…');
+    unmount();
+    release({ rows: [memberFixture('C1')], nextCursor: 'p2' } as never);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(mdmMock).toHaveBeenCalledTimes(1);
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+  });
+
   it('shows errors in an alert', async () => {
     mdmMock.mockRejectedValueOnce(new Error('offline'));
     renderButton();

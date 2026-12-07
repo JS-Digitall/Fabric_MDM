@@ -1,16 +1,16 @@
 import Papa from 'papaparse';
 import writeXlsxFile from 'write-excel-file/universal-single-thread';
-import type { EntityDto, MemberQuery, MemberRow, MemberValue } from '@rayfin-app/shared';
+import type { DataType, EntityDto, MemberQuery, MemberRow, MemberValue } from '@rayfin-app/shared';
 import { mdm } from '@/lib/mdm';
 
-export type ExportColumn = { header: string; get: (m: MemberRow) => MemberValue };
+export type ExportColumn = { header: string; type: DataType | 'version'; get: (m: MemberRow) => MemberValue };
 
 export function exportColumns(entity: EntityDto): ExportColumn[] {
   const attrs = entity.attributes.filter((a) => a.access !== 'none').sort((a, b) => a.displayOrder - b.displayOrder);
   return [
-    { header: 'Code', get: (m) => m.code }, { header: 'Name', get: (m) => m.name }, { header: 'Status', get: (m) => m.status },
-    { header: 'Version', get: (m) => m.version },
-    ...attrs.map((a) => ({ header: a.name, get: (m: MemberRow) => m.values[a.code] ?? null })),
+    { header: 'Code', type: 'text', get: (m) => m.code }, { header: 'Name', type: 'text', get: (m) => m.name },
+    { header: 'Status', type: 'text', get: (m) => m.status }, { header: 'Version', type: 'version', get: (m) => m.version },
+    ...attrs.map((a) => ({ header: a.name, type: a.dataType, get: (m: MemberRow) => m.values[a.code] ?? null })),
   ];
 }
 
@@ -36,19 +36,17 @@ export function toCsv(entity: EntityDto, rows: MemberRow[]): Blob {
 }
 
 export function toXlsx(entity: EntityDto, rows: MemberRow[]): Promise<Blob> {
-  const types = new Map(entity.attributes.map((a) => [a.name, a.dataType]));
   const cols = exportColumns(entity);
-  const cell = (header: string, v: MemberValue) => {
+  const cell = (t: ExportColumn['type'], v: MemberValue) => {
     if (v === null || v === '') return null;
-    const t = types.get(header);
-    if (header === 'Version' || t === 'int' || t === 'decimal') return { value: Number(v), type: Number };
+    if (t === 'version' || t === 'int' || t === 'decimal') return { value: Number(v), type: Number };
     if (typeof v === 'boolean') return { value: v, type: Boolean };
     if (t === 'date') return { value: new Date(String(v)), type: Date, format: String(v).length > 10 ? 'yyyy-mm-dd hh:mm:ss' : 'yyyy-mm-dd' };
     return { value: String(v), type: String };
   };
-  const data = [cols.map((c) => ({ value: c.header, fontWeight: 'bold' as const })), ...rows.map((m) => cols.map((c) => cell(c.header, c.get(m))))];
+  const data = [cols.map((c) => ({ value: c.header, fontWeight: 'bold' as const })), ...rows.map((m) => cols.map((c) => cell(c.type, c.get(m))))];
   return writeXlsxFile(data as never).toBlob();
 }
 
 export const exportFileName = (model: string, entity: string, ext: 'csv' | 'xlsx', today = new Date()) =>
-  `${model}_${entity}_${today.toISOString().slice(0, 10)}.${ext}`;
+  `${model}_${entity}_${[today.getFullYear(), today.getMonth() + 1, today.getDate()].map((n) => String(n).padStart(2, '0')).join('-')}.${ext}`;

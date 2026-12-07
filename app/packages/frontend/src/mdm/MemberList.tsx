@@ -331,7 +331,7 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
             <option value="all">All statuses</option>
             {Object.entries(STATUS_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
-          {entity && <ExportButton entity={entity} query={currentQuery()} disabled={dirty} />}
+          {entity && <ExportButton key={`${modelCode}/${entityCode}`} entity={entity} query={currentQuery()} disabled={dirty} />}
           {dirty && (
             <div className="ml-auto flex items-center gap-2">
               <span role="status" className="tabular text-200 text-muted-foreground">{formatInt(changed)} {changed === 1 ? 'row' : 'rows'} changed</span>

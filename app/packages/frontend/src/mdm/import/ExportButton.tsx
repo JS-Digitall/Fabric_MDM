@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { EntityDto, MemberQuery } from '@rayfin-app/shared';
 import { Button, formatInt, Popover } from '@/ui';
 import { exportFileName, fetchAll, toCsv, toXlsx } from './export';
@@ -8,6 +8,8 @@ export function ExportButton({ entity, query, disabled }: { entity: EntityDto; q
   const [count, setCount] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
+
+  useEffect(() => () => abort.current?.abort(), []); // leaving mid-export must not download
 
   const run = async (ext: 'csv' | 'xlsx') => {
     const ctl = new AbortController();

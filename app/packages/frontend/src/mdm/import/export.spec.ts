@@ -46,7 +46,19 @@ describe('toXlsx', () => {
   });
 });
 
+describe('typed columns', () => {
+  const e = { attributes: [a('n1', 'Name', 'int', 1), a('v1', 'Version', 'text', 2)] } as unknown as EntityDto;
+  it('keys cell kinds by column, not header', async () => {
+    const m = member('A', 2, { n1: 7, v1: '007' });
+    const s = await parseFile(new File([await toXlsx(e, [m])], 'x.xlsx'));
+    expect(s.rows[0].slice(0, 6)).toEqual(['A', 'N A', 'active', 2, 7, '007']);
+  });
+});
+
 describe('exportFileName', () => {
+  it('uses the local date', () => {
+    expect(exportFileName('crm', 'Customer', 'csv', new Date(2026, 11, 8, 23, 30))).toBe('crm_Customer_2026-12-08.csv');
+  });
   it('uses model, entity and date', () => {
     expect(exportFileName('crm', 'Customer', 'csv', new Date('2026-12-08'))).toBe('crm_Customer_2026-12-08.csv');
   });
