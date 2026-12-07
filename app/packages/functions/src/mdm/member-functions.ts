@@ -4,12 +4,11 @@
 import sql from 'mssql';
 import { UserDataFunctions } from '@microsoft/fabric-user-data-functions';
 import type {
-  BatchRowResult, FieldError, HistoryEntry, MdmFunctionsSchema, MemberRow, MemberStatus, MemberValue, Result,
+  BatchRowResult, HistoryEntry, MdmFunctionsSchema, MemberRow, MemberStatus, MemberValue, Result,
 } from '@rayfin-app/shared';
 import type { SqlContext } from '../db.js';
 import { bindParams, buildSelect, cursorFor, SYSTEM_FIELDS } from '../query.js';
-import { readableIn } from './authz.js';
-import type { EntityMeta } from './catalog.js';
+import { readableIn, requireScope } from './authz.js';
 import {
   channelOf, checkCreate, checkUpdate, context, editMember, fail, fe, inTx, insertMember, maskMember, ok, readRow, scopeOf,
   statusChange, toMember, withPending, writeUpdate, type Change, type Channel, type Ctx,
@@ -19,8 +18,15 @@ type In<K extends keyof MdmFunctionsSchema> = MdmFunctionsSchema[K]['input']['in
 
 const udf = new UserDataFunctions();
 
-const approvalRequired = (meta: EntityMeta): FieldError[] =>
-  meta.editMode === 'approval' ? [fe(null, 'approvalRequired', 'This entity needs approval; submit a change request')] : [];
+/**
+ * Write context for a direct save. Read access is checked first, so a requestor on an approval entity is told to submit;
+ * a caller without access to the entity gets Forbidden and learns nothing about it.
+ */
+async function writeContext(ctx: SqlContext, modelCode: string, entityCode: string): Promise<Ctx | Result<never>> {
+  const c = await context(ctx, modelCode, entityCode, 'read');
+  if (c.meta.editMode === 'approval') return fail([fe(null, 'approvalRequired', 'This entity needs approval; submit a change request')]);
+  return { ...c, scope: requireScope(c.caller, c.meta.modelCode, c.meta.code, 'write', c.meta.scopeAttrs) };
+}
 
 /** One member's direct update in its own transaction. Throws `Forbidden:` when the row is missing or out of scope. */
 async function directUpdate(c: Ctx, code: string, expectedVersion: number, channel: Channel, given: Record<string, unknown>, change: Change): Promise<Result<MemberRow>> {
@@ -35,9 +41,8 @@ async function applyUpdate(
   ctx: SqlContext, key: { modelCode: string; entityCode: string; code: string }, expectedVersion: number, channel: unknown,
   given: Record<string, unknown>, change: Change,
 ): Promise<Result<MemberRow>> {
-  const c = await context(ctx, key.modelCode, key.entityCode, 'write');
-  const blocked = approvalRequired(c.meta);
-  if (blocked.length) return fail(blocked);
+  const c = await writeContext(ctx, key.modelCode, key.entityCode);
+  if ('ok' in c) return c;
   return directUpdate(c, String(key.code), expectedVersion, channelOf(channel), given, change);
 }
 
@@ -87,9 +92,8 @@ udf.func('getMemberHistory', async (input: In<'getMemberHistory'>, ctx: SqlConte
 }, []);
 
 udf.func('createMember', async (input: In<'createMember'>, ctx: SqlContext): Promise<Result<MemberRow>> => {
-  const c = await context(ctx, input.modelCode, input.entityCode, 'write');
-  const blocked = approvalRequired(c.meta);
-  if (blocked.length) return fail(blocked);
+  const c = await writeContext(ctx, input.modelCode, input.entityCode);
+  if ('ok' in c) return c;
   return inTx(c.db, async (tx) => {
     const checked = await checkCreate(tx, c, input, true);
     return ok(maskMember(c.meta, c.policy, await insertMember(tx, c.meta, checked, c.caller.email, channelOf(input.channel), null)));
@@ -104,9 +108,8 @@ udf.func('updateMembers', async (input: In<'updateMembers'>, ctx: SqlContext): P
   if (!Array.isArray(rows) || rows.length > 500) return fail([fe('rows', 'invalid', 'At most 500 rows per save')]);
   // Checked before anything is written: a malformed row must not stop the batch halfway.
   if (!rows.every((r) => r !== null && typeof r === 'object' && typeof r.code === 'string')) return fail([fe('rows', 'invalid', 'Every row needs a code')]);
-  const c = await context(ctx, input.modelCode, input.entityCode, 'write');
-  const blocked = approvalRequired(c.meta);
-  if (blocked.length) return fail(blocked);
+  const c = await writeContext(ctx, input.modelCode, input.entityCode);
+  if ('ok' in c) return c;
   const results: BatchRowResult[] = [];
   for (const row of rows) {
     const code = row.code;

@@ -10,8 +10,11 @@ vi.mock('@/lib/mdm', () => ({ mdm: vi.fn() }));
 const mdmMock = vi.mocked(mdm);
 
 const ROLES: Role[] = ['administrator', 'steward', 'requestor', 'approver', 'readonly'];
+const WRITERS: Role[] = ['administrator', 'steward', 'requestor'];
+// The server's defaults: write for the roles that save or submit, read for the rest; one override.
 const rules: FieldRule[] = ['region', 'revenue', 'segment', 'founded'].flatMap((a) => ROLES.map((role) => ({
-  attributeCode: a, role, access: a === 'revenue' && role === 'readonly' ? 'none' as const : 'read' as const, isDefault: !(a === 'revenue' && role === 'readonly'),
+  attributeCode: a, role, access: a === 'revenue' && role === 'readonly' ? 'none' as const : WRITERS.includes(role) ? 'write' as const : 'read' as const,
+  isDefault: !(a === 'revenue' && role === 'readonly'),
 })));
 
 function serve() {
@@ -29,6 +32,9 @@ describe('FieldAccessTab', () => {
     expect([...(cell as HTMLSelectElement).options].map((o) => o.value)).toEqual(['', 'none', 'read']);
     expect([...(screen.getByLabelText('Revenue, Steward') as HTMLSelectElement).options].map((o) => o.value)).toEqual(['', 'none', 'read', 'write']);
     expect(screen.getByLabelText('Revenue, Steward')).toHaveValue('');
+    const requestor = screen.getByLabelText('Revenue, Requestor') as HTMLSelectElement;
+    expect([...requestor.options].map((o) => o.value)).toEqual(['', 'none', 'read', 'write']);
+    expect(requestor.options[0]).toHaveTextContent('Default (Write)');
     fireEvent.change(cell, { target: { value: '' } });
     expect(mdmMock).toHaveBeenCalledWith('setFieldAccess', { modelCode: 'crm', entityCode: 'Customer', attributeCode: 'revenue', role: 'readonly', access: null });
     fireEvent.change(screen.getByLabelText('Segment, Steward'), { target: { value: 'write' } });
@@ -56,7 +62,7 @@ describe('FieldAccessTab', () => {
     const cells = (field: string) => within(screen.getAllByRole('row').find((r) => within(r).queryAllByRole('cell')[0]?.textContent === field)!)
       .getAllByRole('cell').slice(2).map((c) => c.textContent);
     expect(screen.queryByLabelText('region, Steward')).toBeNull();
-    expect(cells('region')).toEqual(['Default (Write)', 'Default (Write)', 'Default (Read)', 'Default (Read)', 'Default (Read)']);
+    expect(cells('region')).toEqual(['Default (Write)', 'Default (Write)', 'Default (Write)', 'Default (Read)', 'Default (Read)']);
     expect(cells('Founded')).not.toContain('Read');
   });
 });

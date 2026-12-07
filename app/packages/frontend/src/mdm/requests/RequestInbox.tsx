@@ -188,7 +188,7 @@ export function RequestInbox({ catalog, tab, onDecided }: { catalog: CatalogDto;
         <Button type="submit" form={formId} busy={busy}>Reject</Button>
       </>}>
         <form id={formId} onSubmit={reject} noValidate className="flex flex-col gap-3">
-          <Field label="Reason" required error={reasonError ?? fieldError('comment')} hint="Sent to every requester as a comment.">
+          <Field label="Reason" required error={reasonError ?? fieldError('comment')} hint="Added to each request as a comment.">
             {(p) => <textarea {...p} rows={3} className={`${controlClass} h-auto py-1.5`} value={reason} onChange={(e) => setReason(e.target.value)} />}
           </Field>
           <FormErrors errors={otherErrors(['comment'])} />

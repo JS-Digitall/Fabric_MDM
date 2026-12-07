@@ -40,6 +40,7 @@ describe('RequestDetail', () => {
     expect(mdmMock).toHaveBeenCalledWith('getChangeRequest', { id: 'r1' });
     const rows = within(table()).getAllByRole('row') as HTMLTableRowElement[];
     expect(rows.map((r) => r.cells[0].textContent)).toEqual(['Field', 'Name', 'Revenue', 'Founded']);
+    expect(rows[0].cells[1]).toHaveTextContent('Current');
     expect(rows[1]).toHaveTextContent('Müller GmbH');
     expect(rows[1]).toHaveTextContent('Müller GmbH & Co. KG');
     expect(rows[1]).toHaveTextContent('changed');
@@ -67,6 +68,8 @@ describe('RequestDetail', () => {
     expect(onDecided).toHaveBeenCalledTimes(1);
     expect(await screen.findByText(/Approved/)).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+    // Decided: the live member may already include the change, so it is not "current" for the request.
+    expect((within(table()).getAllByRole('row')[0] as HTMLTableRowElement).cells[1]).toHaveTextContent('Now');
   });
 
   it('reloads after a refused decision so a retry uses the new revision', async () => {

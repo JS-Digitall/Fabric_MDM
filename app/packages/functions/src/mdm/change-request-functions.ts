@@ -35,6 +35,9 @@ async function propose(tx: sql.Transaction, c: Ctx, kind: ChangeKind, code: unkn
       baseVersion: null, scope: checked.rowScope, currentScope: null,
     };
   }
+  if (kind === 'update' && given.name === undefined && !Object.keys(given.values ?? {}).length) {
+    throw new Refusal([fe(null, 'invalid', 'Nothing to change')]);
+  }
   if (!Number.isInteger(baseVersion)) throw new Refusal([fe('baseVersion', 'invalid', 'The member version this change is based on is required')]);
   const checked = kind === 'status'
     ? await checkUpdate(tx, c, String(code), baseVersion as number, {}, statusChange(given.status), true)
@@ -363,7 +366,8 @@ udf.func('getChangeRequest', async (input: In<'getChangeRequest'>, ctx: SqlConte
     changedFields,
     comments: comments.recordset.map((c) => ({ id: String(c.id), author: c.author, createdAt: c.createdAt.toISOString(), body: c.body })),
     canDecide: pending && canDecide(caller, meta, requestScope(row)),
-    canEdit: pending && row.requestedBy === caller.email,
+    // Edit and withdraw run under the requester's submit scope; without it they would end in Forbidden.
+    canEdit: pending && row.requestedBy === caller.email && scopeFor(caller, meta.modelCode, meta.code, 'submit', meta.scopeAttrs) !== null,
   };
 }, []);
 

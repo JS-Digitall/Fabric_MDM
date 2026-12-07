@@ -113,7 +113,7 @@ export function RequestDetail({ catalog, id, onDecided }: { catalog: CatalogDto;
             <caption className="sr-only">Proposed changes</caption>
             <thead>
               <tr className="border-b border-border bg-muted text-left text-110 font-semibold uppercase tracking-[0.06em] text-muted-foreground">
-                <th scope="col" className="px-3 py-2">Field</th><th scope="col" className="px-3 py-2">Current</th><th scope="col" className="px-3 py-2">Proposed</th>
+                <th scope="col" className="px-3 py-2">Field</th><th scope="col" className="px-3 py-2">{pending ? 'Current' : 'Now'}</th><th scope="col" className="px-3 py-2">Proposed</th>
               </tr>
             </thead>
             <tbody>

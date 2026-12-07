@@ -136,6 +136,19 @@ describe('submit', () => {
     await expect(edit(reader, 'E4', { segment: 'X' })).rejects.toThrow(/forbidden/i);
   });
 
+  test('a direct write by a requestor is told to submit; a caller without access is still forbidden', async () => {
+    const input = { ...key('E4'), expectedVersion: 1, values: { segment: 'X' } };
+    expect(errorsOf(await requestor.functions.updateMember.invoke({ input }))).toEqual(['null:approvalRequired']);
+    await expect((await signInAs('nobody@example.com')).functions.updateMember.invoke({ input })).rejects.toThrow(/forbidden/i);
+  });
+
+  test('an update that changes nothing is refused', async () => {
+    const r = await submit(requestor, { code: 'E2', kind: 'update', baseVersion: 1 });
+    expect(errorsOf(r)).toEqual(['null:invalid']);
+    expect(!r.ok && r.errors[0].message).toBe('Nothing to change');
+    expect(errorsOf(await submit(requestor, { code: 'E2', kind: 'update', baseVersion: 1, values: {} }))).toEqual(['null:invalid']);
+  });
+
   test('updateChangeRequest: requester only, at the current revision, rebased on the live version', async () => {
     const r = await edit(requestor, 'E5', { segment: 'A' });
     if (!r.ok) throw new Error(errorsOf(r).join());
@@ -144,6 +157,9 @@ describe('submit', () => {
     const id = r.value.id;
     const updated = await requestor.functions.updateChangeRequest.invoke({ input: { id, expectedRevision: 1, values: { segment: 'B' } } });
     expect(updated.ok && updated.value).toMatchObject({ id, revision: 2, stale: false, state: 'pending' });
+    const empty = await requestor.functions.updateChangeRequest.invoke({ input: { id, expectedRevision: 2 } });
+    expect(errorsOf(empty)).toEqual(['null:invalid']);
+    expect(!empty.ok && empty.errors[0].message).toBe('Nothing to change');
     expect(errorsOf(await requestor.functions.updateChangeRequest.invoke({ input: { id, expectedRevision: 1, values: { segment: 'C' } } })))
       .toEqual(['null:conflict']);
     await expect(steward.functions.updateChangeRequest.invoke({ input: { id, expectedRevision: 2, values: { segment: 'C' } } }))
@@ -220,6 +236,7 @@ describe('decide', () => {
     const id = idOf(await submit(requestorBoth, { code: 'E3', kind: 'update', baseVersion: 1, values: { region: 'APAC' } }));
     for (const c of [approverEmea, approverApac]) {
       expect(await c.functions.getChangeRequest.invoke({ input: { id } })).toBeNull();
+      await expect(decide(c, id, 1, 'approve')).rejects.toThrow(/forbidden/i);
       expect((await list(c, { view: 'toDecide', pageSize: 200 })).rows.map((r) => r.id)).not.toContain(id);
     }
     expect((await list(approverApac, { view: 'toDecide' })).total).toBe(0);
@@ -251,8 +268,12 @@ describe('decide', () => {
     const lost = await signInAs('requestor.lost@example.com');
     const id = idOf(await edit(lost, 'E8', { segment: 'Gone' }));
     await (await sqlAdmin()).request().query(`DELETE FROM mdm.RoleAssignment WHERE userEmail = 'requestor.lost@example.com'`);
+    // Still their request to see, but no longer theirs to edit or withdraw.
+    expect(await lost.functions.getChangeRequest.invoke({ input: { id } })).toMatchObject({ id, canEdit: false });
     expect(errorsOf(await decide(approverEmea, id, 1, 'approve'))).toEqual([]);
     expect(await admin.functions.getMember.invoke({ input: key('E8') })).toMatchObject({ values: { segment: 'Gone' }, modifiedBy: 'requestor.lost@example.com' });
+    const h = await admin.functions.getMemberHistory.invoke({ input: key('E8') });
+    expect(h.find((e) => e.version === 2)).toMatchObject({ changeRequestId: id, changedBy: 'requestor.lost@example.com' });
   });
 
   test('data checks re-run on approve: a retired reference blocks it, reject still works', async () => {
