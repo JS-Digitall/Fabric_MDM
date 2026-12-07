@@ -43,7 +43,7 @@ describe('withEdit', () => {
     expect(set).toEqual({ baseVersion: 3, values: { segment: 'ENT' } });
     expect(withEdit(set, row, 'segment', 'SMB')).toBeUndefined();
   });
-  it('treats 7 and '7' as equal', () => {
+  it('treats 7 and "7" as equal', () => {
     const r = { ...row, values: { n: 7 } } as MemberRow;
     expect(withEdit(undefined, r, 'n', '7')).toBeUndefined();
     expect(withEdit(undefined, r, 'n', '8')).toEqual({ baseVersion: 3, values: { n: '8' } });
