@@ -8,8 +8,8 @@ import { GrantDialog } from './GrantDialog';
 
 const link = 'text-brand-foreground underline-offset-2 hover:underline';
 
-/** Who has access here: own assignments (editable) and those inherited from the model or all models. */
-export function AccessTab({ model, entity }: { model: ModelDto | null; entity: EntityDto | null }) {
+/** Who has access here: own assignments (editable) and those inherited from the model or all models. `global`: caller administers all models. */
+export function AccessTab({ model, entity, global }: { model: ModelDto | null; entity: EntityDto | null; global: boolean }) {
   const modelCode = model?.code ?? null;
   const entityCode = entity?.code ?? null;
   const [rows, setRows] = useState<AccessGrant[] | null>(null);
@@ -47,9 +47,11 @@ export function AccessTab({ model, entity }: { model: ModelDto | null; entity: E
     return entity?.attributes.find((a) => a.code.toLowerCase() === code?.toLowerCase())?.name ?? code ?? `Scope ${i + 1}`;
   };
   const scopeText = (g: AccessGrant) => g.scopes.flatMap((s, i) => (s === null ? [] : [`${dimName(i)} = ${s}`])).join(', ') || 'All rows';
-  const source = (g: AccessGrant) => (g.modelCode
-    ? <a className={link} href={formatRoute({ view: 'security', model: g.modelCode, entity: null })}>{model?.name ?? g.modelCode} (whole model)</a>
-    : <a className={link} href={formatRoute({ view: 'security', model: null, entity: null })}>(all models)</a>);
+  // Link only to a source the caller can administer; otherwise just name it.
+  const source = (g: AccessGrant) => {
+    const [text, canOpen] = g.modelCode ? [`${model?.name ?? g.modelCode} (whole model)`, !!model?.canAdmin] : ['(all models)', global];
+    return canOpen ? <a className={link} href={formatRoute({ view: 'security', model: g.modelCode, entity: null })}>{text}</a> : <span>{text}</span>;
+  };
 
   if (error) return <ErrorState title="Access could not load." message={error} onRetry={reload} />;
   if (!rows) return <LoadingState label="Loading access…" />;

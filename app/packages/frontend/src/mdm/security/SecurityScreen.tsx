@@ -56,7 +56,7 @@ export function SecurityScreen({ catalog, model, entity, onChanged }: {
             {m && <OwnersEditor key={here} modelCode={m.code} entityCode={e?.code ?? null} owners={(e ?? m).owners} onSaved={onChanged} />}
           </header>
           <Tabs key={here} tabs={['access', ...(e ? ['fields' as const] : []), ...((m ? m.canAdmin : global) ? ['log' as const] : [])]}>
-            {(t) => t === 'access' ? <AccessTab model={m} entity={e} />
+            {(t) => t === 'access' ? <AccessTab model={m} entity={e} global={global} />
               : t === 'fields' ? <FieldAccessTab modelCode={m!.code} entity={e!} onChanged={onChanged} />
                 : <ChangeLogTab modelCode={m?.code ?? null} />}
           </Tabs>

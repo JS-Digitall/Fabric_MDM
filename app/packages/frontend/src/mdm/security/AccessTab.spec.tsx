@@ -18,7 +18,7 @@ function serve(revoke: unknown = { ok: true, value: null }) {
 }
 const renderTab = () => {
   const c = securityCatalog();
-  return render(<AccessTab model={c.models[0]} entity={customer(c)} />);
+  return render(<AccessTab model={c.models[0]} entity={customer(c)} global />);
 };
 
 describe('AccessTab', () => {
@@ -37,6 +37,20 @@ describe('AccessTab', () => {
     expect(within(inherited).queryByRole('button', { name: /edit/i })).toBeNull();
     expect(mdmMock).toHaveBeenCalledWith('listAccess', { modelCode: 'crm', entityCode: 'Customer' });
     expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it('names an inherited source it cannot administer without linking to it', async () => {
+    const both = [grant({ id: 'm', userEmail: 'bob@example.com', entityCode: null, inherited: true }),
+      grant({ id: 'g', userEmail: 'cy@example.com', modelCode: null, entityCode: null, inherited: true })];
+    mdmMock.mockImplementation((async () => both) as never);
+    const c = securityCatalog();
+    const { rerender } = render(<AccessTab model={{ ...c.models[0], canAdmin: false }} entity={customer(c)} global={false} />);
+    expect(await screen.findByText('CRM (whole model)')).toBeInTheDocument();
+    expect(screen.getByText('(all models)')).toBeInTheDocument();
+    expect(screen.queryAllByRole('link')).toHaveLength(0);
+    rerender(<AccessTab model={c.models[0]} entity={customer(c)} global />);
+    expect(screen.getByRole('link', { name: '(all models)' })).toHaveAttribute('href', '#/security');
+    expect(screen.getByRole('link', { name: 'CRM (whole model)' })).toBeInTheDocument();
   });
 
   it('asks before removing, and shows a refusal inline', async () => {
