@@ -4,3 +4,4 @@ import './mdm/catalog-functions.js';
 import './mdm/member-functions.js';
 import './mdm/security-functions.js';
 import './mdm/change-request-functions.js';
+import './mdm/import-functions.js';

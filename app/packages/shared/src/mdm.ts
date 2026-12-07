@@ -140,7 +140,7 @@ export interface ChangeRequestSummary extends MemberKey {
   id: string; kind: ChangeKind; state: ChangeState; revision: number;
   requestedBy: string; requestedAt: string; updatedAt: string;
   decidedBy: string | null; decidedAt: string | null;
-  channel: 'ui' | 'grid' | 'api' | 'rollback'; batchId: string | null; stale: boolean; restoredFrom: number | null;
+  channel: 'ui' | 'grid' | 'import' | 'api' | 'rollback'; batchId: string | null; stale: boolean; restoredFrom: number | null;
 }
 export interface ChangeRequestComment { id: string; author: string; createdAt: string; body: string }
 export interface ChangeRequestDetail extends ChangeRequestSummary {
@@ -155,6 +155,18 @@ export type BatchDecideResult = { id: string; ok: true; request: ChangeRequestSu
 
 /** A rollback applies directly on a direct entity and becomes a change request on an approval entity. */
 export type RollbackResult = { applied: MemberRow } | { request: ChangeRequestSummary };
+
+/** One file row. `name`, value keys and `version` are present only for mapped, non-blank cells. */
+export interface ImportRow { code: string; name?: string; version?: number; values: Record<string, MemberValue> }
+/** `field` is `'name'` or an attribute code; `from` is null for creates and for values the caller can't read. */
+export interface ImportChange { field: string; from: MemberValue; to: MemberValue }
+export type ImportPreviewRow =
+  | { code: string; action: 'create' | 'update' | 'unchanged'; baseVersion: number | null; changes: ImportChange[] }
+  | { code: string; action: 'error'; errors: FieldError[] };
+/** `expectedVersion` null means create. */
+export type ImportCommitRow = ImportRow & { expectedVersion: number | null };
+export type ImportResultRow = { code: string; ok: true; action: 'created' | 'updated' | 'requested' } | { code: string; ok: false; errors: FieldError[] };
+export interface ImportResult { batchId: string | null; rows: ImportResultRow[] }
 
 /** The change request Functions; part of MdmFunctionsSchema. */
 export type ChangeRequestFunctionsSchema = {
@@ -216,4 +228,7 @@ export type MdmFunctionsSchema = {
   setFieldAccess: { input: { input: EntityRef & { attributeCode: string; role: Role; access: FieldAccess | null } }; output: Result<FieldRule> };
   getSecurityLog: { input: { input: { modelCode: string | null; after?: number } }; output: { entries: SecurityLogEntry[]; next: number | null } };
   setOwners: { input: { input: { modelCode: string; entityCode: string | null; owners: string[] } }; output: Result<string[]> };
+  /** Dry run of up to 500 import rows through the normal save checks; nothing is written. */
+  previewImport: { input: { input: EntityRef & { rows: ImportRow[] } }; output: Result<ImportPreviewRow[]> };
+  importMembers: { input: { input: EntityRef & { rows: ImportCommitRow[]; batchId?: string } }; output: Result<ImportResult> };
 } & ChangeRequestFunctionsSchema;
