@@ -56,7 +56,11 @@ function nameError(name: unknown): FieldError | null {
 /** Per-caller access hints for each attribute. */
 function withAccess(meta: EntityMeta, caller: CallerRoles, rules: AttributeRule[]): AttributeDto[] {
   const policy = fieldPolicy(caller, meta, rules);
-  return meta.attributes.map((a) => ({ ...a, access: bestAccess(policy, a.code), filterable: policy.readEverywhere.has(a.code) }));
+  return meta.attributes.map((a) => {
+    const access = bestAccess(policy, a.code);
+    // A default is a value too: don't reveal it to callers who may not see the field.
+    return { ...a, defaultValue: access === 'none' ? null : a.defaultValue, access, filterable: policy.readEverywhere.has(a.code) };
+  });
 }
 
 async function entityDto(db: sql.ConnectionPool, meta: EntityMeta, caller: CallerRoles): Promise<EntityDto> {

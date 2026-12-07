@@ -191,7 +191,7 @@ describe('metadata functions', () => {
 
   test('catalog reports access per attribute', async () => {
     const m = await model();
-    await admin.functions.addAttribute.invoke({ input: { modelCode: m, entityCode: 'Customer', attribute: attr({ code: 'salary', dataType: 'int', isSensitive: true }) } });
+    await admin.functions.addAttribute.invoke({ input: { modelCode: m, entityCode: 'Customer', attribute: attr({ code: 'salary', dataType: 'int', isSensitive: true, defaultValue: '42' }) } });
     await admin.functions.addAttribute.invoke({ input: { modelCode: m, entityCode: 'Customer', attribute: attr({ code: 'note', dataType: 'text', length: 50 }) } });
     await grant('reader2@example.com', 'readonly', { model: m });
     await grant('salarysteward@example.com', 'steward', { model: m });
@@ -203,6 +203,10 @@ describe('metadata functions', () => {
       .models.find((x) => x.code === m)!.entities[0].attributes.map((a) => [a.code, a.access]));
     expect(await access(await signInAs('reader2@example.com'))).toEqual({ salary: 'none', note: 'read' });
     expect(await access(await signInAs('salarysteward@example.com'))).toEqual({ salary: 'write', note: 'write' });
+    const salaryDefault = async (c: TestClient) => (await c.functions.getCatalog.invoke({ input: {} }))
+      .models.find((x) => x.code === m)!.entities[0].attributes.find((a) => a.code === 'salary')!.defaultValue;
+    expect(await salaryDefault(await signInAs('reader2@example.com'))).toBeNull();
+    expect(await salaryDefault(await signInAs('salarysteward@example.com'))).toBe('42');
   });
 
   test('owners are validated and logged', async () => {
