@@ -58,6 +58,7 @@ function Wizard({ modelCode, entity, onClose }: { modelCode: string; entity: Ent
   const [stopping, setStopping] = useState(false);
   const stop = useRef(false);
   const alive = useRef(true);
+  const body = useRef<HTMLDivElement>(null);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []); // closing or leaving stops after the current chunk
 
   const fieldName = (f: string) => (f === 'code' ? 'Code' : f === 'name' ? 'Name' : f === 'version' ? 'Version' : entity.attributes.find((a) => a.code === f)?.name ?? f);
@@ -141,7 +142,12 @@ function Wizard({ modelCode, entity, onClose }: { modelCode: string; entity: Ent
 
   const importing = progress?.verb === 'Importing';
   const imported = !!outcome && outcome.created + outcome.updated + outcome.requested > 0;
-  const close = () => { if (!importing) onClose(imported); }; // during an import, Cancel stops it first
+  const close = () => {
+    if (!importing) { onClose(imported); return; }
+    // During an import, Cancel stops it first; a native close (Chrome's second Escape) is undone so the run stays visible.
+    const dialog = body.current?.closest('dialog');
+    if (dialog && !dialog.open) dialog.showModal();
+  };
 
   function downloadFailed() {
     if (!file || !outcome) return;
@@ -180,7 +186,7 @@ function Wizard({ modelCode, entity, onClose }: { modelCode: string; entity: Ent
 
   return (
     <Dialog open wide onClose={close} title="Import members" footer={footer}>
-      <div className="flex flex-col gap-3"
+      <div ref={body} className="flex flex-col gap-3"
         onDragOver={(e) => { if (step === 'file') e.preventDefault(); }}
         onDrop={(e) => { if (step !== 'file') return; e.preventDefault(); void pick(e.dataTransfer.files[0]); }}>
         <StageStrip label="Import steps" stages={STAGES} current={step} done={STAGES.slice(0, stageIndex).map((s) => s.id)}

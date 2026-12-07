@@ -164,6 +164,24 @@ describe('ImportWizard', () => {
     expect(calls('importMembers')).toHaveLength(1);
   });
 
+  it('re-opens when the browser closes the dialog during an import', async () => {
+    let release!: (v: Result<ImportResult>) => void;
+    server(createAll, () => new Promise((r) => { release = r; }));
+    const { onImported } = open(customer());
+    await upload(manyRows(2));
+    next(); next();
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 2 rows' }));
+    await screen.findByText('Importing 0 of 2…');
+    const dialog = screen.getByRole('dialog') as HTMLDialogElement;
+    dialog.close(); // native close, e.g. Chrome's second Escape
+    fireEvent(dialog, new Event('close'));
+    expect(dialog).toHaveAttribute('open');
+    release(okAll()(calls('importMembers')[0].rows as ImportCommitRow[]));
+    expect(await screen.findByText('2 created · 0 updated · 0 submitted for approval · 0 failed')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onImported).toHaveBeenCalledTimes(1);
+  });
+
   it('blocks Next while the mapping has errors', async () => {
     const { container } = open(customer());
     await upload('Code,Name\nC1,A\n');
