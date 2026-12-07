@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { getGridApi } from 'ag-grid-community';
 import { axe } from 'vitest-axe';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -307,6 +307,25 @@ describe('MemberList', () => {
       rerender(<MemberList {...props} entityCode="Customer" />);
       await screen.findByText('C1');
       expect(screen.queryByText(/rows? changed/)).toBeNull();
+    });
+
+    it('a save still running when its edits are dropped does not write into the new page', async () => {
+      let answer!: (v: unknown) => void;
+      serve({ updateMembers: () => new Promise((r) => { answer = r; }) });
+      const props = { catalog: catalogFixture(), modelCode: 'crm', entityCode: 'Customer' };
+      const { rerender } = render(<MemberList {...props} discardToken={0} />);
+      await screen.findByText('C1', {}, { timeout: 5000 });
+      await editCell('C1', 'segment', 'ENT');
+      fireEvent.click(screen.getByRole('button', { name: 'Save all' }));
+      await waitFor(() => expect(updateCalls()).toHaveLength(1));
+      rerender(<MemberList {...props} discardToken={1} />);
+      await waitFor(() => expect(screen.queryByText(/rows? changed/)).toBeNull());
+      await act(async () => answer({ ok: true, value: [
+        { code: 'C1', ok: true, member: memberFixture('C1', { version: 2 }, { segment: 'ENT' }) },
+        { code: 'C2', ok: false, errors: [{ field: 'revenue', code: 'type', message: 'Expected a number' }] },
+      ] }));
+      expect(cell('C1', 'segment')).toHaveTextContent('SMB');
+      expect(screen.queryByRole('alert')).toBeNull();
     });
 
     it('a new discardToken drops the edits', async () => {

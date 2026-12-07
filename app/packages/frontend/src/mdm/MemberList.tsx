@@ -103,6 +103,9 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
   if (editsFor !== entityKey || discardedAt !== discardToken) {
     setEditsFor(entityKey); setDiscardedAt(discardToken); setEdits({}); setRowErrors({}); setSaveError(null); setSkipped(0);
   }
+  // A save answers for the edits it started from; once those are dropped, its results must not land on the new page.
+  const editScope = useRef(entityKey + discardToken);
+  useEffect(() => { editScope.current = entityKey + discardToken; }, [entityKey, discardToken]);
   // A row reverted to its original values has nothing left to save, so its errors go too.
   const orphanErrors = Object.keys(rowErrors).filter((c) => !(c in edits));
   if (orphanErrors.length) setRowErrors(omit(rowErrors, orphanErrors));
@@ -147,6 +150,7 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
 
   async function saveAll() {
     setSaving(true); setSaveError(null); setSkipped(0);
+    const scope = editScope.current;
     const rows = Object.entries(edits).map(([code, e]): BatchRowInput => ({
       // the edit's base version, not the row's: a save elsewhere in between must surface as a conflict
       code, expectedVersion: e.baseVersion,
@@ -155,6 +159,7 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
     try {
       for (const part of chunk(rows, BATCH)) {
         const res = await mdm('updateMembers', { modelCode, entityCode, rows: part });
+        if (editScope.current !== scope) return;
         if (!res.ok) { setSaveError(`Changes could not be saved: ${res.errors.map((x) => x.message).join(' ')}`); return; }
         const saved = new Map(res.value.flatMap((r) => (r.ok ? [[r.code, r.member] as const] : [])));
         setPage((p) => p && { ...p, rows: p.rows.map((r) => saved.get(r.code) ?? r) });
@@ -162,7 +167,7 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
         setRowErrors((cur) => ({ ...omit(cur, saved.keys()), ...Object.fromEntries(res.value.flatMap((r) => (r.ok ? [] : [[r.code, r.errors]]))) }));
       }
     } catch (e) {
-      setSaveError(`Changes could not be saved: ${message(e)}`);
+      if (editScope.current === scope) setSaveError(`Changes could not be saved: ${message(e)}`);
     } finally {
       setSaving(false);
     }
