@@ -7,7 +7,7 @@ const attr = (x: Partial<AttributeDto> & Pick<AttributeDto, 'code' | 'dataType'>
 
 const entity = (x: Partial<EntityDto> & Pick<EntityDto, 'code'>): EntityDto => ({
   name: x.code, description: null, isReference: false, editMode: 'direct', scopeAttrs: [null, null, null],
-  attributes: [], canAdmin: true, canWrite: true, owners: [], ...x,
+  attributes: [], canAdmin: true, canWrite: true, canSubmit: false, canApprove: false, owners: [], ...x,
 });
 
 /** Test catalog: model crm with Region (reference) and Customer. */

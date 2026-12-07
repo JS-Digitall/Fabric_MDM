@@ -245,7 +245,7 @@ udf.func('getMemberHistory', async (input: In<'getMemberHistory'>, ctx: SqlConte
   return r.recordset.map((h: { version: number; status: MemberStatus; name: string | null; values: string; changedBy: string; changedAt: Date; channel: HistoryEntry['channel'] }) => ({
     version: h.version, status: h.status, name: h.name,
     values: Object.fromEntries(Object.entries(JSON.parse(h.values) as Record<string, MemberValue>).filter(([k]) => readable.has(k))),
-    changedBy: h.changedBy, changedAt: h.changedAt.toISOString(), channel: h.channel, masked,
+    changedBy: h.changedBy, changedAt: h.changedAt.toISOString(), channel: h.channel, masked, changeRequestId: null, approvedBy: null,
   }));
 }, []);
 

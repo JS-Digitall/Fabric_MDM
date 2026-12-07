@@ -71,6 +71,8 @@ async function entityDto(db: sql.ConnectionPool, meta: EntityMeta, caller: Calle
     attributes: withAccess(meta, caller, await loadRules(db, modelCode, code)),
     canAdmin: scopeFor(caller, modelCode, code, 'admin', scopeAttrs) !== null,
     canWrite: scopeFor(caller, modelCode, code, 'write', scopeAttrs) !== null,
+    canSubmit: scopeFor(caller, modelCode, code, 'submit', scopeAttrs) !== null,
+    canApprove: scopeFor(caller, modelCode, code, 'approve', scopeAttrs) !== null,
     owners: meta.owners,
   };
 }

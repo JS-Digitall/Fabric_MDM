@@ -4,7 +4,7 @@ import type { AttributeDto, DataType, EntityDto, ScopeAttrs } from '@rayfin-app/
 import type { AttributeRule } from './authz.js';
 import { SYSTEM_FIELDS, type FieldDef } from '../query.js';
 
-export interface EntityMeta extends Omit<EntityDto, 'canAdmin' | 'canWrite'> {
+export interface EntityMeta extends Omit<EntityDto, 'canAdmin' | 'canWrite' | 'canSubmit' | 'canApprove'> {
   id: string;
   modelCode: string;
   /** System fields followed by attributes in display order. */
