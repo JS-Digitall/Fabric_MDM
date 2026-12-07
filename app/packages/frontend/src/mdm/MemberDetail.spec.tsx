@@ -163,10 +163,11 @@ describe('MemberDetail', () => {
     expect(screen.getByRole('img', { name: 'hidden — no access' })).toHaveTextContent('••••••');
     expect(screen.queryByRole('textbox', { name: 'Revenue' })).toBeNull();
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Renamed' } });
+    fireEvent.change(screen.getByLabelText('Founded'), { target: { value: '2020-01-02' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(mdmMock).toHaveBeenCalledWith('updateMember', expect.objectContaining({ name: 'Renamed' })));
     const sent = mdmMock.mock.calls.find((c) => c[0] === 'updateMember')![1] as { values: Record<string, unknown> };
-    expect(Object.keys(sent.values).sort()).toEqual(['founded', 'region']);
+    expect(sent.values).toEqual({ founded: '2020-01-02' }); // only changed, writable fields
     expect(await axe(container)).toHaveNoViolations();
   });
 

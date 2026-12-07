@@ -32,6 +32,10 @@ export function useAction() {
   };
 }
 
-/** Values the caller may write: masked and read-only fields are left out, so the server keeps what it stores. */
-export const writableValues = (values: Record<string, MemberValue>, attrs: AttributeDto[], masked: string[]) =>
-  Object.fromEntries(Object.entries(values).filter(([k]) => !masked.includes(k) && attrs.find((a) => a.code === k)?.access === 'write'));
+/**
+ * Values the caller may write: masked and read-only fields are left out, so the server keeps what it stores.
+ * With `loaded` (an update), only fields that differ from it are sent.
+ */
+export const writableValues = (values: Record<string, MemberValue>, attrs: AttributeDto[], masked: string[], loaded?: Record<string, MemberValue>) =>
+  Object.fromEntries(Object.entries(values).filter(([k, v]) => !masked.includes(k) && attrs.find((a) => a.code === k)?.access === 'write'
+    && (!loaded || JSON.stringify(loaded[k] ?? null) !== JSON.stringify(v ?? null))));

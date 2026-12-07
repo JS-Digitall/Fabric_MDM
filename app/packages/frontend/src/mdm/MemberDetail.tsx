@@ -111,7 +111,7 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, showBack = 
   function save(ev: FormEvent) {
     ev.preventDefault();
     if (readOnly) return; // Enter in a lone text field submits even with no Save button
-    const common = { modelCode, entityCode, name: form.name.trim() === '' ? null : form.name.trim(), values: writableValues(form.values, attrs, member?.masked ?? []), channel: 'ui' as const };
+    const common = { modelCode, entityCode, name: form.name.trim() === '' ? null : form.name.trim(), values: writableValues(form.values, attrs, member?.masked ?? [], member?.values), channel: 'ui' as const };
     if (!member) {
       void run(() => mdm('createMember', { ...common, code: form.code.trim() }), (m) => {
         onCreated?.(m);
