@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { axe } from 'vitest-axe';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FieldRule, Role } from '@rayfin-app/shared';
@@ -47,5 +47,16 @@ describe('FieldAccessTab', () => {
     expect(mdmMock).toHaveBeenCalledWith('updateAttribute', { modelCode: 'crm', entityCode: 'Customer', code: 'revenue', isSensitive: true });
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
     expect(mdmMock.mock.calls.filter(([n]) => n === 'getFieldAccess')).toHaveLength(2);
+  });
+
+  it('shows scope attributes with their fixed role defaults, and no access for a field without rules', async () => {
+    mdmMock.mockImplementation((async (name: string) => (name === 'getFieldAccess' ? rules.filter((r) => r.attributeCode !== 'founded') : null)) as never);
+    render(<FieldAccessTab modelCode="crm" entity={customer()} onChanged={vi.fn()} />);
+    await screen.findByLabelText('Revenue, Read-only');
+    const cells = (field: string) => within(screen.getAllByRole('row').find((r) => within(r).queryAllByRole('cell')[0]?.textContent === field)!)
+      .getAllByRole('cell').slice(2).map((c) => c.textContent);
+    expect(screen.queryByLabelText('region, Steward')).toBeNull();
+    expect(cells('region')).toEqual(['Default (Write)', 'Default (Write)', 'Default (Read)', 'Default (Read)', 'Default (Read)']);
+    expect(cells('Founded')).not.toContain('Read');
   });
 });

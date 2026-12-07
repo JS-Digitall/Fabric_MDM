@@ -69,8 +69,10 @@ export function FieldAccessTab({ modelCode, entity, onChanged }: { modelCode: st
               onChange={(e) => setSensitive(a.code, e.target.checked)} />
           ),
           ...Object.fromEntries(ROLES.map((role) => {
+            // Scope attributes take no overrides: readable by every role, writable by the write roles.
+            if (isScope(a.code)) return [role, <span className="text-muted-foreground">{`Default (${CAN_WRITE.includes(role) ? 'Write' : 'Read'})`}</span>];
             const rule = rules.find((r) => r.attributeCode === a.code && r.role === role);
-            if (!rule) return [role, <span className="text-muted-foreground">Read</span>]; // scope attributes stay readable
+            if (!rule) return [role, <span className="text-muted-foreground">—</span>]; // not loaded yet (e.g. a field added since)
             return [role, (
               <select aria-label={`${a.name}, ${ROLE_LABEL[role]}`} className={cn(controlClass, 'w-32', rule.isDefault && 'text-muted-foreground')}
                 value={rule.isDefault ? '' : rule.access} onChange={(e) => setAccess(a.code, role, (e.target.value || null) as FieldAccess | null)}>
