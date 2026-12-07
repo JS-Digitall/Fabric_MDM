@@ -214,7 +214,7 @@ describe('MemberDetail', () => {
       mdmMock.mockImplementation((async (name: string) => name in answers ? answers[name]
         : name === 'getMember' ? member : name === 'getMemberHistory' ? history : name === 'getChangeRequest' ? null : { rows: [], nextCursor: null }) as never);
     }
-    const restoreButtons = () => within(screen.getByRole('region', { name: 'Revisions' })).queryAllByRole('button', { name: /^Restore version \d+$/ });
+    const restoreButtons = () => within(screen.getByRole('region', { name: 'Revisions' })).queryAllByRole('button', { name: /^Restore this version \(\d+\)$/ });
     const rowOf = (version: number) => within(screen.getByRole('region', { name: 'Revisions' })).getAllByRole('row')
       .find((r) => within(r).queryAllByRole('cell')[0]?.textContent === String(version))!;
 
@@ -223,9 +223,9 @@ describe('MemberDetail', () => {
       const { container } = renderDetail();
       await screen.findByRole('region', { name: 'Revisions' });
       await waitFor(() => expect(restoreButtons()).toHaveLength(2));
-      expect(within(rowOf(3)).queryByRole('button', { name: /^Restore version/ })).toBeNull();
-      expect(within(rowOf(1)).getByRole('button', { name: 'Restore version 1' })).toHaveTextContent('Restore this version');
-      expect(within(rowOf(2)).getByRole('button', { name: 'Restore version 2' })).toBeVisible();
+      expect(within(rowOf(3)).queryByRole('button', { name: /^Restore this version/ })).toBeNull();
+      expect(within(rowOf(1)).getByRole('button', { name: 'Restore this version (1)' })).toHaveTextContent('Restore this version');
+      expect(within(rowOf(2)).getByRole('button', { name: 'Restore this version (2)' })).toBeVisible();
       expect(await axe(container)).toHaveNoViolations();
     });
 
@@ -252,7 +252,7 @@ describe('MemberDetail', () => {
       serveHistory(current());
       const { container } = renderDetail();
       await screen.findByRole('region', { name: 'Revisions' });
-      fireEvent.click(within(rowOf(1)).getByRole('button', { name: /^Restore version \d+$/ }));
+      fireEvent.click(within(rowOf(1)).getByRole('button', { name: /^Restore this version \(\d+\)$/ }));
       const preview = screen.getByRole('group', { name: 'Restore version 1?' });
       expect(within(preview).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Segment: Enterprise → SMB']);
       expect(preview).not.toHaveTextContent('Revenue');
@@ -265,7 +265,7 @@ describe('MemberDetail', () => {
         ? [history[0], entry(2, { region: 'EMEA', segment: 'Enterprise', founded: '2020-01-02' })] : { rows: [], nextCursor: null }) as never);
       renderDetail();
       await screen.findByRole('region', { name: 'Revisions' });
-      fireEvent.click(within(rowOf(2)).getByRole('button', { name: /^Restore version \d+$/ }));
+      fireEvent.click(within(rowOf(2)).getByRole('button', { name: /^Restore this version \(\d+\)$/ }));
       const preview = screen.getByRole('group', { name: 'Restore version 2?' });
       expect(preview).toHaveTextContent('Nothing to change');
       expect(within(preview).queryByRole('button', { name: 'Restore' })).toBeNull();
@@ -276,7 +276,7 @@ describe('MemberDetail', () => {
       serveHistory(current(), { rollbackMember: { ok: true, value: { applied: restored } } });
       renderDetail();
       await screen.findByRole('region', { name: 'Revisions' });
-      fireEvent.click(within(rowOf(1)).getByRole('button', { name: /^Restore version \d+$/ }));
+      fireEvent.click(within(rowOf(1)).getByRole('button', { name: /^Restore this version \(\d+\)$/ }));
       fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
       await waitFor(() => expect(mdmMock).toHaveBeenCalledWith('rollbackMember', expect.objectContaining({
         modelCode: 'crm', entityCode: 'Customer', code: 'C1', toVersion: 1, expectedVersion: 3,
@@ -284,13 +284,48 @@ describe('MemberDetail', () => {
       expect(await screen.findByText('Restored version 1')).toBeInTheDocument();
       await waitFor(() => expect(mdmMock.mock.calls.filter((c) => c[0] === 'getMemberHistory')).toHaveLength(2));
       expect(screen.getByLabelText('Segment')).toHaveValue('SMB');
+      expect(screen.getByRole('heading', { name: 'Revisions' })).toHaveFocus();
+    });
+
+    it('clears a failed restore’s errors when the preview is cancelled', async () => {
+      serveHistory(current(), { rollbackMember: { ok: false, errors: [{ field: 'segment', code: 'forbiddenField', message: 'You cannot change Segment' }] } });
+      renderDetail();
+      fireEvent.click(await screen.findByRole('button', { name: 'Restore this version (1)' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+      expect(await screen.findAllByText('You cannot change Segment')).not.toHaveLength(0); // in the preview and on the field
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(screen.queryByText('You cannot change Segment')).toBeNull();
+      expect(screen.getByLabelText('Segment')).not.toHaveAttribute('aria-invalid', 'true');
+      expect(screen.getByLabelText('Segment')).not.toHaveAccessibleDescription('You cannot change Segment');
+    });
+
+    it('marks a field the caller can’t change and offers no confirm', async () => {
+      const catalog = catalogFixture();
+      catalog.models[0].entities[1].attributes.find((a) => a.code === 'segment')!.access = 'read';
+      serveHistory(current());
+      render(<MemberDetail catalog={catalog} modelCode="crm" entityCode="Customer" code="C1" />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Restore this version (1)' }));
+      const preview = screen.getByRole('group', { name: 'Restore version 1?' });
+      expect(within(preview).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Segment: Enterprise → SMB (you can\'t change this)']);
+      expect(preview).toHaveTextContent('it would change a field you can\'t change');
+      expect(within(preview).queryByRole('button', { name: 'Restore' })).toBeNull();
+    });
+
+    it('ignores Escape while the restore runs', async () => {
+      serveHistory(current(), { rollbackMember: new Promise(() => {}) });
+      renderDetail();
+      fireEvent.click(await screen.findByRole('button', { name: 'Restore this version (1)' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Restore' })).toHaveAttribute('aria-busy', 'true'));
+      fireEvent.keyDown(screen.getByRole('button', { name: 'Cancel' }), { key: 'Escape' });
+      expect(screen.getByRole('group', { name: 'Restore version 1?' })).toBeInTheDocument();
     });
 
     it('shows a failed restore in the preview, and closes it on Reload after a conflict', async () => {
       serveHistory(current(), { rollbackMember: { ok: false, errors: [{ field: 'segment', code: 'forbiddenField', message: 'You cannot change Segment' }] } });
       renderDetail();
       await screen.findByRole('region', { name: 'Revisions' });
-      fireEvent.click(screen.getByRole('button', { name: 'Restore version 1' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Restore this version (1)' }));
       fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
       const preview = screen.getByRole('group', { name: 'Restore version 1?' });
       expect(await within(preview).findByText('You cannot change Segment')).toBeVisible();
@@ -309,14 +344,14 @@ describe('MemberDetail', () => {
       renderDetail();
       fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
       expect(await screen.findByText('Earlier save failed')).toBeVisible();
-      fireEvent.click(screen.getByRole('button', { name: 'Restore version 1' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Restore this version (1)' }));
       expect(within(screen.getByRole('group', { name: 'Restore version 1?' })).queryByText('Earlier save failed')).toBeNull();
     });
 
     it('holds the confirm while the form has unsaved edits', async () => {
       serveHistory(current());
       renderDetail();
-      fireEvent.click(await screen.findByRole('button', { name: 'Restore version 1' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Restore this version (1)' }));
       const confirm = within(screen.getByRole('group', { name: 'Restore version 1?' })).getByRole('button', { name: 'Restore' });
       expect(confirm).toBeEnabled();
       fireEvent.change(screen.getByLabelText('Segment'), { target: { value: 'Edited' } });
@@ -328,12 +363,12 @@ describe('MemberDetail', () => {
     it('returns focus to the entry’s Restore button on Cancel and Escape', async () => {
       serveHistory(current());
       renderDetail();
-      fireEvent.click(await screen.findByRole('button', { name: 'Restore version 1' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Restore this version (1)' }));
       fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-      expect(screen.getByRole('button', { name: 'Restore version 1' })).toHaveFocus();
-      fireEvent.click(screen.getByRole('button', { name: 'Restore version 2' }));
+      expect(screen.getByRole('button', { name: 'Restore this version (1)' })).toHaveFocus();
+      fireEvent.click(screen.getByRole('button', { name: 'Restore this version (2)' }));
       fireEvent.keyDown(screen.getByRole('button', { name: 'Cancel' }), { key: 'Escape' });
-      expect(screen.getByRole('button', { name: 'Restore version 2' })).toHaveFocus();
+      expect(screen.getByRole('button', { name: 'Restore this version (2)' })).toHaveFocus();
     });
 
     it('on an approval entity submits the rollback for approval', async () => {
@@ -342,7 +377,7 @@ describe('MemberDetail', () => {
       serveHistory(current(), { rollbackMember: { ok: true, value: { request: requestFixture('r9', { code: 'C1', channel: 'rollback', restoredFrom: 1 }) } } });
       render(<MemberDetail catalog={catalog} modelCode="crm" entityCode="Customer" code="C1" />);
       await screen.findByRole('region', { name: 'Revisions' });
-      fireEvent.click(within(rowOf(1)).getByRole('button', { name: /^Restore version \d+$/ }));
+      fireEvent.click(within(rowOf(1)).getByRole('button', { name: /^Restore this version \(\d+\)$/ }));
       fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
       expect(await screen.findByText('Submitted for approval')).toBeVisible();
       expect(screen.getByRole('link', { name: 'Open request' })).toHaveAttribute('href', '#/requests/r/r9');

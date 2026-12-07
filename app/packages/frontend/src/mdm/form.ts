@@ -27,6 +27,8 @@ export function useAction() {
     busy,
     run,
     errors,
+    /** Drop the errors of a finished run, e.g. when the place that showed them closes. */
+    clear: () => setErrors([]),
     fieldError: (f: string) => errors.find((e) => e.field === f)?.message,
     /** Errors not owned by one of `fields`. */
     otherErrors: (fields: string[]) => errors.filter((e) => !e.field || !fields.includes(e.field)),
