@@ -89,8 +89,10 @@ export function fieldPolicy(
   for (const a of assignments) {
     const g = groupOf(a, meta.scopeAttrs);
     for (const att of meta.attributes) {
-      const access = override.get(`${att.code.toLowerCase()}|${a.role}`) ?? defaultAccess(a.role, att.isSensitive);
-      if (access !== 'none' || scopeCodes.has(att.code.toLowerCase())) read.get(att.code)!.push(g);
+      const isScope = scopeCodes.has(att.code.toLowerCase());
+      // Overrides left on an attribute that later became a scope dimension are invisible in the UI: ignore them.
+      const access = (isScope ? undefined : override.get(`${att.code.toLowerCase()}|${a.role}`)) ?? defaultAccess(a.role, att.isSensitive);
+      if (access !== 'none' || isScope) read.get(att.code)!.push(g);
       if (access === 'write' && GRANTS.write.has(a.role)) write.get(att.code)!.push(g);
     }
   }

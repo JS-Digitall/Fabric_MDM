@@ -85,6 +85,10 @@ describe('fieldPolicy', () => {
     expect(p.readEverywhere.has('salary')).toBe(false);
     expect(p.readEverywhere.has('region')).toBe(true);
   });
+  test('a stale override on a scope attribute is ignored (role default applies)', () => {
+    const p = fieldPolicy(caller(a({ role: 'steward' })), meta, [{ attributeCode: 'region', role: 'steward', access: 'read' }]);
+    expect(bestAccess(p, 'region')).toBe('write');
+  });
 });
 
 describe('writableIn', () => {
