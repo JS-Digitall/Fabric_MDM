@@ -83,6 +83,16 @@ describe('submit', () => {
     expect(errorsOf(again)).toEqual(['code:duplicate']);
     expect(!again.ok && again.errors[0].message).toBe('A member with this code is already requested');
     expect(await admin.functions.getMember.invoke({ input: key('N1') })).toBeNull();
+    // Only the given fields are stored; defaults (segment) come back on replay.
+    const stored = await (await sqlAdmin()).request().input('m', m)
+      .query<{ proposed: string }>(`SELECT proposed FROM mdm.ChangeRequest WHERE modelCode = @m AND memberCode = 'N1' AND state = 'pending'`);
+    expect(JSON.parse(stored.recordset[0].proposed)).toEqual({ name: 'New', values: { region: 'EMEA' } });
+  });
+
+  test('a create without a code and an edit without baseVersion are field errors', async () => {
+    expect(errorsOf(await submit(requestor, { kind: 'create', values: { region: 'EMEA' } } as never))).toEqual(['code:invalid']);
+    expect(errorsOf(await submit(requestor, { code: 'E4', kind: 'update', values: { segment: 'X' } }))).toEqual(['baseVersion:invalid']);
+    expect(errorsOf(await submit(requestor, { code: 'E4', kind: 'status', baseVersion: 1.5, status: 'active' }))).toEqual(['baseVersion:invalid']);
   });
 
   test('status request, and an invalid transition', async () => {

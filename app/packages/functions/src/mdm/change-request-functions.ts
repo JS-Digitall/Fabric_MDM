@@ -20,22 +20,23 @@ const udf = new UserDataFunctions();
 const KINDS = new Set<unknown>(['create', 'update', 'status']);
 
 /** The direct-save checks without the member write; returns what the request stores. */
-async function propose(tx: sql.Transaction, c: Ctx, kind: ChangeKind, code: string, baseVersion: number, given: ProposedChange): Promise<Proposal> {
+async function propose(tx: sql.Transaction, c: Ctx, kind: ChangeKind, code: unknown, baseVersion: unknown, given: ProposedChange): Promise<Proposal> {
+  // Only the fields the requester gave; validated values are canonical (reference codes as stored). Replay re-adds defaults.
+  const givenValues = (from: Record<string, unknown>) => Object.fromEntries(Object.keys(given.values ?? {}).map((k) => [k, from[k] as MemberValue]));
   if (kind === 'create') {
     const checked = await checkCreate(tx, c, { code, name: given.name, values: given.values }, true);
     return {
-      kind, code: checked.code, proposed: { name: checked.name, values: checked.values as Record<string, MemberValue> },
+      kind, code: checked.code, proposed: { name: checked.name, values: givenValues(checked.values) },
       baseVersion: null, scope: checked.rowScope, currentScope: null,
     };
   }
-  const values = given.values ?? {};
+  if (!Number.isInteger(baseVersion)) throw new Refusal([fe('baseVersion', 'invalid', 'The member version this change is based on is required')]);
   const checked = kind === 'status'
-    ? await checkUpdate(tx, c, code, baseVersion, {}, statusChange(given.status), true)
-    : await checkUpdate(tx, c, code, baseVersion, values, editMember(given), true);
-  // Only the fields the requester gave, with canonical reference codes.
+    ? await checkUpdate(tx, c, String(code), baseVersion as number, {}, statusChange(given.status), true)
+    : await checkUpdate(tx, c, String(code), baseVersion as number, given.values ?? {}, editMember(given), true);
   const proposed: ProposedChange = kind === 'status' ? { status: checked.next.status } : {
     ...(given.name !== undefined && { name: checked.next.name }),
-    ...(given.values !== undefined && { values: Object.fromEntries(Object.keys(values).map((k) => [k, checked.next.values[k] as MemberValue])) }),
+    ...(given.values !== undefined && { values: givenValues(checked.next.values) }),
   };
   return {
     kind, code: checked.stored.code, proposed, baseVersion: checked.stored.version,
@@ -45,7 +46,7 @@ async function propose(tx: sql.Transaction, c: Ctx, kind: ChangeKind, code: stri
 
 /** Check and insert in one transaction; UPDLOCK in checkUpdate plus UX_ChangeRequest_open make racing submits deterministic. */
 async function submitOne(
-  c: Ctx, kind: ChangeKind, code: string, baseVersion: number, given: ProposedChange, channel: Channel, batchId: string | null,
+  c: Ctx, kind: ChangeKind, code: unknown, baseVersion: unknown, given: ProposedChange, channel: Channel, batchId: string | null,
 ): Promise<Result<ChangeRequestSummary>> {
   return inTx(c.db, async (tx) => {
     const p = await propose(tx, c, kind, code, baseVersion, given);
@@ -96,7 +97,7 @@ udf.func('submitChangeRequest', async (input: In<'submitChangeRequest'>, ctx: Sq
   if ('ok' in c) return c;
   if (!KINDS.has(input.kind)) return fail([fe('kind', 'invalid', 'Use create, update or status')]);
   const { name, values, status } = input;
-  return submitOne(c, input.kind, String(input.code), Number(input.baseVersion), { name, values, status }, input.channel === 'ui' ? 'ui' : 'api', null);
+  return submitOne(c, input.kind, input.code, input.baseVersion, { name, values, status }, input.channel === 'ui' ? 'ui' : 'api', null);
 }, []);
 
 udf.func('submitChangeRequests', async (input: In<'submitChangeRequests'>, ctx: SqlContext): Promise<Result<BatchSubmitResult[]>> => {
