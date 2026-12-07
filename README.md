@@ -4,7 +4,7 @@
 
 <br>
 
-![Status](https://img.shields.io/badge/status-phase%203%20of%206-11706a)
+![Status](https://img.shields.io/badge/status-phase%204a%20of%206-11706a)
 ![Node](https://img.shields.io/badge/node-%E2%89%A5%2022.13-339933)
 ![Runs on](https://img.shields.io/badge/runs%20on-Rayfin%20%2F%20Fabric%20Apps%20(preview)-5f6670)
 
@@ -23,7 +23,7 @@ Administrators design models, entities and attributes at runtime, in the app. St
 
 ## Status
 
-Phases 0 to 3 are done. They run locally on **rayfin-local** and **SQL Server**. Nothing is deployed to Fabric yet; that is phase 5.
+Phases 0 to 3 and 4a (import and export) are done. They run locally on **rayfin-local** and **SQL Server**. Nothing is deployed to Fabric yet; that is phase 5.
 
 | Phase | Scope | Done |
 |---|---|---|
@@ -31,7 +31,7 @@ Phases 0 to 3 are done. They run locally on **rayfin-local** and **SQL Server**.
 | 1. Metadata and members | Designer for models, entities and attributes; members with lifecycle, search and history | ✅ |
 | 2. Security | Roles, entity, attribute and row scope, sensitive fields, audit log | ✅ |
 | 3. Stewardship | Grid bulk edit, change requests with approval, history and rollback | ✅ |
-| 4. Data in and out | Import wizard, export, duplicate rules, documented API | |
+| 4. Data in and out | Import wizard, export (4a, done); duplicate rules (4b, next), documented API | 4a ✅ |
 | 5. Fabric dev workspace | First real deploy, publication to the Lakehouse, separate environments | |
 | 6. Operations and open-source readiness | Retention, monitoring, configuration sync, docs, licence, sample config | |
 
@@ -142,6 +142,15 @@ Every save writes a new version. The *Revisions* list shows who changed what, wh
 
 <img src="docs/images/member-history.png" alt="Member C1001 in the detail pane: version 5 rolled back to version 3, and the preview for restoring version 4 listing name, segment and credit limit changes" width="100%">
 
+### Import and export
+**Import** on the entity toolbar loads members from Excel (`.xlsx`, first sheet) or CSV.
+
+- Columns are mapped to attributes by code or name; you can change the mapping. A preview is checked by the server with the same rules as a normal save.
+- Failed rows are skipped. Download them as a CSV with an *Error* column, fix them and import again. Blank cells never clear a value, and status is not imported.
+- On an approval entity every row becomes a change request, all in one inbox batch, at most 500 rows per file. Direct entities take up to 10,000 rows.
+- **Export** writes the current filter and sort to CSV or Excel, with a *Version* column. On import, a row edited since the export fails with a conflict instead of overwriting.
+- CSV must be UTF-8 (in Excel: *CSV UTF-8*) and use a dot for decimals. Imports show in history under the channel `import`.
+
 ### Security
 - Five roles: administrator, steward, requestor, approver and reader (`readonly`).
 - Grants per model or entity, limited by row scope.
@@ -177,7 +186,6 @@ The full design is in [docs/superpowers/specs/2026-12-06-fabric-mdm-design.md](d
 <summary><b>Known limits</b></summary>
 
 - Local only until phase 5. It runs on rayfin-local and SQL Server and has not been deployed to Fabric.
-- No import or export yet (phase 4).
 - No attachments on change requests (phase 5).
 - No notifications. Approvers check their inbox.
 - One approval step per request.
