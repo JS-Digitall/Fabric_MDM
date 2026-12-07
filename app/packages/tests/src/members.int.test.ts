@@ -242,7 +242,26 @@ describe('updateMembers', () => {
     await admin.functions.createEntity.invoke({ input: { modelCode: m, code: 'Supplier', name: 'Supplier', isReference: false } });
     await (await sqlAdmin()).request().input('m', m).query(
       `UPDATE e SET editMode = 'approval' FROM mdm.Entity e JOIN mdm.Model mo ON mo.id = e.modelId WHERE mo.code = @m AND e.code = 'Supplier'`);
-    expect(errorsOf(await batch(admin, [{ code: 'S1', expectedVersion: 1, values: {} }], 'Supplier'))).toEqual(['null:notSupported']);
+    const sk = { modelCode: m, entityCode: 'Supplier', code: 'S1' };
+    expect(errorsOf(await admin.functions.createMember.invoke({ input: { ...sk, values: {} } }))).toEqual(['null:approvalRequired']);
+    expect(errorsOf(await admin.functions.updateMember.invoke({ input: { ...sk, expectedVersion: 1, values: {} } }))).toEqual(['null:approvalRequired']);
+    expect(errorsOf(await batch(admin, [{ code: 'S1', expectedVersion: 1, values: {} }], 'Supplier'))).toEqual(['null:approvalRequired']);
+    expect(errorsOf(await admin.functions.setMemberStatus.invoke({ input: { ...sk, expectedVersion: 1, status: 'active' } }))).toEqual(['null:approvalRequired']);
+  });
+
+  test('an open change request marks the member pending', async () => {
+    const db = await sqlAdmin();
+    await db.request().query(`INSERT INTO [${m}].[Supplier] (code) VALUES ('E1')`);
+    const id = (await db.request().input('m', m).query<{ id: string }>(
+      `INSERT INTO mdm.ChangeRequest (modelCode, entityCode, memberCode, kind, proposed, baseVersion, requestedBy)
+       OUTPUT INSERTED.id VALUES (@m, 'Supplier', 'E1', 'update', '{}', 1, 'steward.emea@example.com')`)).recordset[0].id;
+    const sk = { modelCode: m, entityCode: 'Supplier', code: 'E1' };
+    expect((await reader.functions.getMember.invoke({ input: sk }))?.pending).toEqual({ requestId: null, mine: false });
+    const page = await reader.functions.queryMembers.invoke({ input: { modelCode: m, entityCode: 'Supplier', filters: [], orderBy: [], pageSize: 500 } });
+    expect(page.rows.map((r) => r.pending)).toEqual([{ requestId: null, mine: false }]);
+    expect((await steward.functions.getMember.invoke({ input: sk }))?.pending).toEqual({ requestId: id, mine: true });
+    // Direct entities never carry the key.
+    expect(await steward.functions.getMember.invoke({ input: key('B1') })).not.toHaveProperty('pending');
   });
 
   test('reader is rejected', async () => {

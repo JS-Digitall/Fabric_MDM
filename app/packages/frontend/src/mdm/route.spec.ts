@@ -12,6 +12,10 @@ describe('route', () => {
     { view: 'security', model: null, entity: null },
     { view: 'security', model: 'crm', entity: null },
     { view: 'security', model: 'crm', entity: 'Customer' },
+    { view: 'newMember', model: 'crm', entity: 'Customer', request: 'r-1' },
+    { view: 'requests', tab: 'toDecide' },
+    { view: 'requests', tab: 'mine' },
+    { view: 'request', id: '6f1c/2' },
   ];
   it.each(routes)('round-trips %o', (r) => {
     expect(parseRoute(formatRoute(r))).toEqual(r);
@@ -22,9 +26,13 @@ describe('route', () => {
     expect(formatRoute({ view: 'security', model: null, entity: null })).toBe('#/security');
     expect(formatRoute({ view: 'security', model: 'crm', entity: null })).toBe('#/security/m/crm');
     expect(formatRoute({ view: 'security', model: 'crm', entity: 'Customer' })).toBe('#/security/m/crm/e/Customer');
+    expect(formatRoute({ view: 'newMember', model: 'crm', entity: 'Customer', request: 'r1' })).toBe('#/m/crm/e/Customer/new/r/r1');
+    expect(formatRoute({ view: 'requests', tab: 'toDecide' })).toBe('#/requests');
+    expect(formatRoute({ view: 'requests', tab: 'mine' })).toBe('#/requests/mine');
+    expect(formatRoute({ view: 'request', id: 'r1' })).toBe('#/requests/r/r1');
   });
   it('unknown hashes go home', () => {
-    for (const h of ['', '#', '#/x/y', '#/m/', '#/m/crm/e/Customer/c/', '#/security/x', '#/security/m/crm/e/']) expect(parseRoute(h)).toEqual({ view: 'home' });
+    for (const h of ['', '#', '#/x/y', '#/m/', '#/m/crm/e/Customer/c/', '#/security/x', '#/security/m/crm/e/', '#/requests/r/', '#/requests/x', '#/m/crm/e/Customer/new/r/']) expect(parseRoute(h)).toEqual({ view: 'home' });
   });
 });
 

@@ -4,13 +4,15 @@ import type { Assignment, CallerRoles, SqlContext } from '../db.js';
 import type { ScopeGroup } from '../query.js';
 import type { EntityMeta } from './catalog.js';
 
-export type AccessOp = 'read' | 'write' | 'admin';
+export type AccessOp = 'read' | 'write' | 'admin' | 'submit' | 'approve';
 
-// Phase 1: requestor/approver only read; the approval workflow arrives in phase 3.
+// write = direct edits; submit = propose a change request (requestors count like stewards for field hints); approve = decide requests.
 const GRANTS: Record<AccessOp, ReadonlySet<Role>> = {
   read: new Set(['administrator', 'steward', 'requestor', 'approver', 'readonly']),
   write: new Set(['administrator', 'steward']),
   admin: new Set(['administrator']),
+  submit: new Set(['administrator', 'steward', 'requestor']),
+  approve: new Set(['administrator', 'approver']),
 };
 
 const same = (a: string | null, b: string) => a === null || a.toLowerCase() === b.toLowerCase();
@@ -74,7 +76,7 @@ export interface FieldPolicy {
 
 export function defaultAccess(role: Role, isSensitive: boolean): FieldAccess {
   if (isSensitive) return 'none';
-  return GRANTS.write.has(role) ? 'write' : 'read';
+  return GRANTS.write.has(role) || GRANTS.submit.has(role) ? 'write' : 'read';
 }
 
 export function fieldPolicy(
@@ -93,7 +95,7 @@ export function fieldPolicy(
       // Overrides left on an attribute that later became a scope dimension are invisible in the UI: ignore them.
       const access = (isScope ? undefined : override.get(`${att.code.toLowerCase()}|${a.role}`)) ?? defaultAccess(a.role, att.isSensitive);
       if (access !== 'none' || isScope) read.get(att.code)!.push(g);
-      if (access === 'write' && GRANTS.write.has(a.role)) write.get(att.code)!.push(g);
+      if (access === 'write' && (GRANTS.write.has(a.role) || GRANTS.submit.has(a.role))) write.get(att.code)!.push(g);
     }
   }
   const readEverywhere = new Set([...read].filter(([, gs]) => assignments.length > 0 && gs.length === assignments.length).map(([k]) => k));

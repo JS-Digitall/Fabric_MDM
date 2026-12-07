@@ -1,4 +1,4 @@
-import type { AttributeDto, CatalogDto, EntityDto, MemberRow, MemberValue } from '@rayfin-app/shared';
+import type { AttributeDto, CatalogDto, ChangeRequestSummary, EntityDto, MemberRow, MemberValue } from '@rayfin-app/shared';
 
 const attr = (x: Partial<AttributeDto> & Pick<AttributeDto, 'code' | 'dataType'>): AttributeDto => ({
   name: x.code, length: null, precision: null, scale: null, mandatory: false, defaultValue: null, displayOrder: 0,
@@ -7,7 +7,7 @@ const attr = (x: Partial<AttributeDto> & Pick<AttributeDto, 'code' | 'dataType'>
 
 const entity = (x: Partial<EntityDto> & Pick<EntityDto, 'code'>): EntityDto => ({
   name: x.code, description: null, isReference: false, editMode: 'direct', scopeAttrs: [null, null, null],
-  attributes: [], canAdmin: true, canWrite: true, owners: [], ...x,
+  attributes: [], canAdmin: true, canWrite: true, canSubmit: false, canApprove: false, owners: [], ...x,
 });
 
 /** Test catalog: model crm with Region (reference) and Customer. */
@@ -45,3 +45,10 @@ export function memberFixture(code: string, x: Partial<MemberRow> = {}, values: 
     values: { region: 'EMEA', revenue: '10.0000', segment: 'SMB', founded: null, ...values },
   };
 }
+
+/** A pending Customer update request by ann@. */
+export const requestFixture = (id: string, x: Partial<ChangeRequestSummary> = {}): ChangeRequestSummary => ({
+  id, modelCode: 'crm', entityCode: 'Customer', code: `C-${id}`, kind: 'update', state: 'pending', revision: 1,
+  requestedBy: 'ann@example.com', requestedAt: '2026-01-02T03:04:05.000Z', updatedAt: '2026-01-02T03:04:05.000Z',
+  decidedBy: null, decidedAt: null, channel: 'ui', batchId: null, stale: false, ...x,
+});

@@ -52,4 +52,16 @@ describe('CatalogDesigner', () => {
     expect(screen.getByRole('button', { name: /create entity/i })).toBeVisible();
     expect(await axe(container)).toHaveNoViolations();
   });
+  it('switches an entity to approval, and shows a refusal', async () => {
+    mdmMock.mockResolvedValueOnce({ ok: true, value: catalogFixture().models[0].entities[1] });
+    const onChanged = vi.fn();
+    render(<CatalogDesigner catalog={catalogFixture()} model="crm" onChanged={onChanged} />);
+    const customer = screen.getByRole('region', { name: /customer/i });
+    fireEvent.click(within(customer).getByRole('checkbox', { name: 'Changes need approval' }));
+    expect(mdmMock).toHaveBeenCalledWith('setEditMode', { modelCode: 'crm', entityCode: 'Customer', editMode: 'approval' });
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    mdmMock.mockResolvedValueOnce({ ok: false, errors: [{ field: null, code: 'invalid', message: '2 change requests are still open' }] });
+    fireEvent.click(within(customer).getByRole('checkbox', { name: 'Changes need approval' }));
+    expect(await within(customer).findByText('2 change requests are still open')).toBeVisible();
+  });
 });

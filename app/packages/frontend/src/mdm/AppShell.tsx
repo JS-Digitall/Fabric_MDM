@@ -6,6 +6,8 @@ import { mdm } from '@/lib/mdm';
 import { CatalogDesigner } from './CatalogDesigner';
 import { EntityWorkspace } from './EntityWorkspace';
 import { MyAccess } from './MyAccess';
+import { RequestDetail } from './requests/RequestDetail';
+import { RequestInbox } from './requests/RequestInbox';
 import { SecurityScreen } from './security/SecurityScreen';
 import { formatRoute, useRoute, type Route } from './route';
 import { appName, logo } from '@/brand';
@@ -32,6 +34,18 @@ export function AppShell() {
   const routeKey = formatRoute(route);
   useEffect(() => { window.scrollTo(0, 0); }, [routeKey]); // each view starts at its top; braces: newer browsers return a Promise
 
+  const [waiting, setWaiting] = useState(0);
+  const [decided, setDecided] = useState(0);
+  const onDecided = useCallback(() => setDecided((n) => n + 1), []); // a decision changes the count without a route change
+  useEffect(() => {
+    let live = true;
+    mdm('listChangeRequests', { view: 'toDecide', pageSize: 1 }).then(
+      (r) => { if (live) setWaiting(r?.total ?? 0); },
+      () => { if (live) setWaiting(0); }, // the count is a hint: a failure shows none rather than breaking the shell
+    );
+    return () => { live = false; };
+  }, [routeKey, decided]);
+
   const catalog = load.state === 'ready' ? load.catalog : null;
   const workspace = route.view === 'entity' || route.view === 'member' || route.view === 'newMember';
   return (
@@ -49,20 +63,20 @@ export function AppShell() {
         </Button>
       </header>
       <div className="flex min-h-0 flex-1">
-        {catalog && <Rail catalog={catalog} route={route} />}
+        {catalog && <Rail catalog={catalog} route={route} waiting={waiting} />}
         <main className={workspace && catalog ? 'flex min-w-0 flex-1 flex-col bg-card' : 'min-w-0 flex-1 overflow-auto p-6'}>
           {load.state === 'loading' && <LoadingState label="Loading catalog…" />}
           {load.state === 'error' && (
             <ErrorState title="The catalog could not load." message={load.message} onRetry={() => { setLoad({ state: 'loading' }); refresh(); }} />
           )}
-          {catalog && <Page catalog={catalog} route={route} onChanged={refresh} />}
+          {catalog && <Page catalog={catalog} route={route} onChanged={refresh} onDecided={onDecided} />}
         </main>
       </div>
     </div>
   );
 }
 
-const routeModel = (r: Route) => (r.view === 'home' || r.view === 'security' ? undefined : r.model);
+const routeModel = (r: Route) => ('model' in r && r.view !== 'security' ? r.model : undefined);
 const routeEntity = (r: Route) => (r.view === 'entity' || r.view === 'member' || r.view === 'newMember' ? r.entity : undefined);
 
 function Breadcrumb({ catalog, route }: { catalog: CatalogDto; route: Route }) {
@@ -85,7 +99,7 @@ function Breadcrumb({ catalog, route }: { catalog: CatalogDto; route: Route }) {
   );
 }
 
-function Page({ catalog, route, onChanged }: { catalog: CatalogDto; route: Route; onChanged: () => void }) {
+function Page({ catalog, route, onChanged, onDecided }: { catalog: CatalogDto; route: Route; onChanged: () => void; onDecided: () => void }) {
   switch (route.view) {
     case 'home': return <CatalogDesigner catalog={catalog} onChanged={onChanged} />;
     case 'model': return <CatalogDesigner catalog={catalog} model={route.model} onChanged={onChanged} />;
@@ -94,8 +108,11 @@ function Page({ catalog, route, onChanged }: { catalog: CatalogDto; route: Route
     case 'newMember':
       // Keyed by entity only: moving between its members keeps the list mounted.
       return <EntityWorkspace key={`${route.model}/${route.entity}`} catalog={catalog} modelCode={route.model} entityCode={route.entity}
-        code={route.view === 'member' ? route.code : undefined} isNew={route.view === 'newMember'} />;
+        code={route.view === 'member' ? route.code : undefined} isNew={route.view === 'newMember'}
+        request={route.view === 'newMember' ? route.request : undefined} />;
     case 'security': return <SecurityScreen catalog={catalog} model={route.model} entity={route.entity} onChanged={onChanged} />;
+    case 'requests': return <RequestInbox key={route.tab} catalog={catalog} tab={route.tab} onDecided={onDecided} />;
+    case 'request': return <RequestDetail key={route.id} catalog={catalog} id={route.id} onDecided={onDecided} />;
   }
 }
 
@@ -106,37 +123,55 @@ const railLabel = 'px-2 pb-1 pt-2 text-110 font-semibold uppercase tracking-[0.0
 /** Admin reach anywhere: the Security screen has something to show. */
 const canAdminAny = (c: CatalogDto) => c.caller.canCreateModels || c.models.some((m) => m.canAdmin || m.entities.some((e) => e.canAdmin));
 
-/** Models, then the current model's entities. The current item is marked with the accent edge. */
-function Rail({ catalog, route }: { catalog: CatalogDto; route: Route }) {
+/** Change requests, models, then the current model's entities, then administration. The current item is marked with the accent edge. */
+function Rail({ catalog, route, waiting }: { catalog: CatalogDto; route: Route; waiting: number }) {
   const current = formatRoute(route);
   const model = catalog.models.find((m) => m.code === routeModel(route));
   const entity = routeEntity(route);
   return (
-    <nav aria-label="Models" className="w-58 shrink-0 overflow-y-auto border-r border-border bg-background px-2 py-3">
-      <p className={railLabel}>Models</p>
-      {catalog.models.length === 0 && <p className="px-2 text-130 text-muted-foreground">No models</p>}
-      <ul>
-        {catalog.models.map((m) => {
-          const href = formatRoute({ view: 'model', model: m.code });
-          return <li key={m.code}><a href={href} aria-current={href === current ? 'page' : undefined} className={railLink}>{m.name}</a></li>;
-        })}
-      </ul>
-      {model && (<>
-        <p className={`${railLabel} mt-3`}>{model.name} entities</p>
-        <ul>
-          {model.entities.map((e) => (
-            <li key={e.code}>
-              <a href={formatRoute({ view: 'entity', model: model.code, entity: e.code })} aria-current={e.code === entity ? 'page' : undefined} className={railLink}>{e.name}</a>
-            </li>
-          ))}
+    <div className="w-58 shrink-0 overflow-y-auto border-r border-border bg-background px-2 py-3">
+      <nav aria-label="Work">
+        <ul className="mb-3">
+          <li>
+            <a href={formatRoute({ view: 'requests', tab: 'toDecide' })} className={railLink}
+              aria-current={route.view === 'requests' || route.view === 'request' ? 'page' : undefined}>
+              Change requests
+              {waiting > 0 && (<>
+                <span aria-hidden className="tabular ml-auto rounded-[var(--radius)] bg-muted px-1.5 text-200 font-semibold">{waiting}</span>
+                <span className="sr-only">, {waiting} waiting for you</span>
+              </>)}
+            </a>
+          </li>
         </ul>
-      </>)}
-      {canAdminAny(catalog) && (<>
-        <p className={`${railLabel} mt-3`}>Administration</p>
+      </nav>
+      <nav aria-label="Models">
+        <p className={railLabel}>Models</p>
+        {catalog.models.length === 0 && <p className="px-2 text-130 text-muted-foreground">No models</p>}
         <ul>
-          <li><a href={formatRoute({ view: 'security', model: null, entity: null })} aria-current={route.view === 'security' ? 'page' : undefined} className={railLink}>Security</a></li>
+          {catalog.models.map((m) => {
+            const href = formatRoute({ view: 'model', model: m.code });
+            return <li key={m.code}><a href={href} aria-current={href === current ? 'page' : undefined} className={railLink}>{m.name}</a></li>;
+          })}
         </ul>
-      </>)}
-    </nav>
+        {model && (<>
+          <p className={`${railLabel} mt-3`}>{model.name} entities</p>
+          <ul>
+            {model.entities.map((e) => (
+              <li key={e.code}>
+                <a href={formatRoute({ view: 'entity', model: model.code, entity: e.code })} aria-current={e.code === entity ? 'page' : undefined} className={railLink}>{e.name}</a>
+              </li>
+            ))}
+          </ul>
+        </>)}
+      </nav>
+      {canAdminAny(catalog) && (
+        <nav aria-label="Administration">
+          <p className={`${railLabel} mt-3`}>Administration</p>
+          <ul>
+            <li><a href={formatRoute({ view: 'security', model: null, entity: null })} aria-current={route.view === 'security' ? 'page' : undefined} className={railLink}>Security</a></li>
+          </ul>
+        </nav>
+      )}
+    </div>
   );
 }

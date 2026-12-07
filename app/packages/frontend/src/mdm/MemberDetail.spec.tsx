@@ -1,9 +1,9 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { axe } from 'vitest-axe';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { MemberRow, Result } from '@rayfin-app/shared';
+import type { ChangeRequestDetail, MemberRow, Result } from '@rayfin-app/shared';
 import { mdm } from '@/lib/mdm';
-import { catalogFixture, memberFixture } from './fixtures';
+import { catalogFixture, memberFixture, requestFixture } from './fixtures';
 import { MemberDetail } from './MemberDetail';
 
 vi.mock('@/lib/mdm', () => ({ mdm: vi.fn() }));
@@ -194,5 +194,153 @@ describe('MemberDetail', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create member' }));
     expect(mdmMock).toHaveBeenCalledWith('createMember', expect.objectContaining({ values: expect.objectContaining({ vip: false }) }));
   });
-});
+  describe('on an approval entity', () => {
+    const approvalCatalog = () => {
+      const c = catalogFixture();
+      Object.assign(c.models[0].entities[1], { editMode: 'approval', canSubmit: true });
+      return c;
+    };
+    function serveApproval(member: MemberRow | null, answers: Record<string, unknown> = {}) {
+      mdmMock.mockImplementation((async (name: string) => name in answers ? answers[name]
+        : name === 'getMember' ? member : name === 'getMemberHistory' ? [] : name === 'getChangeRequest' ? null : { rows: [], nextCursor: null }) as never);
+    }
+    const renderApproval = (code?: string, request?: string) =>
+      render(<MemberDetail catalog={approvalCatalog()} modelCode="crm" entityCode="Customer" code={code} request={request} />);
+    const detail = (x: Partial<ChangeRequestDetail> = {}): ChangeRequestDetail => ({
+      ...requestFixture('r7', { code: 'C1', revision: 3 }), current: memberFixture('C1', { status: 'draft' }),
+      proposed: { name: 'Proposed name', status: 'draft', values: { ...memberFixture('C1').values, segment: 'Proposed' }, masked: [] },
+      changedFields: ['name', 'segment'], comments: [], canDecide: false, canEdit: true, ...x,
+    });
 
+    it('submits only the changed values with the base version, then shows the pending state', async () => {
+      serveApproval(memberFixture('C1', { status: 'draft' }), {
+        submitChangeRequest: { ok: true, value: requestFixture('r9', { code: 'C1' }) }, getChangeRequest: detail({ id: 'r9' }),
+      });
+      const { container } = renderApproval('C1');
+      fireEvent.change(await screen.findByLabelText('Segment'), { target: { value: 'Enterprise' } });
+      expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Submit for approval' }));
+      await waitFor(() => expect(mdmMock).toHaveBeenCalledWith('submitChangeRequest', {
+        modelCode: 'crm', entityCode: 'Customer', code: 'C1', kind: 'update', baseVersion: 1, values: { segment: 'Enterprise' }, channel: 'ui',
+      }));
+      expect(await screen.findByText('Submitted for approval')).toBeVisible();
+      expect(screen.getByText('Change pending')).toBeVisible();
+      expect(screen.getByRole('link', { name: 'Open request' })).toHaveAttribute('href', '#/requests/r/r9');
+      expect(await axe(container)).toHaveNoViolations();
+    });
+
+    it('shows someone else’s pending change read-only', async () => {
+      serveApproval(memberFixture('C1', { status: 'draft', pending: { requestId: null, mine: false } }));
+      renderApproval('C1');
+      expect(await screen.findByText('Change pending')).toBeVisible();
+      expect(screen.queryByRole('link', { name: 'Open request' })).toBeNull();
+      expect(screen.getByLabelText('Segment')).toHaveAttribute('readonly');
+      expect(screen.getByLabelText('Name')).toHaveAttribute('readonly');
+      expect(screen.queryByRole('button', { name: /submit for approval|activate/i })).toBeNull();
+      expect(mdmMock).not.toHaveBeenCalledWith('getChangeRequest', expect.anything());
+    });
+
+    it('fills the requester’s own pending request from its proposal and updates it', async () => {
+      serveApproval(memberFixture('C1', { status: 'draft', pending: { requestId: 'r7', mine: true } }), {
+        getChangeRequest: detail(), updateChangeRequest: { ok: true, value: requestFixture('r7', { revision: 4 }) },
+      });
+      renderApproval('C1');
+      await waitFor(() => expect(screen.getByLabelText('Segment')).toHaveValue('Proposed'));
+      expect(screen.getByLabelText('Name')).toHaveValue('Proposed name');
+      expect(screen.getByRole('button', { name: 'Withdraw' })).toBeVisible();
+      expect(screen.queryByRole('button', { name: 'Activate' })).toBeNull();
+      fireEvent.change(screen.getByLabelText('Founded'), { target: { value: '2020-01-02' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Update request' }));
+      await waitFor(() => expect(mdmMock).toHaveBeenCalledWith('updateChangeRequest', {
+        id: 'r7', expectedRevision: 3, name: 'Proposed name', values: { segment: 'Proposed', founded: '2020-01-02' },
+      }));
+    });
+
+    it('submits a status move as a status request', async () => {
+      serveApproval(memberFixture('C1', { status: 'draft' }), { submitChangeRequest: { ok: true, value: requestFixture('r9', { code: 'C1', kind: 'status' }) } });
+      renderApproval('C1');
+      fireEvent.click(await screen.findByRole('button', { name: 'Activate' }));
+      await waitFor(() => expect(mdmMock).toHaveBeenCalledWith('submitChangeRequest', {
+        modelCode: 'crm', entityCode: 'Customer', code: 'C1', kind: 'status', baseVersion: 1, status: 'active', channel: 'ui',
+      }));
+      expect(mdmMock).not.toHaveBeenCalledWith('setMemberStatus', expect.anything());
+    });
+
+    it('submits a new member as a create request', async () => {
+      serveApproval(null, { submitChangeRequest: { ok: true, value: requestFixture('r9', { code: 'N1', kind: 'create' }) } });
+      renderApproval();
+      fireEvent.change(await screen.findByLabelText('Code'), { target: { value: 'N1' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Submit for approval' }));
+      await waitFor(() => expect(mdmMock).toHaveBeenCalledWith('submitChangeRequest', expect.objectContaining({ code: 'N1', kind: 'create', channel: 'ui' })));
+      expect(mdmMock).not.toHaveBeenCalledWith('createMember', expect.anything());
+    });
+
+    it('says how a decided request ended, links an approved create to its member, and offers no edit', async () => {
+      serveApproval(null, { getChangeRequest: detail({ code: 'N1', kind: 'create', current: null, state: 'approved', canEdit: false }) });
+      renderApproval(undefined, 'r7');
+      expect(await screen.findByText('Request approved')).toBeVisible();
+      expect(screen.queryByText('Change pending')).toBeNull();
+      expect(screen.getByRole('link', { name: 'Open member' })).toHaveAttribute('href', '#/m/crm/e/Customer/c/N1');
+      expect(screen.queryByRole('button', { name: /update request|withdraw|submit for approval/i })).toBeNull();
+    });
+
+    it('says a withdrawn update request is withdrawn', async () => {
+      serveApproval(memberFixture('C1', { status: 'draft', pending: { requestId: 'r7', mine: true } }), { getChangeRequest: detail({ state: 'withdrawn', canEdit: false }) });
+      renderApproval('C1');
+      expect(await screen.findByText('Request withdrawn')).toBeVisible();
+      expect(screen.queryByRole('link', { name: 'Open member' })).toBeNull();
+    });
+
+    it('is not dirty after a submit while the request loads', async () => {
+      serveApproval(memberFixture('C1', { status: 'draft' }), {
+        submitChangeRequest: { ok: true, value: requestFixture('r9', { code: 'C1' }) }, getChangeRequest: new Promise(() => {}),
+      });
+      const onDirtyChange = vi.fn();
+      render(<MemberDetail catalog={approvalCatalog()} modelCode="crm" entityCode="Customer" code="C1" onDirtyChange={onDirtyChange} />);
+      fireEvent.change(await screen.findByLabelText('Segment'), { target: { value: 'Enterprise' } });
+      await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true));
+      fireEvent.click(screen.getByRole('button', { name: 'Submit for approval' }));
+      expect(await screen.findByText('Submitted for approval')).toBeVisible();
+      await waitFor(() => expect(mdmMock).toHaveBeenCalledWith('getChangeRequest', { id: 'r9' }));
+      expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+    });
+
+    it('does not submit an unchanged member', async () => {
+      serveApproval(memberFixture('C1', { status: 'draft' }));
+      renderApproval('C1');
+      const submit = await screen.findByRole('button', { name: 'Submit for approval' });
+      expect(submit).toBeDisabled();
+      fireEvent.change(screen.getByLabelText('Segment'), { target: { value: 'Enterprise' } });
+      expect(submit).toBeEnabled();
+    });
+
+    it('treats a malformed request answer as missing instead of crashing', async () => {
+      serveApproval(memberFixture('C1', { status: 'draft', pending: { requestId: 'r7', mine: true } }), { getChangeRequest: { id: 'r7' } });
+      renderApproval('C1');
+      expect(await screen.findByText('The request is gone or you can no longer see it.')).toBeVisible();
+      expect(screen.getByLabelText('Segment')).toHaveAttribute('readonly');
+    });
+
+    it('starts a clean new member when the route drops the request', async () => {
+      serveApproval(null, { getChangeRequest: detail({ code: 'N1', kind: 'create', current: null }) });
+      const props = { catalog: approvalCatalog(), modelCode: 'crm', entityCode: 'Customer' };
+      const { rerender } = render(<MemberDetail {...props} request="r7" />);
+      await waitFor(() => expect(screen.getByLabelText('Code')).toHaveValue('N1'));
+      rerender(<MemberDetail {...props} />);
+      expect(screen.getByLabelText('Code')).toHaveValue('');
+      expect(screen.getByLabelText('Code')).not.toHaveAttribute('readonly');
+      expect(screen.getByRole('button', { name: 'Submit for approval' })).toBeVisible();
+    });
+
+    it('edits a create request opened from its route', async () => {
+      serveApproval(null, {
+        getChangeRequest: detail({ code: 'N1', kind: 'create', current: null }), updateChangeRequest: { ok: true, value: requestFixture('r7') },
+      });
+      renderApproval(undefined, 'r7');
+      await waitFor(() => expect(screen.getByLabelText('Code')).toHaveValue('N1'));
+      expect(screen.getByLabelText('Code')).toHaveAttribute('readonly');
+      fireEvent.click(screen.getByRole('button', { name: 'Update request' }));
+      await waitFor(() => expect(mdmMock).toHaveBeenCalledWith('updateChangeRequest', expect.objectContaining({ id: 'r7', expectedRevision: 3, name: 'Proposed name' })));
+    });
+  });
+});

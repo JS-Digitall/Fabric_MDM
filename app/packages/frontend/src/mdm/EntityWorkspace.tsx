@@ -14,8 +14,10 @@ export const SPLIT_QUERY = '(min-width: 1280px)';
  * While the detail or the grid has unsaved edits, navigation is held; the detail asks to save or
  * discard, the grid asks here.
  */
-export function EntityWorkspace({ catalog, modelCode, entityCode, code, isNew }: {
+export function EntityWorkspace({ catalog, modelCode, entityCode, code, isNew, request }: {
   catalog: CatalogDto; modelCode: string; entityCode: string; code?: string; isNew: boolean;
+  /** With isNew: an open create request to edit. */
+  request?: string;
 }) {
   const wide = useMediaQuery(SPLIT_QUERY);
   const [updated, setUpdated] = useState<MemberRow>();
@@ -64,7 +66,7 @@ export function EntityWorkspace({ catalog, modelCode, entityCode, code, isNew }:
   const detail = routeKey !== undefined && (
     <MemberDetail
       key={detailEpoch + formatRoute(isNew ? { view: 'newMember', model: modelCode, entity: entityCode } : { view: 'member', model: modelCode, entity: entityCode, code: code! })}
-      catalog={catalog} modelCode={modelCode} entityCode={entityCode} code={isNew ? undefined : code}
+      catalog={catalog} modelCode={modelCode} entityCode={entityCode} code={isNew ? undefined : code} request={isNew ? request : undefined}
       showBack={!wide}
       onDirtyChange={setDirty}
       heldNavigation={pending !== null}

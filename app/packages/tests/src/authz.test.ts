@@ -35,6 +35,13 @@ describe('scopeFor', () => {
       expect(scopeFor(caller(a({ role })), 'crm', 'Customer', 'write', NO_SCOPE)).toBeNull();
     }
   });
+  test('requestor submits, approver approves; neither writes', () => {
+    const r = caller(a({ role: 'requestor', scope1: 'EMEA' })), ap = caller(a({ role: 'approver' }));
+    expect(scopeFor(r, 'crm', 'Customer', 'submit', REGION_SCOPE)).toEqual([{ scope1: 'EMEA' }]);
+    expect(scopeFor(r, 'crm', 'Customer', 'write', REGION_SCOPE)).toBeNull();
+    expect(scopeFor(ap, 'crm', 'Customer', 'approve', NO_SCOPE)).toEqual([{}]);
+    expect(scopeFor(ap, 'crm', 'Customer', 'submit', NO_SCOPE)).toBeNull();
+  });
   test('entity-level administrator can admin that entity only, cannot create models', () => {
     const c = caller(a({ role: 'administrator', modelCode: 'crm', entityCode: 'Customer', scope1: 'EMEA' }));
     expect(scopeFor(c, 'crm', 'Customer', 'admin', REGION_SCOPE)).toEqual([{}]);
@@ -76,6 +83,15 @@ describe('fieldPolicy', () => {
   test('write needs a write role', () => {
     const p = fieldPolicy(caller(a({ role: 'readonly' })), meta, [{ attributeCode: 'salary', role: 'readonly', access: 'write' }]);
     expect(p.write.get('salary')).toEqual([]);
+  });
+  test('requestor: non-sensitive writable in its group, sensitive not unless a rule says write', () => {
+    const c = caller(a({ role: 'requestor', scope1: 'EMEA' }));
+    expect(defaultAccess('requestor', false)).toBe('write');
+    const p = fieldPolicy(c, meta, []);
+    expect(writableIn(p, ['EMEA', null, null]).has('region')).toBe(true);
+    expect(p.write.get('salary')).toEqual([]);
+    const q = fieldPolicy(c, meta, [{ attributeCode: 'salary', role: 'requestor', access: 'write' }]);
+    expect(writableIn(q, ['EMEA', null, null]).has('salary')).toBe(true);
   });
   test('mixed scopes', () => {
     const c = caller(a({ role: 'steward', scope1: 'EMEA' }), a({ role: 'readonly' }));

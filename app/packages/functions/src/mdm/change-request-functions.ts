@@ -1,0 +1,386 @@
+// Change request Functions (phase 3b, B-13/B-14/B-17): submit, edit and withdraw a proposal; approvers decide.
+// A submit or edit runs every check of a direct save under the requester's rights, but writes only the request row.
+import { randomUUID } from 'node:crypto';
+import sql from 'mssql';
+import { UserDataFunctions } from '@microsoft/fabric-user-data-functions';
+import type {
+  BatchDecideResult, BatchSubmitResult, ChangeKind, ChangeRequestComment, ChangeRequestDetail, ChangeRequestSummary, FieldError,
+  MdmFunctionsSchema, MemberValue, ProposedChange, Result,
+} from '@rayfin-app/shared';
+import { getPool, loadCaller, type CallerRoles, type SqlContext } from '../db.js';
+import { bindParams, ident, ParamBag, schemaIdent, scopePredicate, type FieldDef, type ScopeGroup } from '../query.js';
+import { callerEmail, fieldPolicy, inScope, readableIn, scopeFor } from './authz.js';
+import { loadEntity, loadRules } from './catalog.js';
+import {
+  addComment, canDecide, canSeeRequest, insertRequest, loadRequest, requestScope, toSummary, updateRequestRow, type Proposal, type RequestRow,
+} from './change-requests.js';
+import {
+  checkCreate, checkUpdate, context, editMember, fail, fe, inTx, insertMember, ok, readRow, Refusal, scopeOf, statusChange, toMember, writeUpdate,
+  type Channel, type Ctx,
+} from './member-core.js';
+
+type In<K extends keyof MdmFunctionsSchema> = MdmFunctionsSchema[K]['input']['input'];
+
+const udf = new UserDataFunctions();
+const KINDS = new Set<unknown>(['create', 'update', 'status']);
+
+/** The direct-save checks without the member write; returns what the request stores. */
+async function propose(tx: sql.Transaction, c: Ctx, kind: ChangeKind, code: unknown, baseVersion: unknown, given: ProposedChange): Promise<Proposal> {
+  // Only the fields the requester gave; validated values are canonical (reference codes as stored). Replay re-adds defaults.
+  const givenValues = (from: Record<string, unknown>) => Object.fromEntries(Object.keys(given.values ?? {}).map((k) => [k, from[k] as MemberValue]));
+  if (kind === 'create') {
+    const checked = await checkCreate(tx, c, { code, name: given.name, values: given.values }, true);
+    return {
+      kind, code: checked.code, proposed: { name: checked.name, values: givenValues(checked.values) },
+      baseVersion: null, scope: checked.rowScope, currentScope: null,
+    };
+  }
+  if (kind === 'update' && given.name === undefined && !Object.keys(given.values ?? {}).length) {
+    throw new Refusal([fe(null, 'invalid', 'Nothing to change')]);
+  }
+  if (!Number.isInteger(baseVersion)) throw new Refusal([fe('baseVersion', 'invalid', 'The member version this change is based on is required')]);
+  const checked = kind === 'status'
+    ? await checkUpdate(tx, c, String(code), baseVersion as number, {}, statusChange(given.status), true)
+    : await checkUpdate(tx, c, String(code), baseVersion as number, given.values ?? {}, editMember(given), true);
+  const proposed: ProposedChange = kind === 'status' ? { status: checked.next.status } : {
+    ...(given.name !== undefined && { name: checked.next.name }),
+    ...(given.values !== undefined && { values: givenValues(checked.next.values) }),
+  };
+  return {
+    kind, code: checked.stored.code, proposed, baseVersion: checked.stored.version,
+    scope: checked.rowScope, currentScope: scopeOf(c.meta, checked.stored.values),
+  };
+}
+
+/** Check and insert in one transaction; UPDLOCK in checkUpdate plus UX_ChangeRequest_open make racing submits deterministic. */
+async function submitOne(
+  c: Ctx, kind: ChangeKind, code: unknown, baseVersion: unknown, given: ProposedChange, channel: Channel, batchId: string | null,
+): Promise<Result<ChangeRequestSummary>> {
+  return inTx(c.db, async (tx) => {
+    const p = await propose(tx, c, kind, code, baseVersion, given);
+    try {
+      return ok(toSummary(await insertRequest(tx, c.meta, p, c.caller.email, channel, batchId), p.baseVersion));
+    } catch (e) {
+      const n = (e as { number?: number }).number;
+      if (n !== 2601 && n !== 2627) throw e;
+      throw new Refusal([kind === 'create'
+        ? fe('code', 'duplicate', 'A member with this code is already requested')
+        : fe(null, 'pending', 'A change is already pending for this member')]);
+    }
+  });
+}
+
+async function submitContext(ctx: SqlContext, modelCode: string, entityCode: string): Promise<Ctx | Result<never>> {
+  const c = await context(ctx, modelCode, entityCode, 'submit');
+  return c.meta.editMode === 'approval' ? c : fail([fe(null, 'invalid', 'This entity saves directly')]);
+}
+
+const forbidden = (id: unknown) => new Error(`Forbidden: change request ${String(id)}`);
+
+/**
+ * The caller's own pending request at `expectedRevision`, locked in `tx`. Anything else the caller may not touch
+ * gets the same answer as a missing id; only a wrong revision is told apart.
+ */
+async function ownPending(tx: sql.Transaction, c: Ctx, id: string, expectedRevision: unknown): Promise<RequestRow> {
+  const row = await loadRequest(tx, id, true);
+  if (!row || row.state !== 'pending' || row.requestedBy !== c.caller.email) throw forbidden(id);
+  if (row.revision !== expectedRevision) throw new Refusal([fe(null, 'conflict', 'This request changed; reload it')]);
+  return row;
+}
+
+/** Context for the caller's own request; refuses before loading the entity when the id is not theirs. */
+async function requesterContext(ctx: SqlContext, id: unknown): Promise<{ c: Ctx; id: string }> {
+  const head = await loadRequest(await getPool(ctx), id, false);
+  if (!head || head.requestedBy !== callerEmail(ctx)) throw forbidden(id);
+  return { c: await context(ctx, head.modelCode, head.entityCode, 'submit'), id: String(head.id) };
+}
+
+async function liveVersion(tx: sql.Transaction, c: Ctx, code: string): Promise<number | null> {
+  const raw = await readRow(() => tx.request(), c.meta, code, [{}]);
+  return raw ? Number(raw.version) : null;
+}
+
+udf.func('submitChangeRequest', async (input: In<'submitChangeRequest'>, ctx: SqlContext): Promise<Result<ChangeRequestSummary>> => {
+  const c = await submitContext(ctx, input.modelCode, input.entityCode);
+  if ('ok' in c) return c;
+  if (!KINDS.has(input.kind)) return fail([fe('kind', 'invalid', 'Use create, update or status')]);
+  const { name, values, status } = input;
+  return submitOne(c, input.kind, input.code, input.baseVersion, { name, values, status }, input.channel === 'ui' ? 'ui' : 'api', null);
+}, []);
+
+udf.func('submitChangeRequests', async (input: In<'submitChangeRequests'>, ctx: SqlContext): Promise<Result<BatchSubmitResult[]>> => {
+  const rows = input.rows;
+  if (!Array.isArray(rows) || rows.length > 500) return fail([fe('rows', 'invalid', 'At most 500 rows per save')]);
+  // Checked before anything is written: a malformed row must not stop the batch halfway.
+  if (!rows.every((r) => r !== null && typeof r === 'object' && typeof r.code === 'string')) return fail([fe('rows', 'invalid', 'Every row needs a code')]);
+  const c = await submitContext(ctx, input.modelCode, input.entityCode);
+  if ('ok' in c) return c;
+  const batchId = randomUUID();
+  const results: BatchSubmitResult[] = [];
+  for (const row of rows) {
+    const code = row.code;
+    try {
+      const r = await submitOne(c, 'update', code, row.expectedVersion, { name: row.name, values: row.values }, 'grid', batchId);
+      results.push(r.ok ? { code, ok: true, request: r.value } : { code, ok: false, errors: r.errors });
+    } catch (e) {
+      // Missing and out-of-scope rows get the same answer: no existence oracle.
+      if (e instanceof Error && e.message.startsWith('Forbidden:')) {
+        results.push({ code, ok: false, errors: [fe(null, 'invalid', 'You cannot change this member')] });
+        continue;
+      }
+      // Earlier rows are committed, so throwing would hide their results; report this row and go on.
+      console.error(`submitChangeRequests ${c.meta.modelCode}.${c.meta.code}.${code}:`, e);
+      results.push({ code, ok: false, errors: [fe(null, 'invalid', 'Could not be saved, try again')] });
+    }
+  }
+  return ok(results);
+}, []);
+
+udf.func('updateChangeRequest', async (input: In<'updateChangeRequest'>, ctx: SqlContext): Promise<Result<ChangeRequestSummary>> => {
+  const { c, id } = await requesterContext(ctx, input.id);
+  return inTx(c.db, async (tx) => {
+    const row = await ownPending(tx, c, id, input.expectedRevision);
+    // Re-checked at the member's current version: that is how a stale request is brought up to date.
+    const version = row.kind === 'create' ? 0 : await liveVersion(tx, c, row.memberCode);
+    if (version === null) throw forbidden(id);
+    const { name, values, status } = input;
+    const p = await propose(tx, c, row.kind, row.memberCode, version, { name, values, status });
+    return ok(toSummary(await updateRequestRow(tx, id, { proposal: p }), p.baseVersion));
+  });
+}, []);
+
+udf.func('withdrawChangeRequest', async (input: In<'withdrawChangeRequest'>, ctx: SqlContext): Promise<Result<ChangeRequestSummary>> => {
+  const { c, id } = await requesterContext(ctx, input.id);
+  return inTx(c.db, async (tx) => {
+    const row = await ownPending(tx, c, id, input.expectedRevision);
+    const updated = await updateRequestRow(tx, id, { state: 'withdrawn', decidedBy: c.caller.email });
+    return ok(toSummary(updated, await liveVersion(tx, c, row.memberCode)));
+  });
+}, []);
+
+const STALE = 'The member changed since this request was made';
+const changedSinceListed = () => new Refusal([fe(null, 'conflict', 'This request changed; reload it')]);
+
+/** A request with its entity and the caller, or null when the caller can't see it (missing, malformed and invisible ids alike). */
+async function visibleRequest(ctx: SqlContext, id: unknown) {
+  const db = await getPool(ctx);
+  const row = await loadRequest(db, id, false);
+  if (!row) return null;
+  const caller = await loadCaller(db, callerEmail(ctx));
+  const meta = await loadEntity(db, row.modelCode, row.entityCode);
+  return meta && canSeeRequest(caller, meta, requestScope(row)) ? { db, caller, meta, row } : null;
+}
+
+/** Trimmed text of 1..4000 characters, or the field error. */
+function textOf(field: string, raw: unknown): string | FieldError {
+  const t = typeof raw === 'string' ? raw.trim() : '';
+  if (!t) return fe(field, 'required', 'Write a comment');
+  return t.length > 4000 ? fe(field, 'tooLong', 'At most 4000 characters') : t;
+}
+
+/** Replays the stored proposal with the data checks only; writes as the requester, linked to the request. */
+async function apply(tx: sql.Transaction, c: Ctx, row: RequestRow): Promise<number> {
+  const p = JSON.parse(row.proposed) as ProposedChange;
+  const id = String(row.id);
+  if (row.kind === 'create') {
+    const checked = await checkCreate(tx, c, { code: row.memberCode, name: p.name, values: p.values }, false);
+    if (!inScope(c.scope, checked.rowScope)) throw forbidden(id);
+    return (await insertMember(tx, c.meta, checked, row.requestedBy, row.channel, id)).version;
+  }
+  const base = row.baseVersion as number;
+  let checked;
+  try {
+    checked = await checkUpdate(tx, c, row.memberCode, base, {}, row.kind === 'status' ? statusChange(p.status) : editMember(p), false);
+  } catch (e) {
+    if (e instanceof Refusal && e.errors.some((x) => x.code === 'conflict')) throw new Refusal([fe(null, 'conflict', STALE)]);
+    // Live row outside the approve scope: the same answer as any request the caller can't decide.
+    if (e instanceof Error && e.message.startsWith('Forbidden:')) throw forbidden(id);
+    throw e;
+  }
+  if (!inScope(c.scope, checked.rowScope)) throw forbidden(id);
+  return (await writeUpdate(tx, c.meta, checked, base, row.requestedBy, row.channel, id)).version;
+}
+
+/** One decision in its own transaction. Anything the caller may not decide gets the answer of a missing id. */
+async function decideOne(ctx: SqlContext, id: unknown, expectedRevision: unknown, decision: unknown, comment: unknown): Promise<Result<ChangeRequestSummary>> {
+  if (decision !== 'approve' && decision !== 'reject') return fail([fe('decision', 'invalid', 'Use approve or reject')]);
+  const note = comment === undefined || comment === null || (decision === 'approve' && typeof comment === 'string' && !comment.trim())
+    ? null : textOf('comment', comment);
+  if (decision === 'reject' && note === null) return fail([fe('comment', 'required', 'Say why the request is rejected')]);
+  if (note !== null && typeof note !== 'string') return fail([note]);
+  const v = await visibleRequest(ctx, id);
+  if (!v || !canDecide(v.caller, v.meta, requestScope(v.row))) throw forbidden(id);
+  const c = await context(ctx, v.meta.modelCode, v.meta.code, 'approve');
+  const key = String(v.row.id);
+  return inTx(c.db, async (tx) => {
+    const row = await loadRequest(tx, key, true);
+    // Re-checked on the locked row: the requester may have moved it since.
+    if (!row || !canDecide(c.caller, c.meta, requestScope(row))) throw forbidden(id);
+    if (row.state !== 'pending' || row.revision !== expectedRevision) throw changedSinceListed();
+    const version = decision === 'approve' ? await apply(tx, c, row) : await liveVersion(tx, c, row.memberCode);
+    const updated = await updateRequestRow(tx, key, { state: decision === 'approve' ? 'approved' : 'rejected', decidedBy: c.caller.email });
+    if (note !== null) await addComment(tx, key, c.caller.email, note);
+    return ok(toSummary(updated, version));
+  });
+}
+
+udf.func('decideChangeRequest', async (input: In<'decideChangeRequest'>, ctx: SqlContext): Promise<Result<ChangeRequestSummary>> =>
+  decideOne(ctx, input.id, input.expectedRevision, input.decision, input.comment), []);
+
+udf.func('decideChangeRequests', async (input: In<'decideChangeRequests'>, ctx: SqlContext): Promise<Result<BatchDecideResult[]>> => {
+  const items = input.items;
+  if (!Array.isArray(items) || items.length > 500) return fail([fe('items', 'invalid', 'At most 500 requests per decision')]);
+  if (!items.every((x) => x !== null && typeof x === 'object' && typeof x.id === 'string')) return fail([fe('items', 'invalid', 'Every item needs an id')]);
+  const results: BatchDecideResult[] = [];
+  for (const { id, expectedRevision } of items) {
+    try {
+      const r = await decideOne(ctx, id, expectedRevision, input.decision, input.comment);
+      results.push(r.ok ? { id, ok: true, request: r.value } : { id, ok: false, errors: r.errors });
+    } catch (e) {
+      if (e instanceof Error && e.message.startsWith('Forbidden:')) {
+        results.push({ id, ok: false, errors: [fe(null, 'invalid', 'You cannot change this member')] });
+        continue;
+      }
+      // Earlier items are committed, so throwing would hide their results; report this one and go on.
+      console.error(`decideChangeRequests ${id}:`, e);
+      results.push({ id, ok: false, errors: [fe(null, 'invalid', 'Could not be saved, try again')] });
+    }
+  }
+  return ok(results);
+}, []);
+
+const NAME: FieldDef = { code: 'key', type: 'text', length: 254, mandatory: true };
+const ID: FieldDef = { code: 'id', type: 'uuid', mandatory: true };
+const AT: FieldDef = { code: 'at', type: 'date', mandatory: true };
+const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const STATES = new Set<unknown>(['pending', 'approved', 'rejected', 'withdrawn']);
+
+/** Pending requests of others in the caller's approve scope: both stored scopes covered, per entity (a create has no current scope). */
+async function toDecidePredicate(db: sql.ConnectionPool, caller: CallerRoles, bag: ParamBag): Promise<string> {
+  const r = await db.request().input('me', sql.NVarChar(254), caller.email).query<{ modelCode: string; entityCode: string } & Record<`scopeAttr${1 | 2 | 3}`, string | null>>(
+    `SELECT DISTINCT cr.modelCode, cr.entityCode, e.scopeAttr1, e.scopeAttr2, e.scopeAttr3
+       FROM mdm.ChangeRequest cr JOIN mdm.Model mo ON mo.code = cr.modelCode JOIN mdm.Entity e ON e.modelId = mo.id AND e.code = cr.entityCode
+      WHERE cr.state = 'pending' AND cr.requestedBy <> @me`);
+  const parts: string[] = [];
+  for (const e of r.recordset) {
+    const groups = scopeFor(caller, e.modelCode, e.entityCode, 'approve', [e.scopeAttr1, e.scopeAttr2, e.scopeAttr3]);
+    if (!groups) continue;
+    const proposed = scopePredicate(groups, bag) ?? '1 = 1';
+    // The same groups on currentScope1..3.
+    const current = scopePredicate(groups.map((g) => Object.fromEntries(Object.entries(g).map(([k, x]) => [`current${k[0].toUpperCase()}${k.slice(1)}`, x]))) as ScopeGroup[], bag) ?? '1 = 1';
+    parts.push(`([modelCode] = ${bag.add(NAME, e.modelCode)} AND [entityCode] = ${bag.add(NAME, e.entityCode)} AND ${proposed} AND ([kind] = 'create' OR ${current}))`);
+  }
+  return parts.length ? `(${parts.join(' OR ')})` : '1 = 0';
+}
+
+/** The members' current versions for the requests on a page; one query per entity. */
+async function liveVersions(db: sql.ConnectionPool, rows: RequestRow[]): Promise<Map<string, number>> {
+  const live = new Map<string, number>();
+  const byEntity = new Map<string, RequestRow[]>();
+  for (const r of rows.filter((x) => x.state === 'pending' && x.baseVersion !== null)) {
+    const k = `${r.modelCode}.${r.entityCode}`.toLowerCase();
+    byEntity.set(k, [...(byEntity.get(k) ?? []), r]);
+  }
+  for (const group of byEntity.values()) {
+    const { modelCode, entityCode } = group[0];
+    const bag = new ParamBag();
+    const text = `SELECT [code], [version] FROM ${schemaIdent(modelCode)}.${ident(entityCode)} WHERE [code] IN (${group.map((r) => bag.add(NAME, r.memberCode)).join(', ')})`;
+    for (const m of (await bindParams(db.request(), bag.params).query<{ code: string; version: number }>(text)).recordset) {
+      live.set(`${modelCode}.${entityCode}.${m.code}`.toLowerCase(), m.version);
+    }
+  }
+  return live;
+}
+
+udf.func('listChangeRequests', async (input: In<'listChangeRequests'>, ctx: SqlContext): Promise<MdmFunctionsSchema['listChangeRequests']['output']> => {
+  const db = await getPool(ctx);
+  const caller = await loadCaller(db, callerEmail(ctx));
+  const bag = new ParamBag();
+  if (input.view !== 'toDecide' && input.view !== 'mine') throw new Error('Invalid view');
+  const where = input.view === 'toDecide'
+    ? [`[state] = 'pending'`, `[requestedBy] <> ${bag.add(NAME, caller.email)}`, await toDecidePredicate(db, caller, bag)]
+    : [`[requestedBy] = ${bag.add(NAME, caller.email)}`];
+  if (input.state !== undefined) where.push(STATES.has(input.state) ? `[state] = ${bag.add(NAME, input.state)}` : '1 = 0');
+  if (input.modelCode !== undefined) where.push(`[modelCode] = ${bag.add(NAME, String(input.modelCode))}`);
+  if (input.entityCode !== undefined) where.push(`[entityCode] = ${bag.add(NAME, String(input.entityCode))}`);
+  if (input.batchId !== undefined) where.push(typeof input.batchId === 'string' && GUID.test(input.batchId) ? `[batchId] = ${bag.add(ID, input.batchId)}` : '1 = 0');
+  const filters = where.join(' AND ');
+  const total = (await bindParams(db.request(), bag.params).query<{ n: number }>(`SELECT COUNT(*) AS n FROM mdm.ChangeRequest WHERE ${filters}`)).recordset[0].n;
+  if (input.after !== undefined) {
+    let at: unknown, after: unknown;
+    try { [at, after] = JSON.parse(Buffer.from(String(input.after), 'base64').toString('utf8')) as unknown[]; } catch { /* checked below */ }
+    if (typeof at !== 'string' || Number.isNaN(Date.parse(at)) || typeof after !== 'string' || !GUID.test(after)) throw new Error('Invalid cursor');
+    where.push(`([requestedAt] < ${bag.add(AT, new Date(at))} OR ([requestedAt] = ${bag.add(AT, new Date(at))} AND [id] > ${bag.add(ID, after)}))`);
+  }
+  const size = Number.isInteger(input.pageSize) && input.pageSize! > 0 ? Math.min(input.pageSize!, 200) : 50;
+  const text = `SELECT TOP (${size + 1}) * FROM mdm.ChangeRequest WHERE ${where.join(' AND ')} ORDER BY [requestedAt] DESC, [id]`;
+  const page = (await bindParams(db.request(), bag.params).query<RequestRow>(text)).recordset;
+  const more = page.length > size;
+  const rows = page.slice(0, size);
+  const live = await liveVersions(db, rows);
+  const last = rows.at(-1);
+  return {
+    rows: rows.map((r) => toSummary(r, live.get(`${r.modelCode}.${r.entityCode}.${r.memberCode}`.toLowerCase()) ?? null)),
+    nextCursor: more && last ? Buffer.from(JSON.stringify([last.requestedAt.toISOString(), String(last.id)])).toString('base64') : null,
+    total,
+  };
+}, []);
+
+udf.func('getChangeRequest', async (input: In<'getChangeRequest'>, ctx: SqlContext): Promise<ChangeRequestDetail | null> => {
+  const v = await visibleRequest(ctx, input?.id);
+  if (!v) return null;
+  const { db, caller, meta, row } = v;
+  const p = JSON.parse(row.proposed) as ProposedChange;
+  // The live member only within the viewer's read scope: it may have moved away since the request was made.
+  const readScope = scopeFor(caller, meta.modelCode, meta.code, 'read', meta.scopeAttrs) ?? [];
+  const raw = row.kind === 'create' ? null : await readRow(() => db.request(), meta, row.memberCode, readScope);
+  const current = raw ? toMember(meta, raw) : null;
+  const pending = row.state === 'pending';
+  const proposed = {
+    name: p.name !== undefined ? p.name ?? null : current?.name ?? null,
+    status: p.status ?? current?.status ?? 'draft',
+    values: { ...current?.values, ...p.values },
+  };
+  // Against the live row only while pending; a decided request shows what it proposed.
+  const changedFields = current === null || !pending
+    ? [...(p.name !== undefined ? ['name'] : []), ...(p.status !== undefined ? ['status'] : []), ...Object.keys(p.values ?? {})]
+    : [
+      ...(proposed.name !== current.name ? ['name'] : []), ...(proposed.status !== current.status ? ['status'] : []),
+      ...meta.attributes.map((a) => a.code).filter((k) => Object.hasOwn(p.values ?? {}, k) && proposed.values[k] !== current.values[k]),
+    ];
+  // A field is shown only if the viewer may read it where the member is, where it would go, and where it is now.
+  // Without read access on the entity the policy reads nothing, so every attribute is masked.
+  const policy = fieldPolicy(caller, meta, await loadRules(db, meta.modelCode, meta.code));
+  const { scope, currentScope } = requestScope(row);
+  const scopes = [scope, ...(currentScope ? [currentScope] : []), ...(current ? [scopeOf(meta, current.values)] : [])];
+  const readable = scopes.map((s) => readableIn(policy, s)).reduce((a, b) => new Set([...a].filter((k) => b.has(k))));
+  const masked = meta.attributes.map((a) => a.code).filter((k) => !readable.has(k));
+  const keep = (values: Record<string, MemberValue>) => Object.fromEntries(Object.entries(values).filter(([k]) => readable.has(k)));
+  const comments = await db.request().input('id', sql.UniqueIdentifier, String(row.id))
+    .query<{ id: string; author: string; createdAt: Date; body: string }>(
+      'SELECT id, author, createdAt, body FROM mdm.ChangeRequestComment WHERE changeRequestId = @id ORDER BY createdAt, id');
+  return {
+    ...toSummary(row, current?.version ?? null),
+    current: current && { ...current, values: keep(current.values), masked },
+    proposed: { ...proposed, values: keep(proposed.values), masked },
+    changedFields,
+    comments: comments.recordset.map((c) => ({ id: String(c.id), author: c.author, createdAt: c.createdAt.toISOString(), body: c.body })),
+    canDecide: pending && canDecide(caller, meta, requestScope(row)),
+    // Edit and withdraw run under the requester's submit scope; without it they would end in Forbidden.
+    canEdit: pending && row.requestedBy === caller.email && scopeFor(caller, meta.modelCode, meta.code, 'submit', meta.scopeAttrs) !== null,
+  };
+}, []);
+
+udf.func('addChangeRequestComment', async (input: In<'addChangeRequestComment'>, ctx: SqlContext): Promise<Result<ChangeRequestComment>> => {
+  const v = await visibleRequest(ctx, input.id);
+  if (!v) throw forbidden(input.id);
+  const key = String(v.row.id);
+  return inTx(v.db, async (tx) => {
+    const row = await loadRequest(tx, key, true);
+    if (!row || !canSeeRequest(v.caller, v.meta, requestScope(row))) throw forbidden(input.id);
+    if (row.state !== 'pending') throw new Refusal([fe(null, 'invalid', 'This request is closed')]);
+    const body = textOf('body', input.body);
+    if (typeof body !== 'string') throw new Refusal([body]);
+    return ok(await addComment(tx, key, v.caller.email, body));
+  });
+}, []);

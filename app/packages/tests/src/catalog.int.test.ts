@@ -139,6 +139,44 @@ describe('metadata functions', () => {
     expect((await db.request().query(`SELECT scope1 FROM [${m}].[Customer] WHERE code = 'C1'`)).recordset[0].scope1).toBe('EMEA');
   });
 
+  test('setEditMode switches mode; open requests lock direct and scope changes', async () => {
+    const m = await model('Region', true);
+    await admin.functions.createEntity.invoke({ input: { modelCode: m, code: 'Customer', name: 'Customer', isReference: false } });
+    await admin.functions.addAttribute.invoke({ input: { modelCode: m, entityCode: 'Customer', attribute: attr({ code: 'region', dataType: 'reference', reference: { modelCode: m, entityCode: 'Region' } }) } });
+    const k = { modelCode: m, entityCode: 'Customer' };
+    const mode = (editMode: string) => admin.functions.setEditMode.invoke({ input: { ...k, editMode } as never });
+    const scope = () => admin.functions.setScopeAttrs.invoke({ input: { ...k, scopeAttrs: ['region', null, null] } });
+    expect(errorsOf(await mode('bogus'))).toEqual(['editMode:invalid']);
+    expect((await mode('approval')).ok).toBe(true);
+    expect((await mode('approval')).ok).toBe(true);
+    expect((await admin.functions.getCatalog.invoke({ input: {} }))?.models.find((x) => x.code === m)?.entities.find((e) => e.code === 'Customer')?.editMode).toBe('approval');
+    const db = await sqlAdmin();
+    await db.request().input('m', m).query(`INSERT INTO [${m}].[Customer] (code) VALUES ('C1')`);
+    const id = (await db.request().input('m', m).query<{ id: string }>(
+      `INSERT INTO mdm.ChangeRequest (modelCode, entityCode, memberCode, kind, proposed, baseVersion, requestedBy)
+       OUTPUT INSERTED.id VALUES (@m, 'Customer', 'C1', 'update', '{}', 1, 'someone@example.com')`)).recordset[0].id;
+    const locked = await mode('direct');
+    expect(errorsOf(locked)).toEqual(['editMode:invalid']);
+    expect(!locked.ok && locked.errors[0].message).toBe('1 change requests are still open');
+    expect(errorsOf(await scope())).toEqual(['scopeAttrs:invalid']);
+    await db.request().input('id', id).query(`UPDATE mdm.ChangeRequest SET state = 'withdrawn' WHERE id = @id`);
+    expect((await scope()).ok).toBe(true);
+    expect((await mode('direct')).ok).toBe(true);
+    await expect(steward.functions.setEditMode.invoke({ input: { ...k, editMode: 'approval' } })).rejects.toThrow(/Forbidden/);
+  });
+
+  test('canSubmit and canApprove follow the role, canWrite stays false for both', async () => {
+    const m = await model();
+    await grant('req.cap@example.com', 'requestor', { model: m });
+    await grant('app.cap@example.com', 'approver', { model: m });
+    const cap = async (email: string) => {
+      const e = (await (await signInAs(email)).functions.getCatalog.invoke({ input: {} }))?.models.find((x) => x.code === m)?.entities.find((x) => x.code === 'Customer');
+      return [e?.canWrite, e?.canSubmit, e?.canApprove];
+    };
+    expect(await cap('req.cap@example.com')).toEqual([false, true, false]);
+    expect(await cap('app.cap@example.com')).toEqual([false, false, true]);
+  });
+
   test('invalid default value for the type is a field error', async () => {
     const m = await model();
     expect(errorsOf(await admin.functions.addAttribute.invoke({ input: { modelCode: m, entityCode: 'Customer', attribute: attr({ code: 'n', dataType: 'int', defaultValue: 'abc' }) } })))

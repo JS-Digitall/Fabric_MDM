@@ -113,6 +113,7 @@ function EntityCard({ catalog, model, entity, onChanged }: { catalog: CatalogDto
           }))} />
         </div>
       )}
+      {entity.canAdmin && <EditModeSwitch model={model} entity={entity} onSaved={onChanged} />}
       {entity.canAdmin && attrs.length > 0 && <ScopePicker model={model} entity={entity} onSaved={onChanged} />}
       {entity.canAdmin && <AttributeForm catalog={catalog} modelCode={model.code} entityCode={entity.code} onAdded={onChanged} />}
     </section>
@@ -128,6 +129,20 @@ function typeText(catalog: CatalogDto, a: EntityDto['attributes'][number]): stri
     return `→ ${e?.name ?? a.reference.entityCode}`;
   }
   return TYPE_LABEL[a.dataType] ?? a.dataType;
+}
+
+/** Approval on or off; switching off is refused while requests are open, and the refusal shows here. */
+function EditModeSwitch({ model, entity, onSaved }: { model: ModelDto; entity: EntityDto; onSaved: () => void }) {
+  const { busy, run, otherErrors } = useAction();
+  return (
+    <div className="flex flex-col gap-2">
+      <Field label="Changes need approval" inline>
+        {(p) => <input {...p} type="checkbox" className="size-4 accent-[var(--color-primary)]" checked={entity.editMode === 'approval'} disabled={busy}
+          onChange={(e) => void run(() => mdm('setEditMode', { modelCode: model.code, entityCode: entity.code, editMode: e.target.checked ? 'approval' : 'direct' }), onSaved)} />}
+      </Field>
+      <FormErrors errors={otherErrors([])} />
+    </div>
+  );
 }
 
 function ScopePicker({ model, entity, onSaved }: { model: ModelDto; entity: EntityDto; onSaved: () => void }) {

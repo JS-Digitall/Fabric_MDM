@@ -14,7 +14,7 @@ export type ScopeAttrs = [string | null, string | null, string | null];
 export interface FieldError {
   field: string | null;
   code: 'required' | 'type' | 'tooLong' | 'precision' | 'range' | 'reference' | 'conflict'
-    | 'transition' | 'duplicate' | 'invalid' | 'notSupported' | 'forbiddenField' | 'lastAdmin';
+    | 'transition' | 'duplicate' | 'invalid' | 'notSupported' | 'forbiddenField' | 'lastAdmin' | 'approvalRequired' | 'pending';
   message: string;
 }
 
@@ -64,6 +64,8 @@ export interface EntityDto {
   attributes: AttributeDto[];
   canAdmin: boolean;
   canWrite: boolean;
+  canSubmit: boolean;
+  canApprove: boolean;
   owners: string[];
 }
 
@@ -95,6 +97,8 @@ export interface MemberRow {
   values: Record<string, MemberValue>;
   /** Attribute codes left out of `values`. */
   masked: string[];
+  /** Only on approval entities with an open request; requestId is null when the viewer can't see it. */
+  pending?: { requestId: string | null; mine: boolean };
 }
 
 export type FilterOp = 'eq' | 'ne' | 'lt' | 'le' | 'gt' | 'ge' | 'contains' | 'startsWith' | 'in' | 'isNull';
@@ -118,6 +122,8 @@ export interface HistoryEntry {
   changedAt: string;
   channel: Channel;
   masked: string[];
+  changeRequestId: string | null;
+  approvedBy: string | null;
 }
 
 export interface MemberKey extends EntityRef { code: string }
@@ -125,6 +131,42 @@ export interface MemberKey extends EntityRef { code: string }
 export interface BatchRowInput { code: string; expectedVersion: number; name?: string | null; values?: Record<string, MemberValue> }
 /** One per input row, in input order. */
 export type BatchRowResult = { code: string; ok: true; member: MemberRow } | { code: string; ok: false; errors: FieldError[] };
+
+export type ChangeKind = 'create' | 'update' | 'status';
+export type ChangeState = 'pending' | 'approved' | 'rejected' | 'withdrawn';
+export interface ProposedChange { name?: string | null; values?: Record<string, MemberValue>; status?: MemberStatus }
+export interface ChangeRequestSummary extends MemberKey {
+  id: string; kind: ChangeKind; state: ChangeState; revision: number;
+  requestedBy: string; requestedAt: string; updatedAt: string;
+  decidedBy: string | null; decidedAt: string | null;
+  channel: 'ui' | 'grid' | 'api'; batchId: string | null; stale: boolean;
+}
+export interface ChangeRequestComment { id: string; author: string; createdAt: string; body: string }
+export interface ChangeRequestDetail extends ChangeRequestSummary {
+  current: MemberRow | null;                       // masked for the viewer; null for create
+  proposed: { name: string | null; status: MemberStatus; values: Record<string, MemberValue>; masked: string[] };
+  changedFields: string[];                         // 'name' | 'status' | attribute codes; masked ones included
+  comments: ChangeRequestComment[];
+  canDecide: boolean; canEdit: boolean;            // canEdit = requester and pending
+}
+export type BatchSubmitResult = { code: string; ok: true; request: ChangeRequestSummary } | { code: string; ok: false; errors: FieldError[] };
+export type BatchDecideResult = { id: string; ok: true; request: ChangeRequestSummary } | { id: string; ok: false; errors: FieldError[] };
+
+/** The change request Functions; part of MdmFunctionsSchema. */
+export type ChangeRequestFunctionsSchema = {
+  submitChangeRequest: { input: { input: MemberKey & { kind: ChangeKind; baseVersion?: number; name?: string | null; values?: Record<string, MemberValue>; status?: MemberStatus; channel?: 'ui' | 'api' } }; output: Result<ChangeRequestSummary> };
+  submitChangeRequests: { input: { input: EntityRef & { rows: BatchRowInput[] } }; output: Result<BatchSubmitResult[]> };
+  updateChangeRequest: { input: { input: { id: string; expectedRevision: number } & ProposedChange }; output: Result<ChangeRequestSummary> };
+  withdrawChangeRequest: { input: { input: { id: string; expectedRevision: number } }; output: Result<ChangeRequestSummary> };
+  decideChangeRequest: { input: { input: { id: string; expectedRevision: number; decision: 'approve' | 'reject'; comment?: string } }; output: Result<ChangeRequestSummary> };
+  decideChangeRequests: { input: { input: { items: { id: string; expectedRevision: number }[]; decision: 'approve' | 'reject'; comment?: string } }; output: Result<BatchDecideResult[]> };
+  listChangeRequests: {
+    input: { input: { view: 'toDecide' | 'mine'; state?: ChangeState; modelCode?: string; entityCode?: string; batchId?: string; after?: string; pageSize?: number } };
+    output: { rows: ChangeRequestSummary[]; nextCursor: string | null; total: number };
+  };
+  getChangeRequest: { input: { input: { id: string } }; output: ChangeRequestDetail | null };
+  addChangeRequestComment: { input: { input: { id: string; body: string } }; output: Result<ChangeRequestComment> };
+};
 
 export type MdmFunctionsSchema = {
   getCatalog: { input: { input: Record<string, never> }; output: CatalogDto };
@@ -142,6 +184,7 @@ export type MdmFunctionsSchema = {
     output: Result<AttributeDto>;
   };
   setScopeAttrs: { input: { input: EntityRef & { scopeAttrs: ScopeAttrs } }; output: Result<EntityDto> };
+  setEditMode: { input: { input: EntityRef & { editMode: 'direct' | 'approval' } }; output: Result<EntityDto> };
   queryMembers: { input: { input: MemberQuery }; output: { rows: MemberRow[]; nextCursor: string | null } };
   getMember: { input: { input: MemberKey }; output: MemberRow | null };
   createMember: {
@@ -168,4 +211,4 @@ export type MdmFunctionsSchema = {
   setFieldAccess: { input: { input: EntityRef & { attributeCode: string; role: Role; access: FieldAccess | null } }; output: Result<FieldRule> };
   getSecurityLog: { input: { input: { modelCode: string | null; after?: number } }; output: { entries: SecurityLogEntry[]; next: number | null } };
   setOwners: { input: { input: { modelCode: string; entityCode: string | null; owners: string[] } }; output: Result<string[]> };
-};
+} & ChangeRequestFunctionsSchema;

@@ -6,7 +6,7 @@ import { controlClass, DataTable, EmptyState, ErrorState, FormErrors, LoadingSta
 import { ROLE_LABEL } from '../lifecycle';
 
 const ROLES = Object.keys(ROLE_LABEL) as Role[];
-const CAN_WRITE: Role[] = ['administrator', 'steward']; // mirrors the server's write cap
+const CAN_WRITE: Role[] = ['administrator', 'steward', 'requestor']; // mirrors the server's write cap (requestors write via requests)
 const ACCESS_LABEL: Record<FieldAccess, string> = { none: 'None', read: 'Read', write: 'Write' };
 
 /** Roles × fields: defaults muted, overrides chosen per cell; the Sensitive flag per field. */
