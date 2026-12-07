@@ -41,7 +41,7 @@ export function mappingErrors(targets: Target[]): string[] {
   return errors;
 }
 
-const isoDate = (d: Date) => (d.getTime() % 86_400_000 === 0 ? d.toISOString().slice(0, 10) : d.toISOString());
+export const isoDate = (d: Date) => (d.getTime() % 86_400_000 === 0 ? d.toISOString().slice(0, 10) : d.toISOString());
 
 export function toImportRows(sheet: Sheet, targets: Target[], entity: EntityDto) {
   const types = new Map(entity.attributes.map((a) => [a.code, a.dataType]));

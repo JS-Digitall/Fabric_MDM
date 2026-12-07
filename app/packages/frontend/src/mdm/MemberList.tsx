@@ -11,6 +11,7 @@ import type {
 import { mdm } from '@/lib/mdm';
 import { cn } from '@/lib/utils';
 import { ExportButton } from './import/ExportButton';
+import { ImportWizard } from './import/ImportWizard';
 import { STATUS_LABEL } from './lifecycle';
 import { formatRoute } from './route';
 import { chunk, parseTsv, toCellValue, withEdit, type RowEdits } from './grid-edit';
@@ -74,8 +75,9 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
   const [draft, setDraft] = useState('');
   const [q, setQ] = useState<Query>({ search: '', status: 'live', orderBy: [] });
   const [page, setPage] = useState<Page | null>(null);
+  const [imports, setImports] = useState(0); // bumped after an import, to reload the page
   // Which query the shown page answers; while it differs from the current one, a request is running.
-  const queryKey = JSON.stringify([q, modelCode, entityCode, reloadToken]);
+  const queryKey = JSON.stringify([q, modelCode, entityCode, reloadToken, imports]);
   const [pageKey, setPageKey] = useState(queryKey);
   const fetching = page !== null && pageKey !== queryKey;
   const [error, setError] = useState<string | null>(null);
@@ -131,7 +133,7 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
     return () => { live = false; };
     // request reads q, modelCode and entityCode
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q, modelCode, entityCode, reloadToken]);
+  }, [q, modelCode, entityCode, reloadToken, imports]);
 
   // A newly saved member replaces its row once (state adjusted during render, not in an effect).
   const [applied, setApplied] = useState(updated);
@@ -332,6 +334,7 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
             {Object.entries(STATUS_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
           {entity && <ExportButton key={`${modelCode}/${entityCode}`} entity={entity} query={currentQuery()} disabled={dirty} />}
+          {canEdit && <ImportWizard key={entityKey} modelCode={modelCode} entity={entity} disabled={dirty} onImported={() => setImports((n) => n + 1)} />}
           {dirty && (
             <div className="ml-auto flex items-center gap-2">
               <span role="status" className="tabular text-200 text-muted-foreground">{formatInt(changed)} {changed === 1 ? 'row' : 'rows'} changed</span>
