@@ -6,6 +6,8 @@ import { mdm } from '@/lib/mdm';
 import { CatalogDesigner } from './CatalogDesigner';
 import { EntityWorkspace } from './EntityWorkspace';
 import { MyAccess } from './MyAccess';
+import { RequestDetail } from './requests/RequestDetail';
+import { RequestInbox } from './requests/RequestInbox';
 import { SecurityScreen } from './security/SecurityScreen';
 import { formatRoute, useRoute, type Route } from './route';
 import { appName, logo } from '@/brand';
@@ -32,6 +34,16 @@ export function AppShell() {
   const routeKey = formatRoute(route);
   useEffect(() => { window.scrollTo(0, 0); }, [routeKey]); // each view starts at its top; braces: newer browsers return a Promise
 
+  const [waiting, setWaiting] = useState(0);
+  useEffect(() => {
+    let live = true;
+    mdm('listChangeRequests', { view: 'toDecide', pageSize: 1 }).then(
+      (r) => { if (live) setWaiting(r?.total ?? 0); },
+      () => { if (live) setWaiting(0); }, // the count is a hint: a failure shows none rather than breaking the shell
+    );
+    return () => { live = false; };
+  }, [routeKey]);
+
   const catalog = load.state === 'ready' ? load.catalog : null;
   const workspace = route.view === 'entity' || route.view === 'member' || route.view === 'newMember';
   return (
@@ -49,7 +61,7 @@ export function AppShell() {
         </Button>
       </header>
       <div className="flex min-h-0 flex-1">
-        {catalog && <Rail catalog={catalog} route={route} />}
+        {catalog && <Rail catalog={catalog} route={route} waiting={waiting} />}
         <main className={workspace && catalog ? 'flex min-w-0 flex-1 flex-col bg-card' : 'min-w-0 flex-1 overflow-auto p-6'}>
           {load.state === 'loading' && <LoadingState label="Loading catalog…" />}
           {load.state === 'error' && (
@@ -62,7 +74,7 @@ export function AppShell() {
   );
 }
 
-const routeModel = (r: Route) => (r.view === 'home' || r.view === 'security' ? undefined : r.model);
+const routeModel = (r: Route) => ('model' in r && r.view !== 'security' ? r.model : undefined);
 const routeEntity = (r: Route) => (r.view === 'entity' || r.view === 'member' || r.view === 'newMember' ? r.entity : undefined);
 
 function Breadcrumb({ catalog, route }: { catalog: CatalogDto; route: Route }) {
@@ -96,6 +108,8 @@ function Page({ catalog, route, onChanged }: { catalog: CatalogDto; route: Route
       return <EntityWorkspace key={`${route.model}/${route.entity}`} catalog={catalog} modelCode={route.model} entityCode={route.entity}
         code={route.view === 'member' ? route.code : undefined} isNew={route.view === 'newMember'} />;
     case 'security': return <SecurityScreen catalog={catalog} model={route.model} entity={route.entity} onChanged={onChanged} />;
+    case 'requests': return <RequestInbox key={route.tab} catalog={catalog} tab={route.tab} />;
+    case 'request': return <RequestDetail key={route.id} catalog={catalog} id={route.id} />;
   }
 }
 
@@ -107,12 +121,24 @@ const railLabel = 'px-2 pb-1 pt-2 text-110 font-semibold uppercase tracking-[0.0
 const canAdminAny = (c: CatalogDto) => c.caller.canCreateModels || c.models.some((m) => m.canAdmin || m.entities.some((e) => e.canAdmin));
 
 /** Models, then the current model's entities. The current item is marked with the accent edge. */
-function Rail({ catalog, route }: { catalog: CatalogDto; route: Route }) {
+function Rail({ catalog, route, waiting }: { catalog: CatalogDto; route: Route; waiting: number }) {
   const current = formatRoute(route);
   const model = catalog.models.find((m) => m.code === routeModel(route));
   const entity = routeEntity(route);
   return (
     <nav aria-label="Models" className="w-58 shrink-0 overflow-y-auto border-r border-border bg-background px-2 py-3">
+      <ul className="mb-3">
+        <li>
+          <a href={formatRoute({ view: 'requests', tab: 'toDecide' })} className={railLink}
+            aria-current={route.view === 'requests' || route.view === 'request' ? 'page' : undefined}>
+            Change requests
+            {waiting > 0 && (<>
+              <span aria-hidden className="tabular ml-auto rounded-[var(--radius)] bg-muted px-1.5 text-200 font-semibold">{waiting}</span>
+              <span className="sr-only">, {waiting} waiting for you</span>
+            </>)}
+          </a>
+        </li>
+      </ul>
       <p className={railLabel}>Models</p>
       {catalog.models.length === 0 && <p className="px-2 text-130 text-muted-foreground">No models</p>}
       <ul>

@@ -58,6 +58,24 @@ describe('AppShell', () => {
     expect(screen.queryByRole('link', { name: 'Security' })).toBeNull();
   });
 
+  it('links to change requests with the count waiting for me', async () => {
+    mdmMock.mockImplementation(async (name: string) => (name === 'getCatalog' ? catalogFixture() : { rows: [], nextCursor: null, total: 3 }) as never);
+    render(<AppShell />);
+    const link = await screen.findByRole('link', { name: /^Change requests/ });
+    expect(link).toHaveAccessibleName('Change requests, 3 waiting for you');
+    expect(link).toHaveAttribute('href', '#/requests');
+    expect(mdmMock).toHaveBeenCalledWith('listChangeRequests', { view: 'toDecide', pageSize: 1 });
+  });
+
+  it('shows no count when nothing waits or the count fails', async () => {
+    mdmMock.mockImplementation(async (name: string) => {
+      if (name === 'getCatalog') return catalogFixture() as never;
+      throw new Error('Forbidden: nope');
+    });
+    render(<AppShell />);
+    expect(await screen.findByRole('link', { name: 'Change requests' })).toBeVisible();
+  });
+
   it('shows an actionable error when the catalog cannot load', async () => {
     mdmMock.mockRejectedValue(new Error('Forbidden: nope'));
     render(<AppShell />);
