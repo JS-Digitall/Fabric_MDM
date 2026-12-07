@@ -91,7 +91,8 @@ describe('security functions', () => {
 
   test('last global administrator cannot be revoked', async () => {
     const db = await sqlAdmin();
-    // Leave exactly one global administrator row (admin@example.com).
+    // Leave exactly one global administrator row (admin@example.com). This deletes rows other files share; safe only
+    // because int files run serially (fileParallelism: false) and each file's beforeAll re-grants what it needs.
     await db.request().query(`DELETE FROM mdm.RoleAssignment WHERE role = 'administrator' AND modelCode IS NULL AND entityCode IS NULL
       AND id <> (SELECT TOP (1) id FROM mdm.RoleAssignment WHERE userEmail = 'admin@example.com' AND role = 'administrator' AND modelCode IS NULL AND entityCode IS NULL)`);
     const last = (await admin.functions.listAccess.invoke({ input: { modelCode: null, entityCode: null } })).filter((x) => x.role === 'administrator');
