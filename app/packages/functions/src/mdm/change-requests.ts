@@ -57,7 +57,8 @@ export function toSummary(r: RequestRow, liveVersion: number | null): ChangeRequ
     id: String(r.id), modelCode: r.modelCode, entityCode: r.entityCode, code: r.memberCode, kind: r.kind, state: r.state, revision: r.revision,
     requestedBy: r.requestedBy, requestedAt: r.requestedAt.toISOString(), updatedAt: r.updatedAt.toISOString(),
     decidedBy: r.decidedBy, decidedAt: iso(r.decidedAt), channel: r.channel, batchId: r.batchId === null ? null : String(r.batchId),
-    stale: r.baseVersion !== null && r.baseVersion !== liveVersion,
+    // Only an open request can be stale; a decided one is history.
+    stale: r.state === 'pending' && r.baseVersion !== null && r.baseVersion !== liveVersion,
   };
 }
 

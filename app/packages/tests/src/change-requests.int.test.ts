@@ -9,6 +9,10 @@ let admin: TestClient;
 let requestor: TestClient;
 let steward: TestClient;
 let reader: TestClient;
+let approverEmea: TestClient;
+let approverApac: TestClient;
+let approverBoth: TestClient;
+let requestorBoth: TestClient;
 
 const attr = (x: Record<string, unknown>) => ({
   name: String(x.code), mandatory: false, defaultValue: null, displayWidth: null, description: null, reference: null, ...x,
@@ -19,6 +23,26 @@ type SubmitInput = MdmFunctionsSchema['submitChangeRequest']['input']['input'];
 const submit = (c: TestClient, input: Omit<SubmitInput, 'modelCode' | 'entityCode'>) =>
   c.functions.submitChangeRequest.invoke({ input: { modelCode: m, entityCode: 'Customer', ...input } });
 const edit = (c: TestClient, code: string, values: Record<string, string>) => submit(c, { code, kind: 'update', baseVersion: 1, values });
+const idOf = <T extends { id: string }>(r: Result<T>) => {
+  if (!r.ok) throw new Error(errorsOf(r).join());
+  return r.value.id;
+};
+/** The open request of a member, read directly. */
+async function pendingOf(code: string): Promise<{ id: string; revision: number }> {
+  const r = await (await sqlAdmin()).request().input('m', m).input('c', code)
+    .query<{ id: string; revision: number }>(`SELECT id, revision FROM mdm.ChangeRequest WHERE modelCode = @m AND memberCode = @c AND state = 'pending'`);
+  if (!r.recordset[0]) throw new Error(`no pending request for ${code}`);
+  return { id: String(r.recordset[0].id), revision: r.recordset[0].revision };
+}
+const decide = (c: TestClient, id: string, expectedRevision: number, decision: 'approve' | 'reject', comment?: string) =>
+  c.functions.decideChangeRequest.invoke({ input: { id, expectedRevision, decision, comment } });
+const approve = async (c: TestClient, code: string) => {
+  const p = await pendingOf(code);
+  return decide(c, p.id, p.revision, 'approve');
+};
+const list = (c: TestClient, input: Partial<MdmFunctionsSchema['listChangeRequests']['input']['input']> & { view: 'toDecide' | 'mine' }) =>
+  c.functions.listChangeRequests.invoke({ input: { modelCode: m, ...input } });
+const NO_ID = '00000000-0000-0000-0000-000000000000';
 
 beforeAll(async () => {
   m = uniqueCode('cr');
@@ -34,8 +58,9 @@ beforeAll(async () => {
     await add({ code: 'salary', name: 'Salary', dataType: 'decimal', precision: 18, scale: 2, isSensitive: true }),
   ]) expect(r.ok).toBe(true);
   expect((await admin.functions.setScopeAttrs.invoke({ input: { modelCode: m, entityCode: 'Customer', scopeAttrs: ['region', null, null] } })).ok).toBe(true);
-  await (await sqlAdmin()).request().query(`INSERT INTO [${m}].[Region] (code, status) VALUES ('EMEA', 'active'), ('APAC', 'active')`);
-  for (const code of ['E1', 'E2', 'E4', 'E5', 'E6', 'E9', 'B1', 'B2', 'B3']) {
+  await (await sqlAdmin()).request()
+    .query(`INSERT INTO [${m}].[Region] (code, status) VALUES ('EMEA', 'active'), ('APAC', 'active'), ('NORTH', 'active')`);
+  for (const code of ['E1', 'E2', 'E3', 'E4', 'E5', 'E6', 'E7', 'E8', 'E9', 'E10', 'E11', 'B1', 'B2', 'B3']) {
     expect((await admin.functions.createMember.invoke({ input: { ...key(code), name: null, values: { region: 'EMEA' } } })).ok).toBe(true);
   }
   expect((await admin.functions.setEditMode.invoke({ input: { modelCode: m, entityCode: 'Customer', editMode: 'approval' } })).ok).toBe(true);
@@ -46,9 +71,15 @@ beforeAll(async () => {
   await grant('approver.both@example.com', 'approver', { model: m, scope1: 'EMEA' });
   await grant('approver.both@example.com', 'approver', { model: m, scope1: 'APAC' });
   await grant('reader@example.com', 'readonly', { model: m });
+  for (const scope1 of ['EMEA', 'APAC', 'NORTH']) await grant('requestor.both@example.com', 'requestor', { model: m, scope1 });
+  await grant('requestor.lost@example.com', 'requestor', { model: m, scope1: 'EMEA' });
   requestor = await signInAs('requestor.emea@example.com');
   steward = await signInAs('steward.emea@example.com');
   reader = await signInAs('reader@example.com');
+  approverEmea = await signInAs('approver.emea@example.com');
+  approverApac = await signInAs('approver.apac@example.com');
+  approverBoth = await signInAs('approver.both@example.com');
+  requestorBoth = await signInAs('requestor.both@example.com');
 });
 
 describe('submit', () => {
@@ -151,5 +182,204 @@ describe('submit', () => {
     const r = await requestor.functions.submitChangeRequest.invoke({ input: { ...key('R1', 'Region'), kind: 'create', values: {} } });
     expect(errorsOf(r)).toEqual(['null:invalid']);
     expect(!r.ok && r.errors[0].message).toBe('This entity saves directly');
+  });
+});
+
+describe('decide', () => {
+  test('approve applies the update as the requester and links the history', async () => {
+    const { id } = await pendingOf('E1');
+    const r = await approve(approverEmea, 'E1');
+    expect(r.ok && r.value).toMatchObject({ id, state: 'approved', decidedBy: 'approver.emea@example.com', stale: false });
+    expect(await admin.functions.getMember.invoke({ input: key('E1') }))
+      .toMatchObject({ version: 2, values: { segment: 'Big' }, modifiedBy: 'requestor.emea@example.com' });
+    const h = await admin.functions.getMemberHistory.invoke({ input: key('E1') });
+    expect(h.find((e) => e.version === 2)).toMatchObject({
+      changeRequestId: id, approvedBy: 'approver.emea@example.com', changedBy: 'requestor.emea@example.com', channel: 'api',
+    });
+  });
+
+  test('nobody approves their own request', async () => {
+    const own = await edit(steward, 'E7', { segment: 'Own' });
+    await expect(decide(steward, idOf(own), 1, 'approve')).rejects.toThrow(/forbidden/i);
+    const mine = await edit(admin, 'E10', { segment: 'Mine' });
+    await expect(decide(admin, idOf(mine), 1, 'approve')).rejects.toThrow(/forbidden/i);
+  });
+
+  test('out of scope looks exactly like a missing id', async () => {
+    const { id, revision } = await pendingOf('E9');
+    const message = async (p: Promise<unknown>) => (await p.then(() => 'resolved', (e: Error) => e.message));
+    const outOfScope = await message(decide(approverApac, id, revision, 'approve'));
+    const missing = await message(decide(approverApac, NO_ID, 1, 'approve'));
+    expect(outOfScope).toMatch(/forbidden/i);
+    expect(outOfScope.replace(id, '<id>')).toBe(missing.replace(NO_ID, '<id>'));
+    expect(await approverApac.functions.getChangeRequest.invoke({ input: { id } })).toBeNull();
+    expect(await approverApac.functions.getChangeRequest.invoke({ input: { id: NO_ID } })).toBeNull();
+  });
+
+  test('a move needs an approver covering both regions', async () => {
+    const id = idOf(await submit(requestorBoth, { code: 'E3', kind: 'update', baseVersion: 1, values: { region: 'APAC' } }));
+    for (const c of [approverEmea, approverApac]) {
+      expect(await c.functions.getChangeRequest.invoke({ input: { id } })).toBeNull();
+      expect((await list(c, { view: 'toDecide', pageSize: 200 })).rows.map((r) => r.id)).not.toContain(id);
+    }
+    expect((await list(approverApac, { view: 'toDecide' })).total).toBe(0);
+    expect((await list(approverBoth, { view: 'toDecide', pageSize: 200 })).rows.map((r) => r.id)).toContain(id);
+    expect(await approverBoth.functions.getChangeRequest.invoke({ input: { id } })).toMatchObject({ id, canDecide: true, canEdit: false });
+    expect(errorsOf(await decide(approverBoth, id, 1, 'approve'))).toEqual([]);
+    expect(await admin.functions.getMember.invoke({ input: key('E3') })).toMatchObject({ values: { region: 'APAC' } });
+  });
+
+  test('a stale request is refused until the requester updates it', async () => {
+    const id = idOf(await edit(requestor, 'E4', { segment: 'Late' }));
+    const db = await sqlAdmin();
+    const mode = (v: string) => db.request().input('m', m).input('v', v)
+      .query(`UPDATE e SET editMode = @v FROM mdm.Entity e JOIN mdm.Model mo ON mo.id = e.modelId WHERE mo.code = @m AND e.code = 'Customer'`);
+    await mode('direct');
+    expect((await admin.functions.updateMember.invoke({ input: { ...key('E4'), expectedVersion: 1, values: { segment: 'Direct' } } })).ok).toBe(true);
+    await mode('approval');
+    const r = await decide(approverEmea, id, 1, 'approve');
+    expect(errorsOf(r)).toEqual(['null:conflict']);
+    expect(!r.ok && r.errors[0].message).toBe('The member changed since this request was made');
+    expect(await approverEmea.functions.getChangeRequest.invoke({ input: { id } })).toMatchObject({ state: 'pending', stale: true });
+    const u = await requestor.functions.updateChangeRequest.invoke({ input: { id, expectedRevision: 1, values: { segment: 'Late' } } });
+    expect(u.ok && u.value).toMatchObject({ revision: 2, stale: false });
+    expect(errorsOf(await decide(approverEmea, id, 2, 'approve'))).toEqual([]);
+    expect(await admin.functions.getMember.invoke({ input: key('E4') })).toMatchObject({ version: 3, values: { segment: 'Late' } });
+  });
+
+  test('approve applies after the requester lost access', async () => {
+    const lost = await signInAs('requestor.lost@example.com');
+    const id = idOf(await edit(lost, 'E8', { segment: 'Gone' }));
+    await (await sqlAdmin()).request().query(`DELETE FROM mdm.RoleAssignment WHERE userEmail = 'requestor.lost@example.com'`);
+    expect(errorsOf(await decide(approverEmea, id, 1, 'approve'))).toEqual([]);
+    expect(await admin.functions.getMember.invoke({ input: key('E8') })).toMatchObject({ values: { segment: 'Gone' }, modifiedBy: 'requestor.lost@example.com' });
+  });
+
+  test('data checks re-run on approve: a retired reference blocks it, reject still works', async () => {
+    const id = idOf(await submit(requestorBoth, { code: 'N2', kind: 'create', values: { region: 'NORTH' } }));
+    await (await sqlAdmin()).request().query(`UPDATE [${m}].[Region] SET status = 'retired' WHERE code = 'NORTH'`);
+    expect(errorsOf(await decide(admin, id, 1, 'approve'))).toEqual(['region:reference']);
+    expect(await admin.functions.getChangeRequest.invoke({ input: { id } })).toMatchObject({ state: 'pending' });
+    expect(await admin.functions.getMember.invoke({ input: key('N2') })).toBeNull();
+    expect(errorsOf(await decide(admin, id, 1, 'reject', 'Region is gone'))).toEqual([]);
+  });
+
+  test('reject needs a comment and records it', async () => {
+    const { id, revision } = await pendingOf('E6');
+    expect(errorsOf(await decide(approverEmea, id, revision, 'reject'))).toEqual(['comment:required']);
+    expect(errorsOf(await decide(approverEmea, id, revision, 'reject', '   '))).toEqual(['comment:required']);
+    const r = await decide(approverEmea, id, revision, 'reject', ' Not now ');
+    expect(r.ok && r.value).toMatchObject({ state: 'rejected', decidedBy: 'approver.emea@example.com' });
+    const d = await approverEmea.functions.getChangeRequest.invoke({ input: { id } });
+    expect(d?.comments).toMatchObject([{ author: 'approver.emea@example.com', body: 'Not now' }]);
+    expect(d?.canDecide).toBe(false);
+  });
+
+  test('approving a create inserts the member with history v1', async () => {
+    const { id } = await pendingOf('N1');
+    expect(errorsOf(await approve(approverEmea, 'N1'))).toEqual([]);
+    expect(await admin.functions.getMember.invoke({ input: key('N1') }))
+      .toMatchObject({ version: 1, name: 'New', values: { region: 'EMEA', segment: 'SMB' }, modifiedBy: 'requestor.emea@example.com' });
+    expect(await admin.functions.getMemberHistory.invoke({ input: key('N1') }))
+      .toMatchObject([{ version: 1, changeRequestId: id, approvedBy: 'approver.emea@example.com' }]);
+  });
+
+  test('approving a status change applies it', async () => {
+    expect(errorsOf(await approve(approverEmea, 'E2'))).toEqual([]);
+    expect(await admin.functions.getMember.invoke({ input: key('E2') })).toMatchObject({ status: 'retired' });
+  });
+
+  test('a change to a field the approver cannot read shows as changed and hidden', async () => {
+    const add = await admin.functions.addAttribute.invoke({ input: { modelCode: m, entityCode: 'Customer',
+      attribute: attr({ code: 'taxId', dataType: 'text', length: 20, isSensitive: true }) } });
+    expect(add.ok).toBe(true);
+    expect((await admin.functions.setFieldAccess.invoke({ input: { modelCode: m, entityCode: 'Customer', attributeCode: 'taxId', role: 'steward', access: 'write' } })).ok)
+      .toBe(true);
+    const id = idOf(await edit(steward, 'E11', { taxId: 'DE123' }));
+    const d = await approverEmea.functions.getChangeRequest.invoke({ input: { id } });
+    expect(d?.changedFields).toEqual(['taxId']);
+    expect(d?.proposed.masked).toContain('taxId');
+    expect(d?.proposed.values).not.toHaveProperty('taxId');
+    expect(d?.current?.masked).toContain('taxId');
+    expect(d?.proposed.values).toMatchObject({ segment: 'SMB', region: 'EMEA' });
+    expect(errorsOf(await decide(approverEmea, id, 1, 'approve'))).toEqual([]);
+    expect(await steward.functions.getMember.invoke({ input: key('E11') })).toMatchObject({ values: { taxId: 'DE123' } });
+  });
+
+  test('decideChangeRequests decides each item on its own', async () => {
+    const [b1, b3, e9] = await Promise.all(['B1', 'B3', 'E9'].map(pendingOf));
+    const r = await approverEmea.functions.decideChangeRequests.invoke({ input: { decision: 'approve', items: [
+      { id: b1.id, expectedRevision: b1.revision }, { id: e9.id, expectedRevision: e9.revision + 1 }, { id: b3.id, expectedRevision: b3.revision },
+    ] } });
+    if (!r.ok) throw new Error(errorsOf(r).join());
+    expect(r.value.map((x) => (x.ok ? 'ok' : x.errors.map((e) => e.code).join()))).toEqual(['ok', 'conflict', 'ok']);
+    expect(r.value.map((x) => x.id)).toEqual([b1.id, e9.id, b3.id]);
+  });
+});
+
+describe('read', () => {
+  test('a reader sees no requests', async () => {
+    const { id } = await pendingOf('E5');
+    expect(await reader.functions.getChangeRequest.invoke({ input: { id } })).toBeNull();
+    expect((await list(reader, { view: 'toDecide' })).total).toBe(0);
+    expect((await list(reader, { view: 'mine' })).total).toBe(0);
+  });
+
+  test('mine lists the requester\'s requests in every state, newest first, in pages', async () => {
+    const all = await list(requestor, { view: 'mine', pageSize: 200 });
+    expect(all.rows.every((r) => r.requestedBy === 'requestor.emea@example.com')).toBe(true);
+    expect(new Set(all.rows.map((r) => r.state))).toEqual(new Set(['pending', 'approved', 'withdrawn']));
+    expect(all.total).toBe(all.rows.length);
+    const times = all.rows.map((r) => r.requestedAt);
+    expect([...times].sort().reverse()).toEqual(times);
+    const first = await list(requestor, { view: 'mine', pageSize: 2 });
+    const second = await list(requestor, { view: 'mine', pageSize: 2, after: first.nextCursor! });
+    expect([...first.rows, ...second.rows].map((r) => r.id)).toEqual(all.rows.slice(0, 4).map((r) => r.id));
+    expect(first.total).toBe(all.total);
+    expect((await list(requestor, { view: 'mine', state: 'pending' })).rows.every((r) => r.state === 'pending')).toBe(true);
+  });
+
+  test('the batchId filter returns exactly the batch', async () => {
+    const { batchId } = (await list(requestor, { view: 'mine', pageSize: 200 })).rows.find((r) => r.code === 'B1')!;
+    const r = await list(requestor, { view: 'mine', batchId: batchId! });
+    expect(r.rows.map((x) => x.code).sort()).toEqual(['B1', 'B3']);
+    expect(r.total).toBe(2);
+  });
+
+  test('toDecide shows pending requests of others in the approve scope, flagged stale', async () => {
+    const { id } = await pendingOf('E5');
+    const r = await list(approverEmea, { view: 'toDecide', pageSize: 200 });
+    expect(r.rows.every((x) => x.state === 'pending' && x.requestedBy !== 'approver.emea@example.com')).toBe(true);
+    expect(r.rows.find((x) => x.id === id)).toMatchObject({ stale: false });
+    expect(r.total).toBe(r.rows.length);
+  });
+
+  test('the requester sees their request with canEdit', async () => {
+    const { id } = await pendingOf('E5');
+    const d = await requestor.functions.getChangeRequest.invoke({ input: { id } });
+    expect(d).toMatchObject({ id, canEdit: true, canDecide: false, changedFields: ['segment'], proposed: { values: { segment: 'B' } } });
+    expect(d?.current).toMatchObject({ code: 'E5', values: { segment: 'SMB' } });
+  });
+});
+
+describe('comments', () => {
+  test('requester and approver comment; a reader cannot', async () => {
+    const { id } = await pendingOf('E5');
+    const a = await requestor.functions.addChangeRequestComment.invoke({ input: { id, body: ' Please check ' } });
+    expect(a.ok && a.value).toMatchObject({ author: 'requestor.emea@example.com', body: 'Please check' });
+    expect((await approverEmea.functions.addChangeRequestComment.invoke({ input: { id, body: 'Looking' } })).ok).toBe(true);
+    await expect(reader.functions.addChangeRequestComment.invoke({ input: { id, body: 'Hi' } })).rejects.toThrow(/forbidden/i);
+    const d = await requestor.functions.getChangeRequest.invoke({ input: { id } });
+    expect(d?.comments.map((c) => c.body)).toEqual(['Please check', 'Looking']);
+  });
+
+  test('body rules and closed requests', async () => {
+    const { id } = await pendingOf('E5');
+    expect(errorsOf(await requestor.functions.addChangeRequestComment.invoke({ input: { id, body: '  ' } }))).toEqual(['body:required']);
+    expect(errorsOf(await requestor.functions.addChangeRequestComment.invoke({ input: { id, body: 'x'.repeat(4001) } }))).toEqual(['body:tooLong']);
+    const e1 = (await list(requestor, { view: 'mine', pageSize: 200 })).rows.find((r) => r.code === 'E1')!;
+    const closed = await requestor.functions.addChangeRequestComment.invoke({ input: { id: e1.id, body: 'Late' } });
+    expect(errorsOf(closed)).toEqual(['null:invalid']);
+    expect(!closed.ok && closed.errors[0].message).toBe('This request is closed');
   });
 });
