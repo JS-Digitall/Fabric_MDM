@@ -132,14 +132,33 @@ describe('EntityWorkspace', () => {
       await waitFor(() => expect(window.location.hash).toBe('#/m/crm/e/Region'));
     });
 
-    it('holds opening a member on a narrow screen', async () => {
+    it('lets a narrow screen open a member of the same entity and keeps the hidden grid edits', async () => {
       window.innerWidth = 1024;
       window.history.replaceState(null, '', '#/m/crm/e/Customer');
       render(<AppShell />);
       await editGrid();
       go('#/m/crm/e/Customer/c/C1');
+      expect(await screen.findByRole('textbox', { name: 'Name' })).toHaveValue('Name C1');
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(screen.queryByRole('searchbox', { name: /search members/i })).toBeNull(); // the grid is hidden
+      go('#/m/crm/e/Customer');
+      expect(await screen.findByText('1 row changed')).toBeVisible();
+      go('#/m/crm/e/Region');
       expect(await screen.findByRole('dialog', { name: 'Discard unsaved grid changes?' })).toBeVisible();
-      expect(screen.getByText('1 row changed')).toBeVisible();
+    });
+
+    it('keeps grid edits and the guard when the window narrows with a member open', async () => {
+      window.innerWidth = 1440;
+      window.history.replaceState(null, '', '#/m/crm/e/Customer/c/C1');
+      render(<AppShell />);
+      await editGrid();
+      act(() => { window.innerWidth = 1024; window.dispatchEvent(new Event('resize')); });
+      expect(await screen.findByRole('link', { name: /back to list/i })).toBeVisible();
+      expect(screen.queryByRole('complementary', { name: 'Member' })).toBeNull();
+      go('#/m/crm/e/Region');
+      expect(await screen.findByRole('dialog', { name: 'Discard unsaved grid changes?' })).toBeVisible();
+      expect(screen.getByText('1 row has changes that are not saved.')).toBeVisible();
+      expect(window.location.hash).toBe('#/m/crm/e/Customer/c/C1');
     });
 
     it('Keep editing closes the dialog and stays', async () => {

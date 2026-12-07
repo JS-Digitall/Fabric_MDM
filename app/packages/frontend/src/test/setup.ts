@@ -19,12 +19,15 @@ declare module 'vitest' {
 }
 
 // jsdom has no matchMedia; components that follow the system theme need one.
-// `(min-width: Npx)` is answered from window.innerWidth so layout tests can pick a width.
+// `(min-width: Npx)` is answered from window.innerWidth so layout tests can pick a width;
+// dispatching a window 'resize' notifies 'change' listeners.
 if (!window.matchMedia) {
   window.matchMedia = (query: string) => ({
-    matches: /min-width:\s*(\d+)px/.test(query) && window.innerWidth >= Number(/min-width:\s*(\d+)px/.exec(query)![1]),
+    get matches() { return /min-width:\s*(\d+)px/.test(query) && window.innerWidth >= Number(/min-width:\s*(\d+)px/.exec(query)![1]); },
     media: query, onchange: null,
-    addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {},
+    addEventListener: (_: string, l: EventListener) => window.addEventListener('resize', l),
+    removeEventListener: (_: string, l: EventListener) => window.removeEventListener('resize', l),
+    addListener: () => {}, removeListener: () => {},
     dispatchEvent: () => false,
   }) as MediaQueryList;
 }

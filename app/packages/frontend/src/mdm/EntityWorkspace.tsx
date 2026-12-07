@@ -8,8 +8,9 @@ import { formatRoute, parseRoute, setNavigationGuard } from './route';
 export const SPLIT_QUERY = '(min-width: 1280px)';
 
 /**
- * One entity's members. Wide screens keep the grid beside the open member, so its search, filter,
- * sort and loaded pages survive moving between members; narrow screens show one or the other.
+ * One entity's members. Wide screens keep the grid beside the open member; narrow screens show one or
+ * the other, hiding the grid rather than unmounting it. Either way its search, filter, sort, loaded pages
+ * and unsaved edits survive moving between members.
  * While the detail or the grid has unsaved edits, navigation is held; the detail asks to save or
  * discard, the grid asks here.
  */
@@ -27,10 +28,10 @@ export function EntityWorkspace({ catalog, modelCode, entityCode, code, isNew }:
   const gridDirty = gridCount > 0;
   const routeKey = isNew ? 'new' : code;
 
-  /** On a wide screen the grid stays mounted when only the open member (or none) changes. */
+  /** The grid stays mounted when only the open member (or none) changes. */
   const keepsList = (h: string) => {
     const r = parseRoute(h);
-    return wide && (r.view === 'member' || r.view === 'newMember' || r.view === 'entity') && r.model === modelCode && r.entity === entityCode;
+    return (r.view === 'member' || r.view === 'newMember' || r.view === 'entity') && r.model === modelCode && r.entity === entityCode;
   };
 
   // Re-runs on every route change, which also re-arms the guard after a pass-through navigation.
@@ -45,7 +46,7 @@ export function EntityWorkspace({ catalog, modelCode, entityCode, code, isNew }:
       setPending(h);
     });
     return () => setNavigationGuard(null);
-  }, [dirty, gridDirty, wide, modelCode, entityCode, routeKey]); // eslint-disable-line react-hooks/exhaustive-deps -- keepsList only reads these
+  }, [dirty, gridDirty, modelCode, entityCode, routeKey]); // eslint-disable-line react-hooks/exhaustive-deps -- keepsList only reads these
 
   /** Go to the held route: drop the guard first so it goes through. */
   const leave = () => {
@@ -73,12 +74,15 @@ export function EntityWorkspace({ catalog, modelCode, entityCode, code, isNew }:
     />
   );
 
-  if (detail && !wide) return <div className="min-h-0 flex-1 overflow-auto"><div className="max-w-3xl">{detail}</div></div>;
+  const narrowDetail = !!detail && !wide;
   return (
     <div className="flex min-h-0 flex-1">
-      <MemberList catalog={catalog} modelCode={modelCode} entityCode={entityCode}
-        selectedCode={isNew ? undefined : code} updated={updated} reloadToken={reloadToken}
-        onChangedCount={setGridCount} discardToken={discardToken} />
+      {/* Hidden, not unmounted, behind a narrow-screen detail: unsaved grid edits and their guard must survive. */}
+      <div hidden={narrowDetail} className="flex min-h-0 min-w-0 flex-1">
+        <MemberList catalog={catalog} modelCode={modelCode} entityCode={entityCode}
+          selectedCode={isNew ? undefined : code} updated={updated} reloadToken={reloadToken}
+          onChangedCount={setGridCount} discardToken={discardToken} />
+      </div>
       <Dialog open={pending !== null && !dirty && gridDirty} onClose={() => setPending(null)} title="Discard unsaved grid changes?"
         footer={<>
           <Button variant="ghost" onClick={() => setPending(null)}>Keep editing</Button>
@@ -86,7 +90,8 @@ export function EntityWorkspace({ catalog, modelCode, entityCode, code, isNew }:
         </>}>
         <p>{gridCount === 1 ? '1 row has changes' : `${gridCount} rows have changes`} that are not saved.</p>
       </Dialog>
-      {detail && <aside aria-label="Member" className="w-[560px] shrink-0 overflow-y-auto border-l border-border">{detail}</aside>}
+      {narrowDetail && <div className="min-h-0 flex-1 overflow-auto"><div className="max-w-3xl">{detail}</div></div>}
+      {detail && wide && <aside aria-label="Member" className="w-[560px] shrink-0 overflow-y-auto border-l border-border">{detail}</aside>}
     </div>
   );
 }
