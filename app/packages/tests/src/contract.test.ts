@@ -4,7 +4,7 @@ import { expect, expectTypeOf, test } from 'vitest';
 import type { MdmFunctionsSchema } from '@rayfin-app/shared';
 
 const MDM_FUNCTION_NAMES = ['getCatalog', 'createModel', 'createEntity', 'addAttribute', 'updateAttribute', 'setScopeAttrs',
-  'queryMembers', 'getMember', 'createMember', 'updateMember', 'setMemberStatus', 'getMemberHistory',
+  'queryMembers', 'getMember', 'createMember', 'updateMember', 'updateMembers', 'setMemberStatus', 'getMemberHistory',
   'listAccess', 'grantAccess', 'updateAccess', 'revokeAccess', 'listScopeValues', 'getFieldAccess', 'setFieldAccess', 'getSecurityLog', 'setOwners'] as const satisfies readonly (keyof MdmFunctionsSchema)[];
 
 interface MetaFn { functionName: string; delegateParameters: { name: string; type: string; isFabricParameter: boolean }[] }

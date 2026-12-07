@@ -54,7 +54,7 @@ Date: 2026-12-06 · Branch `phase0-foundations` · Design: [2026-12-06-fabric-md
 8. **Accessibility:** axe via Playwright. Not run in phase 0.
  — ✅ partly: axe runs in component tests (jsdom, no colour-contrast check). ⏭ Browser-level axe → phase 6.
 9. **Paste:** robust TSV/Excel parsing (quoted cells), or evaluate a grid with native paste if this grows.
- — ⏭ phase 3 (grid bulk edit).
+ — ✅ phase 3a (grid bulk edit): own TSV parser (quoted cells with tabs and newlines), pasted from the focused cell over editable columns.
 10. **Owner risk:** deployed Functions run as the Fabric App item's owner, who can therefore reach the DB directly. Document in ops.
  — ⏭ phase 6 (ops docs).
 11. **Typed parameters:** `buildSelect` params are untyped, so mssql sends non-integer numbers as `float`. Return a SQL type per parameter from `AttrDef` (`Decimal(p,s)`, `NVarChar(n)`, `DateTime2(3)`) and read decimals as strings. Needed before decimals > 15 significant digits are trustworthy.

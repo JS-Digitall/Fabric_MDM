@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mdm } from '@/lib/mdm';
 import { AppShell } from './AppShell';
@@ -7,6 +7,9 @@ import { setNavigationGuard } from './route';
 
 vi.mock('@/lib/mdm', () => ({ mdm: vi.fn() }));
 const mdmMock = vi.mocked(mdm);
+// jsdom has no showModal/close.
+HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+HTMLDialogElement.prototype.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
 const customerQueries = () => mdmMock.mock.calls.filter((c) => c[0] === 'queryMembers' && (c[1] as { entityCode: string }).entityCode === 'Customer').length;
 
 function go(hash: string) {
@@ -62,5 +65,112 @@ describe('EntityWorkspace', () => {
     expect(window.location.hash).toBe('#/m/crm/e/Customer/c/C1');
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
     await waitFor(() => expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Name C2'));
+  });
+
+  describe('unsaved grid edits', () => {
+    const cell = (code: string, col: string) => document.querySelector(`.ag-row[row-id="id-${code}"] [col-id="${col}"]`) as HTMLElement;
+    async function editGrid() {
+      await waitFor(() => expect(cell('C1', 'segment')).toBeTruthy(), { timeout: 5000 });
+      fireEvent.doubleClick(cell('C1', 'segment'), { detail: 2 });
+      const input = await waitFor(() => { const i = cell('C1', 'segment').querySelector('input'); expect(i).not.toBeNull(); return i!; });
+      fireEvent.input(input, { target: { value: 'ENT' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(await screen.findByText('1 row changed')).toBeVisible();
+    }
+
+    it('holds navigation to another entity and navigates on Discard', async () => {
+      window.innerWidth = 1440;
+      window.history.replaceState(null, '', '#/m/crm/e/Customer');
+      render(<AppShell />);
+      await editGrid();
+      go('#/m/crm/e/Region');
+      expect(await screen.findByRole('dialog', { name: 'Discard unsaved grid changes?' })).toBeVisible();
+      expect(screen.getByText('1 row has changes that are not saved.')).toBeVisible();
+      expect(window.location.hash).toBe('#/m/crm/e/Customer');
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Discard' }));
+      await waitFor(() => expect(window.location.hash).toBe('#/m/crm/e/Region'));
+      expect(await screen.findByText('Name EMEA')).toBeVisible();
+    });
+
+    it('lets a wide screen open a member of the same entity and keeps the edits and the guard', async () => {
+      window.innerWidth = 1440;
+      window.history.replaceState(null, '', '#/m/crm/e/Customer');
+      render(<AppShell />);
+      await editGrid();
+      go('#/m/crm/e/Customer/c/C1');
+      expect(await screen.findByRole('textbox', { name: 'Name' })).toHaveValue('Name C1');
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(screen.getByText('1 row changed')).toBeVisible();
+      go('#/m/crm/e/Region'); // still protected after the pass-through
+      expect(await screen.findByRole('dialog', { name: 'Discard unsaved grid changes?' })).toBeVisible();
+    });
+
+    it('lets a wide screen go from a member to the same entity list', async () => {
+      window.innerWidth = 1440;
+      window.history.replaceState(null, '', '#/m/crm/e/Customer/c/C1');
+      render(<AppShell />);
+      await editGrid();
+      go('#/m/crm/e/Customer');
+      await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull());
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(screen.getByText('1 row changed')).toBeVisible();
+    });
+
+    it('asks about the grid edits after the detail is discarded, instead of dropping them', async () => {
+      window.innerWidth = 1440;
+      window.history.replaceState(null, '', '#/m/crm/e/Customer/c/C1');
+      render(<AppShell />);
+      await editGrid();
+      fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Edited' } });
+      go('#/m/crm/e/Region');
+      expect(await screen.findByText('Save or discard your changes first')).toBeVisible();
+      fireEvent.click(within(screen.getByRole('complementary', { name: 'Member' })).getByRole('button', { name: 'Discard' }));
+      expect(await screen.findByRole('dialog', { name: 'Discard unsaved grid changes?' })).toBeVisible();
+      expect(screen.getByText('1 row changed')).toBeVisible();
+      expect(window.location.hash).toBe('#/m/crm/e/Customer/c/C1');
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Discard' }));
+      await waitFor(() => expect(window.location.hash).toBe('#/m/crm/e/Region'));
+    });
+
+    it('lets a narrow screen open a member of the same entity and keeps the hidden grid edits', async () => {
+      window.innerWidth = 1024;
+      window.history.replaceState(null, '', '#/m/crm/e/Customer');
+      render(<AppShell />);
+      await editGrid();
+      go('#/m/crm/e/Customer/c/C1');
+      expect(await screen.findByRole('textbox', { name: 'Name' })).toHaveValue('Name C1');
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(screen.queryByRole('searchbox', { name: /search members/i })).toBeNull(); // the grid is hidden
+      go('#/m/crm/e/Customer');
+      expect(await screen.findByText('1 row changed')).toBeVisible();
+      go('#/m/crm/e/Region');
+      expect(await screen.findByRole('dialog', { name: 'Discard unsaved grid changes?' })).toBeVisible();
+    });
+
+    it('keeps grid edits and the guard when the window narrows with a member open', async () => {
+      window.innerWidth = 1440;
+      window.history.replaceState(null, '', '#/m/crm/e/Customer/c/C1');
+      render(<AppShell />);
+      await editGrid();
+      act(() => { window.innerWidth = 1024; window.dispatchEvent(new Event('resize')); });
+      expect(await screen.findByRole('link', { name: /back to list/i })).toBeVisible();
+      expect(screen.queryByRole('complementary', { name: 'Member' })).toBeNull();
+      go('#/m/crm/e/Region');
+      expect(await screen.findByRole('dialog', { name: 'Discard unsaved grid changes?' })).toBeVisible();
+      expect(screen.getByText('1 row has changes that are not saved.')).toBeVisible();
+      expect(window.location.hash).toBe('#/m/crm/e/Customer/c/C1');
+    });
+
+    it('Keep editing closes the dialog and stays', async () => {
+      window.innerWidth = 1024;
+      window.history.replaceState(null, '', '#/m/crm/e/Customer');
+      render(<AppShell />);
+      await editGrid();
+      go('#/m/crm/e/Region');
+      fireEvent.click(await screen.findByRole('button', { name: 'Keep editing' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(window.location.hash).toBe('#/m/crm/e/Customer');
+      expect(screen.getByText('1 row changed')).toBeVisible();
+    });
   });
 });
