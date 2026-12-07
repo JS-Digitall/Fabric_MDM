@@ -70,6 +70,16 @@ export async function pendingErrors(tx: sql.Transaction, meta: EntityMeta, code:
     : fe(null, 'pending', 'A change is already pending for this member')];
 }
 
+const blank = (v: unknown) => v === null || (typeof v === 'string' && !v.trim());
+
+/** A file row never clears a field: blank cells are left out by the client, so a blank value here is refused. */
+export function blankErrors(row: ImportRow): FieldError[] {
+  return [
+    ...(row.name !== undefined && blank(row.name) ? ['name'] : []),
+    ...Object.keys(row.values).filter((k) => blank(row.values[k])),
+  ].map((f) => fe(f, 'invalid', 'Blank values are not imported'));
+}
+
 /** Runs `fn` in a transaction that is always rolled back. */
 export async function dryRun<T>(db: sql.ConnectionPool, fn: (tx: sql.Transaction) => Promise<T>): Promise<T> {
   const tx = new sql.Transaction(db);
@@ -90,7 +100,7 @@ function changesOf(given: { name?: unknown; values: Record<string, unknown> }, f
 }
 
 /**
- * Classifies one row with every check of the real save, in the caller's transaction: file version, then dropping
+ * Classifies one row with every check of the real save, in the caller's transaction: blank values, file version, then dropping
  * equal values, then checkUpdate/checkCreate (direct) or propose plus the open-request check (approval).
  */
 export async function checkRow(tx: sql.Transaction, c: Ctx, row: ImportRow): Promise<ImportPreviewRow> {
@@ -98,6 +108,7 @@ export async function checkRow(tx: sql.Transaction, c: Ctx, row: ImportRow): Pro
   const approval = meta.editMode === 'approval';
   const refuse = (errors: FieldError[]) => { if (errors.length) throw new Refusal(errors); };
   try {
+    refuse(blankErrors(row));
     const raw = await readRow(() => tx.request(), meta, row.code, c.scope);
     if (!raw) {
       const given = { name: row.name, values: row.values };
@@ -139,9 +150,9 @@ const isRow = (r: unknown): r is ImportRow => r !== null && typeof r === 'object
 
 udf.func('previewImport', async (input: In<'previewImport'>, ctx: SqlContext): Promise<Result<ImportPreviewRow[]>> => {
   const rows = input.rows;
-  if (!Array.isArray(rows) || rows.length > 500) return fail([fe('rows', 'invalid', 'At most 500 rows per preview')]);
+  if (!Array.isArray(rows) || rows.length > 500) return fail([fe('rows', 'invalid', 'At most 500 rows per call')]);
   // Checked before any row: a malformed row fails the whole call.
-  if (!rows.every(isRow)) return fail([fe('rows', 'invalid', 'Every row needs a code and values')]);
+  if (!rows.every(isRow)) return fail([fe('rows', 'invalid', 'Every row needs a code')]);
   const c = await importContext(ctx, input.modelCode, input.entityCode);
   if ('ok' in c) return c;
   const results: ImportPreviewRow[] = [];

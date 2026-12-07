@@ -109,7 +109,9 @@ describe('direct entity', () => {
   test('an exported row round-trips unchanged (date with time, decimal scale, reference code)', async () => {
     const e3 = (await member('E3'))!;
     expect(e3.values).toMatchObject({ since: '2026-03-01T10:30:00.000Z', limit: '12.50', region: 'EMEA' });
-    const [row] = await previewRows(steward, [{ code: 'E3', name: e3.name!, version: e3.version, values: e3.values }]);
+    // Blank cells are left out of the row, as the client does.
+    const values = Object.fromEntries(Object.entries(e3.values).filter(([, v]) => v !== null));
+    const [row] = await previewRows(steward, [{ code: 'E3', name: e3.name!, version: e3.version, values }]);
     expect(row).toEqual({ code: 'E3', action: 'unchanged', baseVersion: e3.version, changes: [] });
     // Other spellings of the same values are equal too.
     const [alt] = await previewRows(steward, [{ code: 'E3', values: { since: '2026-03-01T10:30:00Z', limit: '12.5', region: 'emea' } }]);
@@ -149,9 +151,28 @@ describe('direct entity', () => {
     expect(row.action === 'error' && row.errors[0].message).toBe('Changed since your export (version 1, now 2)');
   });
 
+  test('blank values never clear a field; the batch goes on', async () => {
+    const rows = await previewRows(steward, [
+      { code: 'E1', values: { city: null } },
+      { code: 'E1', values: { city: '' } },
+      { code: 'E1', name: '', values: {} },
+      { code: 'E1', name: null as never, values: { city: '  ' } },
+      { code: 'NEW3', values: { region: 'EMEA', city: null } },
+      { code: 'E1', values: { city: 'Köln' } },
+    ]);
+    expect(rows.map(rowErrors)).toEqual([['city:invalid'], ['city:invalid'], ['name:invalid'], ['name:invalid', 'city:invalid'], ['city:invalid'], []]);
+    expect(rows[0].action === 'error' && rows[0].errors[0].message).toBe('Blank values are not imported');
+    expect(rows[5].action).toBe('update');
+  });
+
   test('caps and access', async () => {
     const many = Array.from({ length: 501 }, (_, i) => ({ code: `N${i}`, values: {} }));
-    expect(errorsOf(await preview(steward, many))).toEqual(['rows:invalid']);
+    const capped = await preview(steward, many);
+    expect(errorsOf(capped)).toEqual(['rows:invalid']);
+    expect(!capped.ok && capped.errors[0].message).toBe('At most 500 rows per call');
+    const malformed = await preview(steward, [{ code: 1 } as never]);
+    expect(errorsOf(malformed)).toEqual(['rows:invalid']);
+    expect(!malformed.ok && malformed.errors[0].message).toBe('Every row needs a code');
     await expect(preview(reader, [{ code: 'E1', values: { city: 'Köln' } }])).rejects.toThrow(/Forbidden/);
   });
 });
