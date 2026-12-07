@@ -217,6 +217,27 @@ describe('updateMembers', () => {
     expect(errorsOf(r)).toEqual(['rows:invalid']);
   });
 
+  test('a malformed row refuses the whole call before anything is written', async () => {
+    const before = await steward.functions.getMember.invoke({ input: key('B1') });
+    for (const bad of [null, { expectedVersion: 1 }, { code: 7, expectedVersion: 1 }]) {
+      const r = await batch(steward, [{ code: 'B1', expectedVersion: before!.version, values: { segment: 'M' } }, bad as never]);
+      expect(errorsOf(r)).toEqual(['rows:invalid']);
+    }
+    expect(await steward.functions.getMember.invoke({ input: key('B1') })).toMatchObject({ version: before!.version });
+  });
+
+  test('an unexpected failure on one row is a row error; the other rows still save', async () => {
+    const before = await steward.functions.getMember.invoke({ input: key('B1') });
+    const r = await batch(steward, [
+      { code: 'X'.repeat(5000), expectedVersion: 1, values: { segment: 'M' } }, // longer than any code column: the driver throws
+      { code: 'B1', expectedVersion: before!.version, values: { segment: 'M' } },
+    ]);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value[0]).toMatchObject({ ok: false, errors: [{ field: null, code: 'invalid', message: 'Could not be saved, try again' }] });
+    expect(r.value[1]).toMatchObject({ code: 'B1', ok: true, member: { version: before!.version + 1 } });
+  });
+
   test('approval entity refuses the whole call', async () => {
     await admin.functions.createEntity.invoke({ input: { modelCode: m, code: 'Supplier', name: 'Supplier', isReference: false } });
     await (await sqlAdmin()).request().input('m', m).query(

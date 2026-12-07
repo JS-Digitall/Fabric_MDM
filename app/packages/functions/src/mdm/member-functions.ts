@@ -313,19 +313,26 @@ udf.func('updateMember', async (input: In<'updateMember'>, ctx: SqlContext): Pro
 udf.func('updateMembers', async (input: In<'updateMembers'>, ctx: SqlContext): Promise<Result<BatchRowResult[]>> => {
   const rows = input.rows;
   if (!Array.isArray(rows) || rows.length > 500) return fail([fe('rows', 'invalid', 'At most 500 rows per save')]);
+  // Checked before anything is written: a malformed row must not stop the batch halfway.
+  if (!rows.every((r) => r !== null && typeof r === 'object' && typeof r.code === 'string')) return fail([fe('rows', 'invalid', 'Every row needs a code')]);
   const c = await context(ctx, input.modelCode, input.entityCode, 'write');
   const blocked = notSupported(c.meta);
   if (blocked.length) return fail(blocked);
   const results: BatchRowResult[] = [];
   for (const row of rows) {
-    const code = String(row.code);
+    const code = row.code;
     try {
       const r = await updateOne(c, code, row.expectedVersion, 'grid', row.values ?? {}, editMember(row));
       results.push(r.ok ? { code, ok: true, member: r.value } : { code, ok: false, errors: r.errors });
     } catch (e) {
       // Missing and out-of-scope rows get the same answer: no existence oracle.
-      if (!(e instanceof Error && e.message.startsWith('Forbidden:'))) throw e;
-      results.push({ code, ok: false, errors: [fe(null, 'invalid', 'You cannot change this member')] });
+      if (e instanceof Error && e.message.startsWith('Forbidden:')) {
+        results.push({ code, ok: false, errors: [fe(null, 'invalid', 'You cannot change this member')] });
+        continue;
+      }
+      // Earlier rows are committed, so throwing would hide their results; report this row and go on.
+      console.error(`updateMembers ${c.meta.modelCode}.${c.meta.code}.${code}:`, e);
+      results.push({ code, ok: false, errors: [fe(null, 'invalid', 'Could not be saved, try again')] });
     }
   }
   return ok(results);
