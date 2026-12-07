@@ -12,6 +12,7 @@ describe('parseTsv', () => {
   it('handles quoted cells', () => {
     expect(parseTsv('"x\ty"\t"line1\nline2"\t"say ""hi"""')).toEqual([['x\ty', 'line1\nline2', 'say "hi"']]);
   });
+  it('returns no rows for empty input', () => expect(parseTsv('')).toEqual([]));
   it('handles single and empty cells', () => {
     expect(parseTsv('one')).toEqual([['one']]);
     expect(parseTsv('a\t\tc')).toEqual([['a', '', 'c']]);
@@ -41,6 +42,12 @@ describe('withEdit', () => {
     const set = withEdit(undefined, row, 'segment', 'ENT');
     expect(set).toEqual({ baseVersion: 3, values: { segment: 'ENT' } });
     expect(withEdit(set, row, 'segment', 'SMB')).toBeUndefined();
+  });
+  it('treats 7 and '7' as equal', () => {
+    const r = { ...row, values: { n: 7 } } as MemberRow;
+    expect(withEdit(undefined, r, 'n', '7')).toBeUndefined();
+    expect(withEdit(undefined, r, 'n', '8')).toEqual({ baseVersion: 3, values: { n: '8' } });
+    expect(withEdit(undefined, r, 'n', null)).toEqual({ baseVersion: 3, values: { n: null } });
   });
   it('tracks name and keeps the first baseVersion', () => {
     const e = withEdit(undefined, row, 'name', 'New');

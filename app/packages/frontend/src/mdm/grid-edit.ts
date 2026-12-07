@@ -39,7 +39,8 @@ export function toCellValue(attr: AttributeDto, raw: string): MemberValue {
 /** Edits for one row: only fields whose value differs from `row`. Name uses key 'name'. */
 export type RowEdits = { baseVersion: number; name?: string | null; values: Record<string, MemberValue> };
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+// int values come back as numbers but are edited as strings, so 7 and '7' are the same; null stays distinct
+const same = (a: unknown, b: unknown) => (a == null || b == null ? a == b : String(a) === String(b));
 
 export function withEdit(edits: RowEdits | undefined, row: MemberRow, field: string, value: MemberValue): RowEdits | undefined {
   const next: RowEdits = { baseVersion: edits?.baseVersion ?? row.version, values: { ...edits?.values } };
