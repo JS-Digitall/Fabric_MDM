@@ -22,6 +22,7 @@ describe('AppShell', () => {
     expect(nav).toHaveTextContent('CRM');
     expect(screen.getByRole('link', { name: 'Customer' })).toHaveAttribute('href', '#/m/crm/e/Customer');
     expect(screen.getByText('admin@example.com')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'My access' })).toBeVisible();
     expect(mdmMock).toHaveBeenCalledWith('getCatalog', {});
     expect(await axe(container)).toHaveNoViolations();
   });
@@ -44,6 +45,17 @@ describe('AppShell', () => {
     render(<AppShell />);
     await screen.findByRole('navigation', { name: /models/i });
     expect(screen.queryByRole('button', { name: /create model/i })).toBeNull();
+  });
+
+  it('shows the Security rail item to admins only', async () => {
+    mdmMock.mockResolvedValue(catalogFixture());
+    const { unmount } = render(<AppShell />);
+    expect(await screen.findByRole('link', { name: 'Security' })).toHaveAttribute('href', '#/security');
+    unmount();
+    mdmMock.mockResolvedValue(catalogFixture(false)); // a steward: no admin reach anywhere
+    render(<AppShell />);
+    await screen.findByRole('navigation', { name: /models/i });
+    expect(screen.queryByRole('link', { name: 'Security' })).toBeNull();
   });
 
   it('shows an actionable error when the catalog cannot load', async () => {

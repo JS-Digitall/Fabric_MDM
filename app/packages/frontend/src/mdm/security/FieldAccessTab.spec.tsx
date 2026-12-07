@@ -1,0 +1,62 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { axe } from 'vitest-axe';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { FieldRule, Role } from '@rayfin-app/shared';
+import { mdm } from '@/lib/mdm';
+import { FieldAccessTab } from './FieldAccessTab';
+import { customer } from './testing';
+
+vi.mock('@/lib/mdm', () => ({ mdm: vi.fn() }));
+const mdmMock = vi.mocked(mdm);
+
+const ROLES: Role[] = ['administrator', 'steward', 'requestor', 'approver', 'readonly'];
+const rules: FieldRule[] = ['region', 'revenue', 'segment', 'founded'].flatMap((a) => ROLES.map((role) => ({
+  attributeCode: a, role, access: a === 'revenue' && role === 'readonly' ? 'none' as const : 'read' as const, isDefault: !(a === 'revenue' && role === 'readonly'),
+})));
+
+function serve() {
+  mdmMock.mockImplementation((async (name: string) => (name === 'getFieldAccess' ? rules : { ok: true, value: null })) as never);
+}
+
+describe('FieldAccessTab', () => {
+  beforeEach(() => mdmMock.mockReset());
+
+  it('offers no write for read-only roles, and sets or resets a rule', async () => {
+    serve();
+    const { container } = render(<FieldAccessTab modelCode="crm" entity={customer()} onChanged={vi.fn()} />);
+    const cell = await screen.findByLabelText('Revenue, Read-only');
+    expect(cell).toHaveValue('none');
+    expect([...(cell as HTMLSelectElement).options].map((o) => o.value)).toEqual(['', 'none', 'read']);
+    expect([...(screen.getByLabelText('Revenue, Steward') as HTMLSelectElement).options].map((o) => o.value)).toEqual(['', 'none', 'read', 'write']);
+    expect(screen.getByLabelText('Revenue, Steward')).toHaveValue('');
+    fireEvent.change(cell, { target: { value: '' } });
+    expect(mdmMock).toHaveBeenCalledWith('setFieldAccess', { modelCode: 'crm', entityCode: 'Customer', attributeCode: 'revenue', role: 'readonly', access: null });
+    fireEvent.change(screen.getByLabelText('Segment, Steward'), { target: { value: 'write' } });
+    expect(mdmMock).toHaveBeenCalledWith('setFieldAccess', { modelCode: 'crm', entityCode: 'Customer', attributeCode: 'segment', role: 'steward', access: 'write' });
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it('marks a field sensitive, but not a scope attribute', async () => {
+    serve();
+    const onChanged = vi.fn();
+    render(<FieldAccessTab modelCode="crm" entity={customer()} onChanged={onChanged} />);
+    const region = await screen.findByRole('checkbox', { name: 'Sensitive: region' });
+    expect(region).toBeDisabled();
+    expect(region).toHaveAccessibleDescription('Scope attributes cannot be sensitive.');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Sensitive: Revenue' }));
+    expect(mdmMock).toHaveBeenCalledWith('updateAttribute', { modelCode: 'crm', entityCode: 'Customer', code: 'revenue', isSensitive: true });
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    expect(mdmMock.mock.calls.filter(([n]) => n === 'getFieldAccess')).toHaveLength(2);
+  });
+
+  it('shows scope attributes with their fixed role defaults, and no access for a field without rules', async () => {
+    mdmMock.mockImplementation((async (name: string) => (name === 'getFieldAccess' ? rules.filter((r) => r.attributeCode !== 'founded') : null)) as never);
+    render(<FieldAccessTab modelCode="crm" entity={customer()} onChanged={vi.fn()} />);
+    await screen.findByLabelText('Revenue, Read-only');
+    const cells = (field: string) => within(screen.getAllByRole('row').find((r) => within(r).queryAllByRole('cell')[0]?.textContent === field)!)
+      .getAllByRole('cell').slice(2).map((c) => c.textContent);
+    expect(screen.queryByLabelText('region, Steward')).toBeNull();
+    expect(cells('region')).toEqual(['Default (Write)', 'Default (Write)', 'Default (Read)', 'Default (Read)', 'Default (Read)']);
+    expect(cells('Founded')).not.toContain('Read');
+  });
+});

@@ -1,0 +1,65 @@
+import { useEffect, useState } from 'react';
+import type { SecurityLogEntry } from '@rayfin-app/shared';
+import { mdm } from '@/lib/mdm';
+import { Button, DataTable, EmptyState, ErrorState, formatDateTime, LoadingState } from '@/ui';
+import { ROLE_LABEL } from '../lifecycle';
+
+const ACTION_LABEL: Record<SecurityLogEntry['action'], string> = {
+  grant: 'Granted', update: 'Changed', revoke: 'Removed', fieldAccess: 'Field access', owners: 'Owners',
+};
+
+/** What changed, in words where the shape is known. */
+function describe(e: SecurityLogEntry): string {
+  const v = (e.after ?? e.before) as Record<string, unknown> | unknown[] | null;
+  if (Array.isArray(v)) return v.join(', ') || '(none)';
+  if (v && typeof v.userEmail === 'string' && typeof v.role === 'string') return `${ROLE_LABEL[v.role as keyof typeof ROLE_LABEL] ?? v.role} for ${v.userEmail}`;
+  if (v && typeof v.isSensitive === 'boolean') return `${String(v.attributeCode)}: ${v.isSensitive ? 'sensitive' : 'not sensitive'}`;
+  if (v && typeof v.attributeCode === 'string') return `${v.attributeCode}, ${String(v.role)}: ${String(v.access ?? 'default')}`;
+  return v === null ? '' : JSON.stringify(v);
+}
+
+/** The security change log of one model (or all models), newest first, 50 at a time. */
+export function ChangeLogTab({ modelCode }: { modelCode: string | null }) {
+  const [entries, setEntries] = useState<SecurityLogEntry[] | null>(null);
+  const [next, setNext] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [reloads, setReloads] = useState(0);
+
+  const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
+  useEffect(() => {
+    let live = true;
+    mdm('getSecurityLog', { modelCode }).then(
+      (r) => { if (live) { setEntries(r.entries); setNext(r.next); setError(null); } },
+      (e: unknown) => { if (live) fail(e); },
+    );
+    return () => { live = false; };
+  }, [modelCode, reloads]);
+
+  function more(after: number, keep: SecurityLogEntry[]) {
+    setBusy(true);
+    mdm('getSecurityLog', { modelCode, after }).then(
+      (r) => { setEntries([...keep, ...r.entries]); setNext(r.next); },
+      fail,
+    ).finally(() => setBusy(false));
+  }
+
+  if (error) return <ErrorState title="The change log could not load." message={error} onRetry={() => setReloads((n) => n + 1)} />;
+  if (!entries) return <LoadingState label="Loading change log…" />;
+  if (entries.length === 0) return <EmptyState title="No security changes yet" />;
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="overflow-x-auto border-y border-border">
+        <DataTable caption="Security change log" columns={[
+          { key: 'at', header: 'When' }, { key: 'by', header: 'By' }, { key: 'action', header: 'Action' },
+          { key: 'where', header: 'Where' }, { key: 'what', header: 'Change' },
+        ]} rows={entries.map((e) => ({
+          at: formatDateTime(e.at), by: e.byEmail, action: ACTION_LABEL[e.action],
+          where: <span className="font-monospace text-200">{e.entityCode ? `${e.modelCode}.${e.entityCode}` : e.modelCode ?? 'All models'}</span>,
+          what: describe(e),
+        }))} />
+      </div>
+      {next !== null && <div><Button variant="secondary" size="sm" busy={busy} onClick={() => more(next, entries)}>Load more</Button></div>}
+    </div>
+  );
+}

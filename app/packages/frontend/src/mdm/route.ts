@@ -5,7 +5,8 @@ export type Route =
   | { view: 'model'; model: string }
   | { view: 'entity'; model: string; entity: string }
   | { view: 'member'; model: string; entity: string; code: string }
-  | { view: 'newMember'; model: string; entity: string };
+  | { view: 'newMember'; model: string; entity: string }
+  | { view: 'security'; model: string | null; entity: string | null };
 
 const enc = encodeURIComponent;
 
@@ -16,6 +17,7 @@ export function formatRoute(r: Route): string {
     case 'entity': return `#/m/${enc(r.model)}/e/${enc(r.entity)}`;
     case 'member': return `#/m/${enc(r.model)}/e/${enc(r.entity)}/c/${enc(r.code)}`;
     case 'newMember': return `#/m/${enc(r.model)}/e/${enc(r.entity)}/new`;
+    case 'security': return `#/security${r.model === null ? '' : `/m/${enc(r.model)}${r.entity === null ? '' : `/e/${enc(r.entity)}`}`}`;
   }
 }
 
@@ -23,6 +25,13 @@ export function parseRoute(hash: string): Route {
   const p = hash.replace(/^#\/?/, '').split('/');
   let d: string[];
   try { d = p.map(decodeURIComponent); } catch { return { view: 'home' }; }
+  if (d[0] === 'security') {
+    if (d.length === 1) return { view: 'security', model: null, entity: null };
+    if (d[1] !== 'm' || !d[2]) return { view: 'home' };
+    if (d.length === 3) return { view: 'security', model: d[2], entity: null };
+    if (d.length === 5 && d[3] === 'e' && d[4]) return { view: 'security', model: d[2], entity: d[4] };
+    return { view: 'home' };
+  }
   if (d[0] !== 'm' || !d[1]) return { view: 'home' };
   if (d.length === 2) return { view: 'model', model: d[1] };
   if (d[2] !== 'e' || !d[3]) return { view: 'home' };

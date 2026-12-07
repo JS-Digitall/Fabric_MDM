@@ -152,7 +152,7 @@ One family, the system UI font (Segoe UI on Windows), loaded from nowhere: no CD
 
 ## Elevation & Depth
 
-Flat. Surfaces are separated by a change of ground (shell vs surface) and 1 px rules. No shadows on surfaces. Shadows are reserved for floating layers (menus, dialogs) when phase 2 adds them.
+Flat. Surfaces are separated by a change of ground (shell vs surface) and 1 px rules. No shadows on surfaces. The one shadow, `--shadow-float`, is reserved for floating layers: `Dialog` and `Popover`.
 
 ## Shapes
 
@@ -203,9 +203,15 @@ AG Grid uses `gridTheme` with 32 px rows and caps headers. The code column is pi
 - `LoadingState`, `EmptyState`, `ErrorState` (with Try again) and `PageHeader` keep screens consistent.
 
 ### Final actions
-There are no dialogs yet. Final actions use `InlineConfirm`:
+Final actions use `InlineConfirm`, not a dialog:
 - The button becomes the question with Confirm (danger) and Cancel, in place.
 - Focus moves to Cancel. Escape cancels, and it withdraws when focus leaves it. There is no timer (WCAG 2.2.1).
+
+### Dialog and popover
+Both use built-in browser features, with no extra dependency.
+- `Dialog` (`open`, `onClose`, `title`, `footer`) is a native modal `<dialog>`: the title names it, focus is trapped and returns to the opener, the backdrop dims the page. Escape and a backdrop click call `onClose`; the owner decides. Put `Button`s in `footer`; the primary one goes last.
+- `Popover` (`trigger`, `label`) is a light-dismiss panel (`popover="auto"`) below its trigger, which receives `popoverTarget` and `aria-expanded`. Use it for help and small pickers, not for final actions.
+- Both use the 4 px radius and `--shadow-float`. Neither animates.
 
 ### Navigation guard
 While a member has unsaved edits, `setNavigationGuard` holds every hash navigation (rail, grid, breadcrumb, browser Back). The detail then shows the warning notice with Save and Discard. Closing the tab asks the browser to confirm.

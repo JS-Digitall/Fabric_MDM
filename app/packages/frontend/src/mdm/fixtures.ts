@@ -2,20 +2,25 @@ import type { AttributeDto, CatalogDto, EntityDto, MemberRow, MemberValue } from
 
 const attr = (x: Partial<AttributeDto> & Pick<AttributeDto, 'code' | 'dataType'>): AttributeDto => ({
   name: x.code, length: null, precision: null, scale: null, mandatory: false, defaultValue: null, displayOrder: 0,
-  displayWidth: null, description: null, reference: null, ...x,
+  displayWidth: null, description: null, reference: null, isSensitive: false, access: 'write', filterable: true, ...x,
 });
 
 const entity = (x: Partial<EntityDto> & Pick<EntityDto, 'code'>): EntityDto => ({
   name: x.code, description: null, isReference: false, editMode: 'direct', scopeAttrs: [null, null, null],
-  attributes: [], canAdmin: true, canWrite: true, ...x,
+  attributes: [], canAdmin: true, canWrite: true, owners: [], ...x,
 });
 
 /** Test catalog: model crm with Region (reference) and Customer. */
 export function catalogFixture(admin = true): CatalogDto {
   return {
-    caller: { email: admin ? 'admin@example.com' : 'reader@example.com', canCreateModels: admin },
+    caller: { email: admin ? 'admin@example.com' : 'reader@example.com', canCreateModels: admin, assignments: [
+      { id: 'g1', userEmail: 'admin@example.com', role: 'steward', modelCode: 'crm', entityCode: 'Customer', scopes: ['EMEA', null, 'Retail'],
+        grantedBy: 'owner@example.com', grantedAt: '2026-01-01T00:00:00.000Z', inherited: false },
+      { id: 'g2', userEmail: 'admin@example.com', role: 'readonly', modelCode: null, entityCode: null, scopes: [null, null, null],
+        grantedBy: null, grantedAt: null, inherited: false },
+    ] },
     models: [{
-      code: 'crm', name: 'CRM', description: null, canAdmin: admin,
+      code: 'crm', name: 'CRM', description: null, canAdmin: admin, owners: [],
       entities: [
         entity({ code: 'Region', isReference: true, canAdmin: admin, canWrite: admin }),
         entity({
@@ -36,7 +41,7 @@ export function catalogFixture(admin = true): CatalogDto {
 export function memberFixture(code: string, x: Partial<MemberRow> = {}, values: Record<string, MemberValue> = {}): MemberRow {
   return {
     id: `id-${code}`, code, name: `Name ${code}`, status: 'active', version: 1, modifiedBy: 'admin@example.com',
-    modifiedAt: '2026-01-02T03:04:05.000Z', ...x,
+    modifiedAt: '2026-01-02T03:04:05.000Z', masked: [], ...x,
     values: { region: 'EMEA', revenue: '10.0000', segment: 'SMB', founded: null, ...values },
   };
 }

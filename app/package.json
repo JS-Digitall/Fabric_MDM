@@ -32,7 +32,7 @@
     "test:template": "node scripts/run-template-tests.mjs",
     "rayfin:up": "rayfin up",
     "test:int": "npm run -w @rayfin-app/tests test",
-    "db:migrate": "npm run -w rayfin-functions build && node --env-file=packages/tests/.env.local packages/functions/dist/src/cli/migrate.js"
+    "db:migrate": "npm run -w rayfin-functions build && node --env-file=packages/tests/.env.local packages/functions/dist/src/cli/migrate.js --app-user mdm_app"
   },
   "devDependencies": {
     "@microsoft/rayfin-cli": "^2.1.0",

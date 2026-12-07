@@ -12,7 +12,7 @@ describe('CatalogDesigner', () => {
   beforeEach(() => mdmMock.mockReset());
 
   it('creates a model', async () => {
-    mdmMock.mockResolvedValue({ ok: true, value: { code: 'crm2', name: 'CRM', description: null, entities: [], canAdmin: true } });
+    mdmMock.mockResolvedValue({ ok: true, value: { code: 'crm2', name: 'CRM', description: null, entities: [], canAdmin: true, owners: [] } });
     const onChanged = vi.fn();
     const { container } = render(<CatalogDesigner catalog={catalogFixture()} onChanged={onChanged} />);
     fireEvent.change(screen.getByLabelText('Code'), { target: { value: 'crm2' } });

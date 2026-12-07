@@ -1,7 +1,8 @@
 // Who may do what, on which entity, in which row scope. Pure: callers load the assignments.
-import type { Role, ScopeAttrs } from '@rayfin-app/shared';
-import type { CallerRoles, SqlContext } from '../db.js';
+import type { FieldAccess, Role, ScopeAttrs } from '@rayfin-app/shared';
+import type { Assignment, CallerRoles, SqlContext } from '../db.js';
 import type { ScopeGroup } from '../query.js';
+import type { EntityMeta } from './catalog.js';
 
 export type AccessOp = 'read' | 'write' | 'admin';
 
@@ -32,20 +33,100 @@ export function canCreateModels(c: CallerRoles): boolean {
  * model-wide scope doesn't hide entities without that dimension. `{}` means unrestricted.
  */
 export function scopeFor(c: CallerRoles, model: string, entity: string, op: AccessOp, scopeAttrs: ScopeAttrs): ScopeGroup[] | null {
-  const matching = c.assignments.filter((a) => GRANTS[op].has(a.role) && same(a.modelCode, model) && same(a.entityCode, entity));
+  const matching = assignmentsFor(c, model, entity, op);
   if (!matching.length) return null;
   if (op === 'admin') return [{}];
-  return matching.map((a) => {
-    const g: ScopeGroup = {};
-    ([['scope1', a.scope1], ['scope2', a.scope2], ['scope3', a.scope3]] as const).forEach(([k, v], i) => {
-      if (v !== null && scopeAttrs[i] !== null) g[k] = v;
-    });
-    return g;
+  return matching.map((a) => groupOf(a, scopeAttrs));
+}
+
+/** The caller's assignments that grant `op` on `model.entity`. */
+function assignmentsFor(c: CallerRoles, model: string, entity: string, op: AccessOp): Assignment[] {
+  return c.assignments.filter((a) => GRANTS[op].has(a.role) && same(a.modelCode, model) && same(a.entityCode, entity));
+}
+
+/** One assignment's row-scope group; dimensions the entity doesn't define are dropped. */
+function groupOf(a: Assignment, scopeAttrs: ScopeAttrs): ScopeGroup {
+  const g: ScopeGroup = {};
+  ([['scope1', a.scope1], ['scope2', a.scope2], ['scope3', a.scope3]] as const).forEach(([k, v], i) => {
+    if (v !== null && scopeAttrs[i] !== null) g[k] = v;
   });
+  return g;
 }
 
 export function requireScope(c: CallerRoles, model: string, entity: string, op: AccessOp, scopeAttrs: ScopeAttrs): ScopeGroup[] {
   const s = scopeFor(c, model, entity, op, scopeAttrs);
   if (!s) throw new Error(`Forbidden: ${op} on ${model}.${entity}`);
   return s;
+}
+
+/** Same rule as the SQL scope predicate, whose collation ignores case. */
+export function inScope(scope: ScopeGroup[], rowScope: (string | null)[]): boolean {
+  const eq = (a: string | null | undefined, b: string | null) => (a ?? null) === b || (a != null && b != null && a.toLowerCase() === b.toLowerCase());
+  return scope.some((g) => Object.entries(g).every(([k, v]) => eq(rowScope[Number(k.slice(5)) - 1], v)));
+}
+
+export interface AttributeRule { attributeCode: string; role: Role; access: FieldAccess }
+export interface FieldPolicy {
+  read: Map<string, ScopeGroup[]>;   // attribute code -> groups in which the caller may read it ([] = never)
+  write: Map<string, ScopeGroup[]>;  // attribute code -> groups in which the caller may write it
+  readEverywhere: Set<string>;       // readable in every group the caller reads the entity through
+}
+
+export function defaultAccess(role: Role, isSensitive: boolean): FieldAccess {
+  if (isSensitive) return 'none';
+  return GRANTS.write.has(role) ? 'write' : 'read';
+}
+
+export function fieldPolicy(
+  c: CallerRoles, meta: Pick<EntityMeta, 'modelCode' | 'code' | 'scopeAttrs' | 'attributes'>, rules: AttributeRule[],
+): FieldPolicy {
+  const override = new Map(rules.map((r) => [`${r.attributeCode.toLowerCase()}|${r.role}`, r.access]));
+  const scopeCodes = new Set(meta.scopeAttrs.filter((x): x is string => x !== null).map((x) => x.toLowerCase()));
+  const read = new Map<string, ScopeGroup[]>();
+  const write = new Map<string, ScopeGroup[]>();
+  const assignments = assignmentsFor(c, meta.modelCode, meta.code, 'read');
+  for (const att of meta.attributes) { read.set(att.code, []); write.set(att.code, []); }
+  for (const a of assignments) {
+    const g = groupOf(a, meta.scopeAttrs);
+    for (const att of meta.attributes) {
+      const isScope = scopeCodes.has(att.code.toLowerCase());
+      // Overrides left on an attribute that later became a scope dimension are invisible in the UI: ignore them.
+      const access = (isScope ? undefined : override.get(`${att.code.toLowerCase()}|${a.role}`)) ?? defaultAccess(a.role, att.isSensitive);
+      if (access !== 'none' || isScope) read.get(att.code)!.push(g);
+      if (access === 'write' && GRANTS.write.has(a.role)) write.get(att.code)!.push(g);
+    }
+  }
+  const readEverywhere = new Set([...read].filter(([, gs]) => assignments.length > 0 && gs.length === assignments.length).map(([k]) => k));
+  return { read, write, readEverywhere };
+}
+
+const within = (m: Map<string, ScopeGroup[]>, rowScope: (string | null)[]) =>
+  new Set([...m].filter(([, gs]) => inScope(gs, rowScope)).map(([k]) => k));
+/** Codes readable on a row with that scope. */
+export const readableIn = (p: FieldPolicy, rowScope: (string | null)[]): Set<string> => within(p.read, rowScope);
+export const writableIn = (p: FieldPolicy, rowScope: (string | null)[]): Set<string> => within(p.write, rowScope);
+
+export function bestAccess(p: FieldPolicy, code: string): FieldAccess {
+  if (p.write.get(code)?.length) return 'write';
+  return p.read.get(code)?.length ? 'read' : 'none';
+}
+
+export interface AdminReach { global: boolean; models: Set<string>; entities: Set<string> }
+
+export function adminReach(c: CallerRoles): AdminReach {
+  const r: AdminReach = { global: false, models: new Set(), entities: new Set() };
+  for (const a of c.assignments) {
+    if (a.role !== 'administrator') continue;
+    if (a.modelCode === null) r.global ||= a.entityCode === null;
+    else if (a.entityCode === null) r.models.add(a.modelCode.toLowerCase());
+    else r.entities.add(`${a.modelCode}.${a.entityCode}`.toLowerCase());
+  }
+  return r;
+}
+
+export function canManage(r: AdminReach, modelCode: string | null, entityCode: string | null): boolean {
+  if (r.global) return true;
+  if (modelCode === null) return false;
+  const m = modelCode.toLowerCase();
+  return r.models.has(m) || (entityCode !== null && r.entities.has(`${m}.${entityCode}`.toLowerCase()));
 }

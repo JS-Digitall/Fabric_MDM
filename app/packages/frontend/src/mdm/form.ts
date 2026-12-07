@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import type { FieldError, Result } from '@rayfin-app/shared';
+import type { AttributeDto, FieldError, MemberValue, Result } from '@rayfin-app/shared';
 
 /** Runs a Function that returns `Result`, tracking busy state and field errors. */
 export function useAction() {
@@ -31,3 +31,11 @@ export function useAction() {
     otherErrors: (fields: string[]) => errors.filter((e) => !e.field || !fields.includes(e.field)),
   };
 }
+
+/**
+ * Values the caller may write: masked and read-only fields are left out, so the server keeps what it stores.
+ * With `loaded` (an update), only fields that differ from it are sent.
+ */
+export const writableValues = (values: Record<string, MemberValue>, attrs: AttributeDto[], masked: string[], loaded?: Record<string, MemberValue>) =>
+  Object.fromEntries(Object.entries(values).filter(([k, v]) => !masked.includes(k) && attrs.find((a) => a.code === k)?.access === 'write'
+    && (!loaded || JSON.stringify(loaded[k] ?? null) !== JSON.stringify(v ?? null))));

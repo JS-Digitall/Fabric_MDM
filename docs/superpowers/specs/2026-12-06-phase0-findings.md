@@ -44,7 +44,7 @@ Date: 2026-12-06 · Branch `phase0-foundations` · Design: [2026-12-06-fabric-md
 3. **Mandatory attribute on populated table:** offer a default-value backfill.
  — ✅ default-value backfill in `addAttribute`.
 4. **Least privilege:** `mdm_app` is `db_owner` locally. Split DDL (admin Functions) from DML.
- — ⏭ phase 2 (security).
+ — ✅ phase 2: `app/packages/functions/src/app-grants.ts` and the phase 2 security spec.
 5. **Secrets:** declare `MDM_SQL_CONNECTION` properly in `rayfin.yml` before first deploy. The env-var path is local-only.
  — ⏭ phase 5 (first deploy).
 6. **Token refresh** for the deployed SQL pool (`shortcut` in `db.ts`).

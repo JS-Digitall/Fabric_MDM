@@ -6,7 +6,7 @@ import { changedFields } from './history';
 import { RevisionTable } from './revision-table';
 
 const h = (version: number, status: HistoryEntry['status'], values: HistoryEntry['values'], name = 'Acme'): HistoryEntry =>
-  ({ version, status, values, name, changedBy: 'a@x', changedAt: '2026-12-06T10:00:00Z', channel: 'ui' });
+  ({ version, status, values, name, changedBy: 'a@x', changedAt: '2026-12-06T10:00:00Z', channel: 'ui', masked: [] });
 
 describe('changedFields', () => {
   it('names what each version changed', () => {
@@ -18,6 +18,11 @@ describe('changedFields', () => {
     expect(m.get(1)).toEqual(['created']);
     expect(m.get(2)).toEqual(['segment']);
     expect(m.get(3)).toEqual(['status']);
+  });
+
+  it('does not count a field masked in either version as changed', () => {
+    const m = changedFields([h(1, 'draft', { segment: 'SMB' }), { ...h(2, 'draft', {}), masked: ['segment'] }]);
+    expect(m.get(2)).toEqual([]);
   });
 });
 

@@ -7,16 +7,18 @@ import { useAction } from './form';
 const TYPES: [DataType, string][] = [
   ['text', 'Text'], ['int', 'Whole number'], ['decimal', 'Decimal'], ['date', 'Date'], ['bool', 'Yes / no'], ['reference', 'Reference'],
 ];
-const OWN = ['code', 'name', 'dataType', 'length', 'precision', 'scale', 'reference', 'defaultValue'];
+const OWN = ['code', 'name', 'dataType', 'length', 'precision', 'scale', 'reference', 'defaultValue', 'isSensitive'];
 const num = (s: string) => (s.trim() === '' ? null : Number(s));
 
 export function AttributeForm({ catalog, modelCode, entityCode, onAdded }: {
   catalog: CatalogDto; modelCode: string; entityCode: string; onAdded: (a: AttributeDto) => void;
 }) {
-  const empty = { code: '', name: '', dataType: 'text' as DataType, length: '100', precision: '18', scale: '2', target: '', mandatory: false, defaultValue: '' };
+  const empty = { code: '', name: '', dataType: 'text' as DataType, length: '100', precision: '18', scale: '2', target: '', mandatory: false, isSensitive: false, defaultValue: '' };
   const [f, setF] = useState(empty);
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((s) => ({ ...s, [k]: v }));
   const { busy, run, fieldError, otherErrors } = useAction();
+  const scope = catalog.models.find((m) => m.code === modelCode)?.entities.find((e) => e.code === entityCode)?.scopeAttrs ?? [];
+  const isScope = scope.some((s) => s?.toLowerCase() === f.code.trim().toLowerCase()); // a scope dimension cannot be sensitive
   const targets = catalog.models.flatMap((m) => m.entities.map((e) => ({ label: `${m.name} › ${e.name}`, ref: { modelCode: m.code, entityCode: e.code } })));
 
   function submit(ev: FormEvent) {
@@ -29,7 +31,7 @@ export function AttributeForm({ catalog, modelCode, entityCode, onAdded }: {
         length: f.dataType === 'text' ? num(f.length) : null,
         precision: f.dataType === 'decimal' ? num(f.precision) : null,
         scale: f.dataType === 'decimal' ? num(f.scale) : null,
-        mandatory: f.mandatory, defaultValue: f.defaultValue === '' ? null : f.defaultValue,
+        mandatory: f.mandatory, isSensitive: f.isSensitive && !isScope, defaultValue: f.defaultValue === '' ? null : f.defaultValue,
         displayWidth: null, description: null, reference: t,
       },
     }), (a) => { setF(empty); onAdded(a); });
@@ -79,6 +81,9 @@ export function AttributeForm({ catalog, modelCode, entityCode, onAdded }: {
       </Field>
       <Field label="Mandatory" inline className="justify-end pb-2">
         {(p) => <input {...p} type="checkbox" className="size-4 accent-[var(--color-primary)]" checked={f.mandatory} onChange={(e) => set('mandatory', e.target.checked)} />}
+      </Field>
+      <Field label="Sensitive" inline error={fieldError('isSensitive')} hint="Hidden from everyone until granted in Security.">
+        {(p) => <input {...p} type="checkbox" className="size-4 accent-[var(--color-primary)]" disabled={isScope} checked={f.isSensitive && !isScope} onChange={(e) => set('isSensitive', e.target.checked)} />}
       </Field>
       <div className="flex flex-col gap-2 sm:col-span-4">
         <FormErrors errors={otherErrors(OWN)} />
