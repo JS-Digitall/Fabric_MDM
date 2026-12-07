@@ -50,7 +50,7 @@ const ErrorCell = (p: ICellRendererParams<MemberRow>) => <ErrorMark>{p.valueForm
 
 /** Members of one entity: server-side search, status filter, sort and keyset paging ("Load more"),
  *  plus in-grid editing (cells, TSV paste) saved in batches with "Save all". */
-export function MemberList({ catalog, modelCode, entityCode, selectedCode, updated, reloadToken = 0, onOpen, onDirtyChange, onChangedCount, discardToken = 0 }: {
+export function MemberList({ catalog, modelCode, entityCode, selectedCode, updated, reloadToken = 0, onOpen, onChangedCount, discardToken = 0 }: {
   catalog: CatalogDto; modelCode: string; entityCode: string;
   /** Member shown in the detail pane; its row is marked. */
   selectedCode?: string;
@@ -59,8 +59,6 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
   /** Changing this refetches the first page (after a create). */
   reloadToken?: number;
   onOpen?: (code: string) => void;
-  /** True while any row has unsaved grid edits; false after save, discard or unmount. */
-  onDirtyChange?: (dirty: boolean) => void;
   /** Number of rows with unsaved edits (0 after save, discard or unmount). */
   onChangedCount?: (n: number) => void;
   /** Changing this drops all unsaved edits, row errors and save messages (a parent's "Discard"). */
@@ -91,12 +89,6 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
     grid.current?.api?.refreshCells({ force: true });
   }, [edits, rowErrors, saving]);
   // Held in a ref so an inline parent callback does not re-fire on every render.
-  const dirtyCb = useRef(onDirtyChange);
-  useEffect(() => { dirtyCb.current = onDirtyChange; });
-  useEffect(() => {
-    dirtyCb.current?.(dirty);
-    return () => dirtyCb.current?.(false);
-  }, [dirty]);
   const countCb = useRef(onChangedCount);
   useEffect(() => { countCb.current = onChangedCount; });
   useEffect(() => {
@@ -371,7 +363,7 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
           </div>
         )}
         <div className="flex items-center gap-3 border-t border-border px-4 py-2 text-200 text-muted-foreground">
-          <span role="status" className="tabular">{formatInt(page.rows.length)} shown{skipped > 0 && ` · ${formatInt(skipped)} lines skipped: not loaded`}</span>
+          <span role="status" className="tabular">{formatInt(page.rows.length)} shown{skipped > 0 && ` · ${formatInt(skipped)} ${skipped === 1 ? 'line' : 'lines'} skipped: not loaded`}</span>
           {page.nextCursor && <Button variant="secondary" size="sm" busy={busy} onClick={() => void loadMore()}>Load more</Button>}
         </div>
         </>

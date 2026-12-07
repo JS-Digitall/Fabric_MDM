@@ -262,7 +262,7 @@ describe('MemberList', () => {
       fireEvent.touchStart(cell('C1', 'name')); // jsdom has touch events, so AG Grid focuses cells on touchstart, not mousedown
       fireEvent.paste(cell('C1', 'name'), { clipboardData: { getData: () => 'N1\tX\tSMB\tR1\r\nN2\tY\tENT\r\nN3\tZ\tSMB' } });
       expect(await screen.findByText('2 rows changed')).toBeVisible();
-      expect(screen.getByText(/1 lines skipped: not loaded/)).toBeVisible();
+      expect(screen.getByText(/1 line skipped: not loaded/)).toBeVisible();
       expect(cell('C1', 'status')).toHaveTextContent('Active');
       fireEvent.click(screen.getByRole('button', { name: 'Save all' }));
       await waitFor(() => expect(updateCalls()).toHaveLength(1));
@@ -319,16 +319,16 @@ describe('MemberList', () => {
       await waitFor(() => expect(screen.queryByText(/rows? changed/)).toBeNull());
     });
 
-    it('an inline onDirtyChange is not re-fired on every render', async () => {
-      const calls: boolean[] = [];
+    it('an inline onChangedCount is not re-fired on every render', async () => {
+      const calls: number[] = [];
       const props = { catalog: catalogFixture(), modelCode: 'crm', entityCode: 'Customer' };
-      const { rerender } = render(<MemberList {...props} onDirtyChange={(d) => calls.push(d)} />);
+      const { rerender } = render(<MemberList {...props} onChangedCount={(n) => calls.push(n)} />);
       await screen.findByText('C1', {}, { timeout: 5000 });
       await editCell('C1', 'segment', 'ENT');
       const before = calls.length;
-      rerender(<MemberList {...props} onDirtyChange={(d) => calls.push(d)} />);
+      rerender(<MemberList {...props} onChangedCount={(n) => calls.push(n)} />);
       expect(calls.slice(before)).toEqual([]);
-      expect(calls.at(-1)).toBe(true);
+      expect(calls.at(-1)).toBe(1);
     });
 
     it('a failed Reload row says so', async () => {
@@ -345,18 +345,18 @@ describe('MemberList', () => {
     });
 
     it('query controls are disabled while edits exist', async () => {
-      const onDirtyChange = vi.fn();
-      render(<MemberList catalog={catalogFixture()} modelCode="crm" entityCode="Customer" onDirtyChange={onDirtyChange} />);
+      const onChangedCount = vi.fn();
+      render(<MemberList catalog={catalogFixture()} modelCode="crm" entityCode="Customer" onChangedCount={onChangedCount} />);
       await screen.findByText('C1', {}, { timeout: 5000 });
       await editCell('C1', 'name', 'Acme');
       const box = screen.getByRole('searchbox', { name: /search/i });
       expect(box).toBeDisabled();
       expect(box).toHaveAttribute('placeholder', 'Save or discard changes first');
       expect(screen.getByRole('combobox', { name: 'Status filter' })).toBeDisabled();
-      expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+      expect(onChangedCount).toHaveBeenLastCalledWith(1);
       fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
       await waitFor(() => expect(box).toBeEnabled());
-      expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+      expect(onChangedCount).toHaveBeenLastCalledWith(0);
     });
   });
 });
