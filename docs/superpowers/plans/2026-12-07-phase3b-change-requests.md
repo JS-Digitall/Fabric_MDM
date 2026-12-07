@@ -197,7 +197,7 @@ export const statusChange: (status: unknown) => Change;
 **Interfaces:**
 - Produces: `setEditMode`.
   - It needs `admin` scope (`requireScope(…, 'admin', …)`, like `setScopeAttrs`).
-  - It writes a `SecurityLog` row? **No.** Edit mode isn't a security setting, so there's no log. Stay consistent with `setScopeAttrs`.
+  - No `SecurityLog` entry: edit mode is not a security setting (same as `setScopeAttrs`).
 - Produces: `openRequestCount(db | tx, modelCode, entityCode): Promise<number>`, exported from `member-core.ts`.
 
 - [ ] **Step 1: Write failing tests:**
@@ -217,7 +217,7 @@ export const statusChange: (status: unknown) => Change;
 ### Task 4: Submit, update and withdraw
 
 **Files:**
-- Create: `app/packages/functions/src/mdm/change-requests.ts`. It holds the pure helpers and SQL for the request table:
+- Modify: `app/packages/functions/src/mdm/change-requests.ts` (created in Task 2). It holds the pure helpers and SQL for the request table:
   - `loadRequest(tx, id, lock)`;
   - `toSummary(row, liveVersion)`;
   - `canSeeRequest`, `canDecide`;
