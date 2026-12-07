@@ -7,6 +7,7 @@ export function parseTsv(text: string): string[][] {
   let cell = '';
   let quoted = false;
   const src = text.replace(/\r?\n$/, '');
+  if (src === '') return [];
   for (let i = 0; i < src.length; i++) {
     const c = src[i];
     if (quoted) {
