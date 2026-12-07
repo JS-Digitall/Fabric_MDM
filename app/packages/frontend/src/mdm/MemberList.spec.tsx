@@ -192,6 +192,9 @@ describe('MemberList', () => {
       fireEvent.click(within(alert).getByRole('button', { name: 'Go to cell' }));
       await waitFor(() => expect(cell('C2', 'revenue')).toHaveFocus());
       expect(await axe(container)).toHaveNoViolations(); // has no axe violations with an error listed
+      await editCell('C2', 'revenue', '10.0000'); // reverting the errored cell drops its error too
+      await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+      expect(cell('C2', 'revenue')).not.toHaveClass('is-error');
     });
 
     it('conflict offers Reload row', async () => {
@@ -254,12 +257,55 @@ describe('MemberList', () => {
       unmount();
       const catalog = catalogFixture();
       catalog.models[0].entities[1].editMode = 'approval';
-      render(<MemberList catalog={catalog} modelCode="crm" entityCode="Customer" />);
+      onOpen.mockClear();
+      render(<MemberList catalog={catalog} modelCode="crm" entityCode="Customer" onOpen={onOpen} />);
       await screen.findByText('C1');
       for (const col of ['name', 'segment', 'revenue']) {
         fireEvent.doubleClick(cell('C1', col), { detail: 2 });
+        // the grid treated the double-click as "open" (only non-editable cells do), so no editor will start
+        await waitFor(() => expect(onOpen).toHaveBeenCalledTimes(1));
+        onOpen.mockClear();
         expect(cell('C1', col).querySelector('input')).toBeNull();
       }
+    });
+
+    it('switching entity drops the edits', async () => {
+      const props = { catalog: catalogFixture(), modelCode: 'crm' };
+      const { rerender } = render(<MemberList {...props} entityCode="Customer" />);
+      await screen.findByText('C1', {}, { timeout: 5000 });
+      await editCell('C1', 'segment', 'ENT');
+      expect(screen.getByText('1 rows changed')).toBeVisible();
+      rerender(<MemberList {...props} entityCode="Region" />);
+      await waitFor(() => expect(screen.queryByText(/rows changed/)).toBeNull());
+      expect(screen.queryByRole('button', { name: 'Save all' })).toBeNull();
+      rerender(<MemberList {...props} entityCode="Customer" />);
+      await screen.findByText('C1');
+      expect(screen.queryByText(/rows changed/)).toBeNull();
+    });
+
+    it('an inline onDirtyChange is not re-fired on every render', async () => {
+      const calls: boolean[] = [];
+      const props = { catalog: catalogFixture(), modelCode: 'crm', entityCode: 'Customer' };
+      const { rerender } = render(<MemberList {...props} onDirtyChange={(d) => calls.push(d)} />);
+      await screen.findByText('C1', {}, { timeout: 5000 });
+      await editCell('C1', 'segment', 'ENT');
+      const before = calls.length;
+      rerender(<MemberList {...props} onDirtyChange={(d) => calls.push(d)} />);
+      expect(calls.slice(before)).toEqual([]);
+      expect(calls.at(-1)).toBe(true);
+    });
+
+    it('a failed Reload row says so', async () => {
+      serve({
+        updateMembers: () => ({ ok: true, value: [{ code: 'C1', ok: false, errors: [{ field: null, code: 'conflict', message: 'Someone else changed this member' }] }] }),
+        getMember: () => { throw new Error('offline'); },
+      });
+      renderList();
+      await screen.findByText('C1', {}, { timeout: 5000 });
+      await editCell('C1', 'segment', 'ENT');
+      fireEvent.click(screen.getByRole('button', { name: 'Save all' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Reload row' }));
+      expect(await screen.findByText('Row could not be reloaded: offline')).toBeVisible();
     });
 
     it('query controls are disabled while edits exist', async () => {

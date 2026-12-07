@@ -86,10 +86,23 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
     live.current = { edits, rowErrors, saving };
     grid.current?.api?.refreshCells({ force: true });
   }, [edits, rowErrors, saving]);
+  // Held in a ref so an inline parent callback does not re-fire on every render.
+  const dirtyCb = useRef(onDirtyChange);
+  useEffect(() => { dirtyCb.current = onDirtyChange; });
   useEffect(() => {
-    onDirtyChange?.(dirty);
-    return () => onDirtyChange?.(false);
-  }, [dirty, onDirtyChange]);
+    dirtyCb.current?.(dirty);
+    return () => dirtyCb.current?.(false);
+  }, [dirty]);
+
+  // Edits belong to one entity: drop them when the list switches entity (state adjusted during render).
+  const entityKey = `${modelCode}/${entityCode}`;
+  const [editsFor, setEditsFor] = useState(entityKey);
+  if (editsFor !== entityKey) {
+    setEditsFor(entityKey); setEdits({}); setRowErrors({}); setSaveError(null); setSkipped(0);
+  }
+  // A row reverted to its original values has nothing left to save, so its errors go too.
+  const orphanErrors = Object.keys(rowErrors).filter((c) => !(c in edits));
+  if (orphanErrors.length) setRowErrors(omit(rowErrors, orphanErrors));
 
   const request = (after?: string) => {
     const filters: Filter[] = q.status === 'all' ? [] : [{ field: 'status', op: 'in', value: q.status === 'live' ? LIVE : [q.status] }];
@@ -121,7 +134,7 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
     setBusy(true);
     try {
       const next = await request(page.nextCursor);
-      setPage({ rows: [...page.rows, ...next.rows], nextCursor: next.nextCursor });
+      setPage((p) => p && { rows: [...p.rows, ...next.rows], nextCursor: next.nextCursor }); // a save may have replaced rows meanwhile
     } catch (e) {
       setError(message(e));
     } finally {
@@ -139,14 +152,14 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
     try {
       for (const part of chunk(rows, BATCH)) {
         const res = await mdm('updateMembers', { modelCode, entityCode, rows: part });
-        if (!res.ok) { setSaveError(res.errors.map((x) => x.message).join(' ')); return; }
+        if (!res.ok) { setSaveError(`Changes could not be saved: ${res.errors.map((x) => x.message).join(' ')}`); return; }
         const saved = new Map(res.value.flatMap((r) => (r.ok ? [[r.code, r.member] as const] : [])));
         setPage((p) => p && { ...p, rows: p.rows.map((r) => saved.get(r.code) ?? r) });
         setEdits((cur) => omit(cur, saved.keys()));
         setRowErrors((cur) => ({ ...omit(cur, saved.keys()), ...Object.fromEntries(res.value.flatMap((r) => (r.ok ? [] : [[r.code, r.errors]]))) }));
       }
     } catch (e) {
-      setSaveError(message(e));
+      setSaveError(`Changes could not be saved: ${message(e)}`);
     } finally {
       setSaving(false);
     }
@@ -163,7 +176,7 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
       setEdits((cur) => omit(cur, [code]));
       setRowErrors((cur) => omit(cur, [code]));
     } catch (e) {
-      setSaveError(message(e));
+      setSaveError(`Row could not be reloaded: ${message(e)}`);
     }
   }
 
@@ -304,7 +317,7 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
           )}
         </div>
       </div>
-      {saveError && <p role="alert" className="px-4 py-3 text-130 text-destructive">Changes could not be saved: {saveError}</p>}
+      {saveError && <p role="alert" className="px-4 py-3 text-130 text-destructive">{saveError}</p>}
       {error && <p role="alert" className="px-4 py-3 text-130 text-destructive">Members could not load: {error}</p>}
       {page === null && !error && <div className="px-4 py-3"><LoadingState label="Loading members…" /></div>}
       {page && (
