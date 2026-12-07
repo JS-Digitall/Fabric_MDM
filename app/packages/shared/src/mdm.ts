@@ -152,7 +152,7 @@ export interface ChangeRequestDetail extends ChangeRequestSummary {
 export type BatchSubmitResult = { code: string; ok: true; request: ChangeRequestSummary } | { code: string; ok: false; errors: FieldError[] };
 export type BatchDecideResult = { id: string; ok: true; request: ChangeRequestSummary } | { id: string; ok: false; errors: FieldError[] };
 
-/** Merged into MdmFunctionsSchema when the Functions are registered. */
+/** The change request Functions; part of MdmFunctionsSchema. */
 export type ChangeRequestFunctionsSchema = {
   submitChangeRequest: { input: { input: MemberKey & { kind: ChangeKind; baseVersion?: number; name?: string | null; values?: Record<string, MemberValue>; status?: MemberStatus; channel?: 'ui' | 'api' } }; output: Result<ChangeRequestSummary> };
   submitChangeRequests: { input: { input: EntityRef & { rows: BatchRowInput[] } }; output: Result<BatchSubmitResult[]> };
@@ -211,4 +211,4 @@ export type MdmFunctionsSchema = {
   setFieldAccess: { input: { input: EntityRef & { attributeCode: string; role: Role; access: FieldAccess | null } }; output: Result<FieldRule> };
   getSecurityLog: { input: { input: { modelCode: string | null; after?: number } }; output: { entries: SecurityLogEntry[]; next: number | null } };
   setOwners: { input: { input: { modelCode: string; entityCode: string | null; owners: string[] } }; output: Result<string[]> };
-};
+} & ChangeRequestFunctionsSchema;
