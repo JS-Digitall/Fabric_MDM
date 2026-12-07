@@ -1,13 +1,14 @@
 import type { AttributeDto, MemberRow, MemberValue } from '@rayfin-app/shared';
 import { parts } from '@/ui/format';
 
-/** Excel/TSV clipboard text → rows of cells. Quoted cells may hold tabs, newlines and "" escapes. */
+/** Excel/TSV clipboard text → rows of cells. Rows end in \r\n, \n or a lone \r (old Mac Excel).
+ *  Quoted cells may hold tabs, newlines and "" escapes. */
 export function parseTsv(text: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = '';
   let quoted = false;
-  const src = text.replace(/\r?\n$/, '');
+  const src = text.replace(/\r?\n$|\r$/, '');
   if (src === '') return [];
   for (let i = 0; i < src.length; i++) {
     const c = src[i];
@@ -16,8 +17,8 @@ export function parseTsv(text: string): string[][] {
       else if (src[i + 1] === '"') { cell += '"'; i++; } else quoted = false;
     } else if (c === '"' && cell === '') quoted = true;
     else if (c === '\t') { row.push(cell); cell = ''; }
-    else if (c === '\n' || (c === '\r' && src[i + 1] === '\n')) {
-      if (c === '\r') i++;
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && src[i + 1] === '\n') i++;
       row.push(cell); rows.push(row); row = []; cell = '';
     } else cell += c;
   }

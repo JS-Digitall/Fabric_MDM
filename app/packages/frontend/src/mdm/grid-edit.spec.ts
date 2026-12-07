@@ -12,6 +12,16 @@ describe('parseTsv', () => {
   it('handles quoted cells', () => {
     expect(parseTsv('"x\ty"\t"line1\nline2"\t"say ""hi"""')).toEqual([['x\ty', 'line1\nline2', 'say "hi"']]);
   });
+  it('treats a lone \\r as a row break', () => {
+    expect(parseTsv('a\tb\rc\td\r')).toEqual([['a', 'b'], ['c', 'd']]);
+  });
+  it('reads an Excel block: CRLF rows and a quoted cell with an embedded newline', () => {
+    expect(parseTsv('C1\t"Main St 1\nBerlin"\t12,5\r\nC2\tPlain\t\r\nC3\t"say ""hi"""\t7\r\n')).toEqual([
+      ['C1', 'Main St 1\nBerlin', '12,5'],
+      ['C2', 'Plain', ''],
+      ['C3', 'say "hi"', '7'],
+    ]);
+  });
   it('returns no rows for empty input', () => expect(parseTsv('')).toEqual([]));
   it('handles single and empty cells', () => {
     expect(parseTsv('one')).toEqual([['one']]);
