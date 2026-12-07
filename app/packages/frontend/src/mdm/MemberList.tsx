@@ -10,6 +10,7 @@ import type {
 } from '@rayfin-app/shared';
 import { mdm } from '@/lib/mdm';
 import { cn } from '@/lib/utils';
+import { ExportButton } from './import/ExportButton';
 import { STATUS_LABEL } from './lifecycle';
 import { formatRoute } from './route';
 import { chunk, parseTsv, toCellValue, withEdit, type RowEdits } from './grid-edit';
@@ -115,12 +116,11 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
   const orphanErrors = Object.keys(rowErrors).filter((c) => !(c in edits));
   if (orphanErrors.length) setRowErrors(omit(rowErrors, orphanErrors));
 
-  const request = (after?: string) => {
+  const currentQuery = () => {
     const filters: Filter[] = q.status === 'all' ? [] : [{ field: 'status', op: 'in', value: q.status === 'live' ? LIVE : [q.status] }];
-    return mdm('queryMembers', {
-      modelCode, entityCode, filters, orderBy: q.orderBy, pageSize: PAGE, ...(q.search ? { search: q.search } : {}), ...(after ? { after } : {}),
-    });
+    return { modelCode, entityCode, filters, orderBy: q.orderBy, ...(q.search ? { search: q.search } : {}) };
   };
+  const request = (after?: string) => mdm('queryMembers', { ...currentQuery(), pageSize: PAGE, ...(after ? { after } : {}) });
 
   useEffect(() => {
     let live = true;
@@ -331,6 +331,7 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
             <option value="all">All statuses</option>
             {Object.entries(STATUS_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
+          {entity && <ExportButton entity={entity} query={currentQuery()} disabled={dirty} />}
           {dirty && (
             <div className="ml-auto flex items-center gap-2">
               <span role="status" className="tabular text-200 text-muted-foreground">{formatInt(changed)} {changed === 1 ? 'row' : 'rows'} changed</span>
