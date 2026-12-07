@@ -47,6 +47,7 @@ export function toImportRows(sheet: Sheet, targets: Target[], entity: EntityDto)
   const types = new Map(entity.attributes.map((a) => [a.code, a.dataType]));
   const parsed: { line: number; row: ImportRow; errors: FieldError[] }[] = [];
   sheet.rows.forEach((cells, i) => {
+    const line = sheet.lines[i];
     const row: ImportRow = { code: '', values: {} };
     const errors: FieldError[] = [];
     targets.forEach((t, c) => {
@@ -68,7 +69,7 @@ export function toImportRows(sheet: Sheet, targets: Target[], entity: EntityDto)
         row.values[t.code] = (typeof cell === 'number' || typeof cell === 'boolean') && !asText ? cell : text;
       }
     });
-    parsed.push({ line: i + 2, row, errors });
+    parsed.push({ line, row, errors });
   });
 
   const counts = new Map<string, number>();
@@ -86,7 +87,7 @@ export function toImportRows(sheet: Sheet, targets: Target[], entity: EntityDto)
 
 export function failedRowsCsv(sheet: Sheet, failures: Map<number, string>): string {
   const data = sheet.rows
-    .map((r, i) => ({ r, msg: failures.get(i + 2) }))
+    .map((r, i) => ({ r, msg: failures.get(sheet.lines[i]) }))
     .filter((x) => x.msg !== undefined)
     .map(({ r, msg }) => [...sheet.headers.map((_, c) => { const v = r[c] ?? ''; return v instanceof Date ? isoDate(v) : v; }), msg]);
   return '﻿' + Papa.unparse({ fields: [...sheet.headers, 'Error'], data });

@@ -5,7 +5,7 @@ import { autoMap, failedRowsCsv, mappingErrors, toImportRows, type Sheet, type T
 const a = (code: string, name: string, dataType: string, access = 'write') => ({ code, name, dataType, access }) as never;
 const entity = { attributes: [a('city', 'City', 'text'), a('zip', 'Zip', 'text'), a('born', 'Born', 'date'), a('n', 'Amount', 'int'),
   a('ro', 'Locked', 'text', 'read'), a('x1', 'Dup', 'text'), a('dup', 'Other', 'text')] } as unknown as EntityDto;
-const sheet = (rows: Sheet['rows'], headers = ['c', 'n', 'z']): Sheet => ({ headers, rows, warning: null });
+const sheet = (rows: Sheet['rows'], headers = ['c', 'n', 'z']): Sheet => ({ headers, rows, lines: rows.map((_, i) => i + 2), warning: null });
 
 describe('autoMap', () => {
   it('maps by code or name, ignoring Status and unknowns', () => {

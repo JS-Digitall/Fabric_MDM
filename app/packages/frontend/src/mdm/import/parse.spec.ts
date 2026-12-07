@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import writeXlsxFile from 'write-excel-file/universal-single-thread';
+import type { EntityDto } from '@rayfin-app/shared';
 import { parseFile } from './parse';
+import { failedRowsCsv, toImportRows } from './mapping';
 
 const csv = (text: string, name = 'a.csv') => new File([text], name, { type: 'text/csv' });
 
@@ -38,5 +40,20 @@ describe('parseFile', () => {
   });
   it('rejects other extensions', async () => {
     await expect(parseFile(csv('a', 'a.txt'))).rejects.toThrow('Use an .xlsx or .csv file');
+  });
+});
+
+describe('line numbers', () => {
+  it('keep the spreadsheet line across skipped blank rows', async () => {
+    const s = await parseFile(csv('code,x\nA,1\n\n\nB,2\n'));
+    expect(s.lines).toEqual([2, 5]);
+    const r = toImportRows(s, [{ kind: 'code' }, { kind: 'version' }], { attributes: [] } as unknown as EntityDto);
+    expect(r.errors).toEqual([]);
+    expect(r.rows.map((x) => x.line)).toEqual([2, 5]);
+    const bad = toImportRows(s, [{ kind: 'code' }, { kind: 'version' }], { attributes: [] } as unknown as EntityDto);
+    expect(bad.rows).toHaveLength(2);
+    const v = toImportRows({ ...s, rows: [['A', 'x'], ['B', 'y']] }, [{ kind: 'code' }, { kind: 'version' }], { attributes: [] } as unknown as EntityDto);
+    expect(v.errors.map((e) => e.line)).toEqual([2, 5]);
+    expect(failedRowsCsv(s, new Map([[5, 'bad']]))).toContain('B,2,bad');
   });
 });
