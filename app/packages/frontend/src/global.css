@@ -258,6 +258,14 @@ body,
 .ag-row.is-selected {
   background-color: var(--color-accent);
 }
+/* Grid edits: changed = tint + left marker; error = destructive border (the renderer adds icon + aria-invalid). */
+.ag-cell.is-changed {
+  background-color: color-mix(in oklab, var(--color-primary) 8%, transparent);
+  box-shadow: inset 2px 0 0 var(--color-primary);
+}
+.ag-cell.is-error {
+  box-shadow: inset 0 0 0 1px var(--color-destructive);
+}
 /* One accent edge per selected row: on the pinned code column only, not at each container's start. */
 .ag-pinned-left-cols-container .ag-row.is-selected .ag-cell:first-child {
   box-shadow: inset 2px 0 0 var(--color-primary);

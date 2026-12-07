@@ -1,11 +1,16 @@
-import { useEffect, useMemo, useState } from 'react';
-import { AllCommunityModule, ModuleRegistry, type ColDef, type RowClassRules, type SortChangedEvent } from 'ag-grid-community';
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from 'react';
+import {
+  AllCommunityModule, ModuleRegistry, type CellClassParams, type ColDef, type EditableCallbackParams, type ICellRendererParams,
+  type RowClassRules, type SortChangedEvent, type ValueSetterParams,
+} from 'ag-grid-community';
 import { AgGridReact } from 'ag-grid-react';
-import type { CatalogDto, Filter, MemberRow, MemberStatus, OrderBy } from '@rayfin-app/shared';
+import { CircleAlert } from 'lucide-react';
+import type { BatchRowInput, CatalogDto, FieldError, Filter, MemberRow, MemberStatus, MemberValue, OrderBy } from '@rayfin-app/shared';
 import { mdm } from '@/lib/mdm';
 import { cn } from '@/lib/utils';
 import { STATUS_LABEL } from './lifecycle';
 import { formatRoute } from './route';
+import { chunk, parseTsv, toCellValue, withEdit, type RowEdits } from './grid-edit';
 import { Button, controlClass, formatDate, formatDecimal, formatInt, gridTheme, LoadingState, MaskedValue, PageHeader, StatusBadge } from '@/ui';
 
 ModuleRegistry.registerModules([AllCommunityModule]);
@@ -15,9 +20,37 @@ const LIVE: MemberStatus[] = ['draft', 'active', 'inactive', 'blocked'];
 
 type Query = { search: string; status: string; orderBy: OrderBy[] };
 type Page = { rows: MemberRow[]; nextCursor: string | null };
+type Edits = Record<string, RowEdits>;
+type Errors = Record<string, FieldError[]>;
+type Change = [row: MemberRow, field: string, value: MemberValue];
 
-/** Members of one entity: server-side search, status filter, sort and keyset paging ("Load more"). */
-export function MemberList({ catalog, modelCode, entityCode, selectedCode, updated, reloadToken = 0, onOpen }: {
+const BATCH = 500; // updateMembers refuses more rows per call
+// Row-level errors (field null, e.g. a version conflict) are shown on the code cell.
+const errorCol = (e: FieldError) => e.field ?? 'code';
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const omit = <T,>(o: Record<string, T>, keys: Iterable<string>) => { const n = { ...o }; for (const k of keys) delete n[k]; return n; };
+const applyChanges = (cur: Edits, changes: Change[]) => {
+  const next = { ...cur };
+  for (const [row, field, value] of changes) {
+    const e = withEdit(next[row.code], row, field, value);
+    if (e) next[row.code] = e; else delete next[row.code];
+  }
+  return next;
+};
+
+/** Error state that is not colour-only: warning icon plus aria-invalid. */
+function ErrorMark({ children }: { children: ReactNode }) {
+  return (
+    <span aria-invalid="true" className="inline-flex items-center gap-1">
+      <CircleAlert aria-hidden className="size-3.5 shrink-0 text-destructive" />{children}
+    </span>
+  );
+}
+const ErrorCell = (p: ICellRendererParams<MemberRow>) => <ErrorMark>{p.valueFormatted ?? String(p.value ?? '')}</ErrorMark>;
+
+/** Members of one entity: server-side search, status filter, sort and keyset paging ("Load more"),
+ *  plus in-grid editing (cells, TSV paste) saved in batches with "Save all". */
+export function MemberList({ catalog, modelCode, entityCode, selectedCode, updated, reloadToken = 0, onOpen, onDirtyChange }: {
   catalog: CatalogDto; modelCode: string; entityCode: string;
   /** Member shown in the detail pane; its row is marked. */
   selectedCode?: string;
@@ -26,6 +59,8 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
   /** Changing this refetches the first page (after a create). */
   reloadToken?: number;
   onOpen?: (code: string) => void;
+  /** True while any row has unsaved grid edits; false after save, discard or unmount. */
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const entity = catalog.models.find((m) => m.code === modelCode)?.entities.find((e) => e.code === entityCode);
   const [draft, setDraft] = useState('');
@@ -37,6 +72,24 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
   const fetching = page !== null && pageKey !== queryKey;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const grid = useRef<AgGridReact<MemberRow>>(null);
+  const [edits, setEdits] = useState<Edits>({});
+  const [rowErrors, setRowErrors] = useState<Errors>({});
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [skipped, setSkipped] = useState(0);
+  const changed = Object.keys(edits).length;
+  const dirty = changed > 0;
+  // Grid callbacks read edit state from here, so columns are not rebuilt on every keystroke.
+  const live = useRef({ edits, rowErrors, saving });
+  useEffect(() => {
+    live.current = { edits, rowErrors, saving };
+    grid.current?.api?.refreshCells({ force: true });
+  }, [edits, rowErrors, saving]);
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    return () => onDirtyChange?.(false);
+  }, [dirty, onDirtyChange]);
 
   const request = (after?: string) => {
     const filters: Filter[] = q.status === 'all' ? [] : [{ field: 'status', op: 'in', value: q.status === 'live' ? LIVE : [q.status] }];
@@ -70,11 +123,88 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
       const next = await request(page.nextCursor);
       setPage({ rows: [...page.rows, ...next.rows], nextCursor: next.nextCursor });
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(message(e));
     } finally {
       setBusy(false);
     }
   }
+
+  async function saveAll() {
+    setSaving(true); setSaveError(null); setSkipped(0);
+    const rows = Object.entries(edits).map(([code, e]): BatchRowInput => ({
+      // the edit's base version, not the row's: a save elsewhere in between must surface as a conflict
+      code, expectedVersion: e.baseVersion,
+      ...('name' in e ? { name: e.name } : {}), ...(Object.keys(e.values).length ? { values: e.values } : {}),
+    }));
+    try {
+      for (const part of chunk(rows, BATCH)) {
+        const res = await mdm('updateMembers', { modelCode, entityCode, rows: part });
+        if (!res.ok) { setSaveError(res.errors.map((x) => x.message).join(' ')); return; }
+        const saved = new Map(res.value.flatMap((r) => (r.ok ? [[r.code, r.member] as const] : [])));
+        setPage((p) => p && { ...p, rows: p.rows.map((r) => saved.get(r.code) ?? r) });
+        setEdits((cur) => omit(cur, saved.keys()));
+        setRowErrors((cur) => ({ ...omit(cur, saved.keys()), ...Object.fromEntries(res.value.flatMap((r) => (r.ok ? [] : [[r.code, r.errors]]))) }));
+      }
+    } catch (e) {
+      setSaveError(message(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function discard() {
+    setEdits({}); setRowErrors({}); setSaveError(null); setSkipped(0);
+  }
+
+  async function reloadRow(code: string) {
+    try {
+      const m = await mdm('getMember', { modelCode, entityCode, code });
+      if (m) setPage((p) => p && { ...p, rows: p.rows.map((r) => (r.code === code ? m : r)) });
+      setEdits((cur) => omit(cur, [code]));
+      setRowErrors((cur) => omit(cur, [code]));
+    } catch (e) {
+      setSaveError(message(e));
+    }
+  }
+
+  function goToCell(code: string, col: string) {
+    const api = grid.current?.api;
+    const row = page?.rows.find((r) => r.code === code);
+    const node = row && api?.getRowNode(row.id);
+    if (!api || node?.rowIndex == null) return;
+    api.ensureNodeVisible(node);
+    api.ensureColumnVisible(col);
+    api.setFocusedCell(node.rowIndex, col);
+  }
+
+  // Paste a TSV block from the focused cell right and down over displayed columns; read-only cells keep their position.
+  function onPaste(e: ClipboardEvent) {
+    const api = grid.current?.api;
+    const focus = api?.getFocusedCell();
+    if (!api || !focus || live.current.saving || api.getEditingCells().length) return;
+    const lines = parseTsv(e.clipboardData.getData('text/plain'));
+    if (!lines.length) return;
+    e.preventDefault();
+    const cols = api.getAllDisplayedColumns();
+    const start = cols.indexOf(focus.column);
+    const changes: Change[] = [];
+    let notLoaded = 0;
+    lines.forEach((cells, i) => {
+      const node = api.getDisplayedRowAtIndex(focus.rowIndex + i);
+      if (!node?.data) { notLoaded++; return; }
+      cells.forEach((raw, j) => {
+        const col = cols[start + j];
+        if (col?.isCellEditable(node)) changes.push([node.data!, col.getColId(), parseCell(col.getColId(), raw)]);
+      });
+    });
+    setEdits((cur) => applyChanges(cur, changes));
+    setSkipped(notLoaded);
+  }
+
+  const parseCell = (col: string, raw: string): MemberValue => {
+    const attr = entity?.attributes.find((a) => a.code === col);
+    return attr ? toCellValue(attr, raw) : raw.trim() === '' ? null : raw;
+  };
 
   const memberHref = (code: string) => formatRoute({ view: 'member', model: modelCode, entity: entityCode, code });
   const open = (code: string) => (onOpen ? onOpen(code) : (window.location.hash = memberHref(code)));
@@ -85,26 +215,50 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
   const columns = useMemo<ColDef<MemberRow>[]>(() => {
     const noClientSort = () => 0; // the server sorts; the grid only reports which header was clicked
     const attrs = [...(entity?.attributes ?? [])].sort((a, b) => a.displayOrder - b.displayOrder);
+    const canEdit = !!entity?.canWrite && entity.editMode === 'direct';
+    const editable = (col: string) => (p: EditableCallbackParams<MemberRow>) =>
+      canEdit && !live.current.saving && !!p.data && p.data.status !== 'retired' && !p.data.masked.includes(col);
+    const rowEdits = (row?: MemberRow) => (row ? live.current.edits[row.code] : undefined);
+    const hasError = (row: MemberRow | undefined, col: string) => !!row && !!live.current.rowErrors[row.code]?.some((x) => errorCol(x) === col);
+    const cellClassRules = (col: string) => ({
+      'is-changed': (p: CellClassParams<MemberRow>) => {
+        const e = p.data && live.current.edits[p.data.code];
+        return !!e && (col === 'name' ? 'name' in e : col in e.values);
+      },
+      'is-error': (p: CellClassParams<MemberRow>) => !!p.data && !!live.current.rowErrors[p.data.code]?.some((x) => errorCol(x) === col),
+    });
+    // Never mutates rowData: the edit goes to `edits` and the cell refreshes from there.
+    const valueSetter = (col: string) => (p: ValueSetterParams<MemberRow>) => {
+      if (p.data) setEdits((cur) => applyChanges(cur, [[p.data!, col, parseCell(col, String(p.newValue ?? ''))]]));
+      return false;
+    };
     return [
-      { colId: 'code', headerName: 'Code', field: 'code', width: 140, pinned: 'left', comparator: noClientSort,
-        cellRenderer: (p: { value: string }) => <a href={memberHref(p.value)} className="font-semibold text-brand-foreground underline-offset-2 hover:underline">{p.value}</a> },
-      { colId: 'name', headerName: 'Name', field: 'name', width: 220, comparator: noClientSort },
-      { colId: 'status', headerName: 'Status', field: 'status', width: 120, comparator: noClientSort,
+      { colId: 'code', headerName: 'Code', field: 'code', width: 140, pinned: 'left', comparator: noClientSort, sortable: !dirty, cellClassRules: cellClassRules('code'),
+        cellRenderer: (p: ICellRendererParams<MemberRow, string>) => {
+          const link = <a href={memberHref(p.value!)} className="font-semibold text-brand-foreground underline-offset-2 hover:underline">{p.value}</a>;
+          return hasError(p.data, 'code') ? <ErrorMark>{link}</ErrorMark> : link;
+        } },
+      { colId: 'name', headerName: 'Name', width: 220, comparator: noClientSort, sortable: !dirty,
+        editable: editable('name'), valueSetter: valueSetter('name'), cellClassRules: cellClassRules('name'),
+        valueGetter: (p) => { const e = rowEdits(p.data); return e && 'name' in e ? e.name : p.data?.name; },
+        cellRendererSelector: (p) => (hasError(p.data, 'name') ? { component: ErrorCell } : undefined) },
+      { colId: 'status', headerName: 'Status', field: 'status', width: 120, comparator: noClientSort, sortable: !dirty,
         valueFormatter: (p) => STATUS_LABEL[p.value as MemberStatus] ?? p.value,
         cellRenderer: (p: { value: MemberStatus }) => <StatusBadge status={p.value} /> },
       ...attrs.map((a): ColDef<MemberRow> => ({
         colId: a.code, headerName: a.name, width: a.displayWidth ?? 160, comparator: noClientSort,
-        sortable: a.filterable, // the server refuses to sort by a field the caller cannot read on every row
-        cellRendererSelector: (p) => (p.data?.masked.includes(a.code) ? { component: MaskedValue } : undefined),
-        valueGetter: (p) => p.data?.values[a.code] ?? null,
+        sortable: !dirty && a.filterable, // the server refuses to sort by a field the caller cannot read on every row
+        editable: a.access === 'write' && editable(a.code), valueSetter: valueSetter(a.code), cellClassRules: cellClassRules(a.code),
+        cellRendererSelector: (p) => (p.data?.masked.includes(a.code) ? { component: MaskedValue } : hasError(p.data, a.code) ? { component: ErrorCell } : undefined),
+        valueGetter: (p) => { const e = rowEdits(p.data); return e && a.code in e.values ? e.values[a.code] : p.data?.values[a.code] ?? null; },
         valueFormatter: (p) => p.value === null ? '' : a.dataType === 'bool' ? (p.value ? 'Yes' : 'No') : a.dataType === 'date' ? formatDate(String(p.value))
-          : a.dataType === 'decimal' ? formatDecimal(String(p.value)) : a.dataType === 'int' ? formatInt(Number(p.value)) : String(p.value),
+          : a.dataType === 'decimal' ? formatDecimal(String(p.value)) : a.dataType === 'int' && Number.isFinite(Number(p.value)) ? formatInt(Number(p.value)) : String(p.value), // a typed edit may not be a number yet
         type: a.dataType === 'int' || a.dataType === 'decimal' ? 'rightAligned' : undefined,
       })),
     ];
-    // memberHref depends only on modelCode/entityCode
+    // memberHref and parseCell depend only on modelCode/entityCode/entity
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entity, modelCode, entityCode]);
+  }, [entity, modelCode, entityCode, dirty]);
 
   if (!entity) return <p className="p-6 text-muted-foreground">No entity “{entityCode}”, or you have no access to it.</p>;
 
@@ -131,23 +285,33 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
           </>}
         />
         <div className="flex flex-wrap items-center gap-2">
-          <input type="search" aria-label="Search members by code or name" placeholder="Search code or name, then Enter"
+          <input type="search" aria-label="Search members by code or name" disabled={dirty}
+            placeholder={dirty ? 'Save or discard changes first' : 'Search code or name, then Enter'}
             className={cn(controlClass, 'max-w-72')} value={draft}
             onChange={(e) => { setDraft(e.target.value); if (e.target.value === '') setQ((s) => (s.search ? { ...s, search: '' } : s)); }}
             onKeyDown={(e) => { if (e.key === 'Enter') setQ((s) => ({ ...s, search: draft.trim() })); }} />
-          <select aria-label="Status filter" className={cn(controlClass, 'w-40')} value={q.status} onChange={(e) => setQ((s) => ({ ...s, status: e.target.value }))}>
+          <select aria-label="Status filter" disabled={dirty} className={cn(controlClass, 'w-40')} value={q.status} onChange={(e) => setQ((s) => ({ ...s, status: e.target.value }))}>
             <option value="live">Not retired</option>
             <option value="all">All statuses</option>
             {Object.entries(STATUS_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
+          {dirty && (
+            <div className="ml-auto flex items-center gap-2">
+              <span role="status" className="tabular text-200 text-muted-foreground">{formatInt(changed)} rows changed</span>
+              <Button size="sm" busy={saving} onClick={() => void saveAll()}>Save all</Button>
+              <Button size="sm" variant="ghost" disabled={saving} onClick={discard}>Discard</Button>
+            </div>
+          )}
         </div>
       </div>
+      {saveError && <p role="alert" className="px-4 py-3 text-130 text-destructive">Changes could not be saved: {saveError}</p>}
       {error && <p role="alert" className="px-4 py-3 text-130 text-destructive">Members could not load: {error}</p>}
       {page === null && !error && <div className="px-4 py-3"><LoadingState label="Loading members…" /></div>}
       {page && (
         <>
-        <div aria-busy={fetching || undefined} className="min-h-0 flex-1 transition-opacity duration-[120ms] aria-busy:opacity-60">
+        <div aria-busy={fetching || undefined} onPaste={onPaste} className="min-h-0 flex-1 transition-opacity duration-[120ms] aria-busy:opacity-60">
           <AgGridReact<MemberRow>
+            ref={grid}
             theme={gridTheme}
             rowData={page.rows}
             columnDefs={columns}
@@ -155,17 +319,33 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
             rowClassRules={rowClassRules}
             containerStyle={{ height: '100%' }}
             suppressColumnVirtualisation
+            stopEditingWhenCellsLoseFocus
             tabToNextCell={() => false /* Tab leaves the grid; arrows move inside it */}
             onSortChanged={onSortChanged}
-            onRowDoubleClicked={(e) => { if (e.data) open(e.data.code); }}
+            // On editable cells Enter and double-click start editing (AG Grid default); elsewhere they open the member.
+            onCellDoubleClicked={(e) => { if (e.data && !e.column.isCellEditable(e.node)) open(e.data.code); }}
             onCellKeyDown={(e) => {
-              if ((e.event as KeyboardEvent | undefined)?.key === 'Enter' && e.data) open(e.data.code);
+              if ((e.event as KeyboardEvent | undefined)?.key === 'Enter' && e.data && 'column' in e && !e.column.isCellEditable(e.node)) open(e.data.code);
             }}
             overlayNoRowsTemplate={q.search ? 'No members match this search.' : 'No members yet.'}
           />
         </div>
+        {Object.keys(rowErrors).length > 0 && (
+          <div role="alert" className="max-h-40 overflow-y-auto border-t border-border px-4 py-2 text-130">
+          <ul aria-label="Rows not saved" className="flex flex-col gap-1">
+            {Object.entries(rowErrors).flatMap(([code, errs]) => errs.map((x, i) => (
+              <li key={`${code}-${i}`} className="flex items-center gap-2">
+                <CircleAlert aria-hidden className="size-3.5 shrink-0 text-destructive" />
+                <span>{code} · {x.field === null ? 'Row' : x.field === 'name' ? 'Name' : entity.attributes.find((a) => a.code === x.field)?.name ?? x.field}: {x.message}</span>
+                <Button size="sm" variant="ghost" onClick={() => goToCell(code, errorCol(x))}>Go to cell</Button>
+                {x.code === 'conflict' && <Button size="sm" variant="secondary" onClick={() => void reloadRow(code)}>Reload row</Button>}
+              </li>
+            )))}
+          </ul>
+          </div>
+        )}
         <div className="flex items-center gap-3 border-t border-border px-4 py-2 text-200 text-muted-foreground">
-          <span role="status" className="tabular">{formatInt(page.rows.length)} shown</span>
+          <span role="status" className="tabular">{formatInt(page.rows.length)} shown{skipped > 0 && ` · ${formatInt(skipped)} lines skipped: not loaded`}</span>
           {page.nextCursor && <Button variant="secondary" size="sm" busy={busy} onClick={() => void loadMore()}>Load more</Button>}
         </div>
         </>

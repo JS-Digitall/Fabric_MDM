@@ -129,4 +129,152 @@ describe('MemberList', () => {
     rerender(<MemberList {...props} reloadToken={1} />);
     await waitFor(() => expect(queries()).toBe(2));
   });
+
+  describe('grid editing', () => {
+    const rows = () => [memberFixture('C1'), memberFixture('C2')];
+    const page = (r = rows()) => ({ rows: r, nextCursor: null });
+    const cell = (code: string, col: string) => document.querySelector(`.ag-row[row-id="id-${code}"] [col-id="${col}"]`) as HTMLElement;
+    const updateCalls = () => mdmMock.mock.calls.filter((c) => c[0] === 'updateMembers');
+    /** Double-click opens the editor (AG Grid default; it checks detail === 2), then type + Enter. */
+    async function editCell(code: string, col: string, value: string) {
+      fireEvent.doubleClick(cell(code, col), { detail: 2 });
+      const input = await waitFor(() => { const i = cell(code, col).querySelector('input'); expect(i).not.toBeNull(); return i!; });
+      fireEvent.input(input, { target: { value } }); // the AG Grid editor reads its value on 'input'
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await waitFor(() => expect(cell(code, col).querySelector('input')).toBeNull());
+    }
+    function serve(handlers: Record<string, (input: never) => unknown>, list = page()) {
+      mdmMock.mockImplementation((async (name: string, input: never) => (handlers[name] ? handlers[name](input) : list)) as never);
+    }
+
+    it('edits a cell and saves all', async () => {
+      serve({ updateMembers: () => ({ ok: true, value: [{ code: 'C1', ok: true, member: memberFixture('C1', { version: 2 }, { segment: 'ENT' }) }] }) });
+      renderList();
+      await screen.findByText('C1', {}, { timeout: 5000 });
+      await editCell('C1', 'segment', 'ENT');
+      expect(screen.getByText('1 rows changed')).toBeVisible();
+      expect(cell('C1', 'segment')).toHaveClass('is-changed');
+      fireEvent.click(screen.getByRole('button', { name: 'Save all' }));
+      await waitFor(() => expect(updateCalls()).toHaveLength(1));
+      expect(updateCalls()[0][1]).toEqual({ modelCode: 'crm', entityCode: 'Customer', rows: [{ code: 'C1', expectedVersion: 1, values: { segment: 'ENT' } }] });
+      await waitFor(() => expect(screen.queryByText('1 rows changed')).toBeNull());
+      expect(cell('C1', 'segment')).toHaveTextContent('ENT');
+      expect(cell('C1', 'segment')).not.toHaveClass('is-changed');
+    });
+
+    it('reverting a cell to its original value clears the change', async () => {
+      renderList();
+      await screen.findByText('C1', {}, { timeout: 5000 });
+      await editCell('C1', 'segment', 'ENT');
+      expect(screen.getByText('1 rows changed')).toBeVisible();
+      await editCell('C1', 'segment', 'SMB');
+      expect(screen.queryByText(/rows changed/)).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Save all' })).toBeNull();
+    });
+
+    it('failed rows keep edits and list the error', async () => {
+      serve({ updateMembers: () => ({ ok: true, value: [
+        { code: 'C1', ok: true, member: memberFixture('C1', { version: 2 }, { segment: 'ENT' }) },
+        { code: 'C2', ok: false, errors: [{ field: 'revenue', code: 'type', message: 'Expected a number' }] },
+      ] }) });
+      const { container } = renderList();
+      await screen.findByText('C1', {}, { timeout: 5000 });
+      await editCell('C1', 'segment', 'ENT');
+      await editCell('C2', 'revenue', 'lots');
+      expect(screen.getByText('2 rows changed')).toBeVisible();
+      fireEvent.click(screen.getByRole('button', { name: 'Save all' }));
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent('C2 · Revenue: Expected a number');
+      expect(screen.getByText('1 rows changed')).toBeVisible();
+      await waitFor(() => expect(cell('C2', 'revenue').querySelector('[aria-invalid="true"]')).not.toBeNull());
+      expect(cell('C2', 'revenue')).toHaveClass('is-error');
+      expect(cell('C2', 'revenue').querySelector('svg[aria-hidden]')).not.toBeNull();
+      fireEvent.click(within(alert).getByRole('button', { name: 'Go to cell' }));
+      await waitFor(() => expect(cell('C2', 'revenue')).toHaveFocus());
+      expect(await axe(container)).toHaveNoViolations(); // has no axe violations with an error listed
+    });
+
+    it('conflict offers Reload row', async () => {
+      serve({
+        updateMembers: () => ({ ok: true, value: [{ code: 'C1', ok: false, errors: [{ field: null, code: 'conflict', message: 'Someone else changed this member' }] }] }),
+        getMember: () => memberFixture('C1', { version: 3 }, { segment: 'MID' }),
+      });
+      renderList();
+      await screen.findByText('C1', {}, { timeout: 5000 });
+      await editCell('C1', 'segment', 'ENT');
+      fireEvent.click(screen.getByRole('button', { name: 'Save all' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('C1 · Row: Someone else changed this member');
+      fireEvent.click(screen.getByRole('button', { name: 'Reload row' }));
+      await waitFor(() => expect(mdmMock).toHaveBeenCalledWith('getMember', { modelCode: 'crm', entityCode: 'Customer', code: 'C1' }));
+      await waitFor(() => expect(screen.queryByText(/rows changed/)).toBeNull());
+      expect(screen.queryByRole('alert')).toBeNull();
+      await waitFor(() => expect(cell('C1', 'segment')).toHaveTextContent('MID'));
+    });
+
+    it('detail save then grid save conflicts instead of overwriting', async () => {
+      serve({ updateMembers: () => ({ ok: true, value: [] }) });
+      const props = { catalog: catalogFixture(), modelCode: 'crm', entityCode: 'Customer' };
+      const { rerender } = render(<MemberList {...props} />);
+      await screen.findByText('C1', {}, { timeout: 5000 });
+      await editCell('C1', 'segment', 'ENT');
+      rerender(<MemberList {...props} updated={memberFixture('C1', { version: 2 })} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Save all' }));
+      await waitFor(() => expect(updateCalls()).toHaveLength(1));
+      expect(updateCalls()[0][1]).toMatchObject({ rows: [{ code: 'C1', expectedVersion: 1 }] });
+    });
+
+    it('paste fills a block and skips read-only cells', async () => {
+      const catalog = catalogFixture();
+      catalog.models[0].entities[1].attributes.find((a) => a.code === 'segment')!.displayOrder = 0; // code, name, status, segment, region, …
+      serve({ updateMembers: () => ({ ok: true, value: [] }) },
+        page([memberFixture('C1', { masked: ['region'] }, { segment: 'MID', region: undefined as never }), memberFixture('C2')]));
+      render(<MemberList catalog={catalog} modelCode="crm" entityCode="Customer" />);
+      await screen.findByText('C1', {}, { timeout: 5000 });
+      fireEvent.touchStart(cell('C1', 'name')); // jsdom has touch events, so AG Grid focuses cells on touchstart, not mousedown
+      fireEvent.paste(cell('C1', 'name'), { clipboardData: { getData: () => 'N1\tX\tSMB\tR1\r\nN2\tY\tENT\r\nN3\tZ\tSMB' } });
+      expect(await screen.findByText('2 rows changed')).toBeVisible();
+      expect(screen.getByText(/1 lines skipped: not loaded/)).toBeVisible();
+      expect(cell('C1', 'status')).toHaveTextContent('Active');
+      fireEvent.click(screen.getByRole('button', { name: 'Save all' }));
+      await waitFor(() => expect(updateCalls()).toHaveLength(1));
+      expect(updateCalls()[0][1]).toEqual({ modelCode: 'crm', entityCode: 'Customer', rows: [
+        { code: 'C1', expectedVersion: 1, name: 'N1', values: { segment: 'SMB' } }, // masked region not written
+        { code: 'C2', expectedVersion: 1, name: 'N2', values: { segment: 'ENT' } },
+      ] });
+    });
+
+    it('retired rows and approval entities are not editable', async () => {
+      const onOpen = vi.fn();
+      serve({}, page([memberFixture('C1'), memberFixture('C3', { status: 'retired' })]));
+      const { unmount } = render(<MemberList catalog={catalogFixture()} modelCode="crm" entityCode="Customer" onOpen={onOpen} />);
+      await screen.findByText('C3', {}, { timeout: 5000 });
+      fireEvent.doubleClick(cell('C3', 'segment'), { detail: 2 });
+      expect(cell('C3', 'segment').querySelector('input')).toBeNull();
+      await waitFor(() => expect(onOpen).toHaveBeenCalledWith('C3')); // non-editable cells still open the member
+      unmount();
+      const catalog = catalogFixture();
+      catalog.models[0].entities[1].editMode = 'approval';
+      render(<MemberList catalog={catalog} modelCode="crm" entityCode="Customer" />);
+      await screen.findByText('C1');
+      for (const col of ['name', 'segment', 'revenue']) {
+        fireEvent.doubleClick(cell('C1', col), { detail: 2 });
+        expect(cell('C1', col).querySelector('input')).toBeNull();
+      }
+    });
+
+    it('query controls are disabled while edits exist', async () => {
+      const onDirtyChange = vi.fn();
+      render(<MemberList catalog={catalogFixture()} modelCode="crm" entityCode="Customer" onDirtyChange={onDirtyChange} />);
+      await screen.findByText('C1', {}, { timeout: 5000 });
+      await editCell('C1', 'name', 'Acme');
+      const box = screen.getByRole('searchbox', { name: /search/i });
+      expect(box).toBeDisabled();
+      expect(box).toHaveAttribute('placeholder', 'Save or discard changes first');
+      expect(screen.getByRole('combobox', { name: 'Status filter' })).toBeDisabled();
+      expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+      fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+      await waitFor(() => expect(box).toBeEnabled());
+      expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+    });
+  });
 });
