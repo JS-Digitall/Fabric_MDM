@@ -122,6 +122,10 @@ export interface HistoryEntry {
 
 export interface MemberKey extends EntityRef { code: string }
 
+export interface BatchRowInput { code: string; expectedVersion: number; name?: string | null; values?: Record<string, MemberValue> }
+/** One per input row, in input order. */
+export type BatchRowResult = { code: string; ok: true; member: MemberRow } | { code: string; ok: false; errors: FieldError[] };
+
 export type MdmFunctionsSchema = {
   getCatalog: { input: { input: Record<string, never> }; output: CatalogDto };
   createModel: { input: { input: { code: string; name: string; description?: string } }; output: Result<ModelDto> };
@@ -152,6 +156,8 @@ export type MdmFunctionsSchema = {
     input: { input: MemberKey & { expectedVersion: number; status: MemberStatus; channel?: 'ui' | 'api' } };
     output: Result<MemberRow>;
   };
+  /** Grid save: at most 500 rows, each saved on its own; history channel is always `grid`. */
+  updateMembers: { input: { input: EntityRef & { rows: BatchRowInput[] } }; output: Result<BatchRowResult[]> };
   getMemberHistory: { input: { input: MemberKey }; output: HistoryEntry[] };
   listAccess: { input: { input: { modelCode: string | null; entityCode: string | null } }; output: AccessGrant[] };
   grantAccess: { input: { input: GrantInput }; output: Result<AccessGrant> };

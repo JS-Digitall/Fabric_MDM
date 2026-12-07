@@ -4,7 +4,7 @@
 import sql from 'mssql';
 import { UserDataFunctions } from '@microsoft/fabric-user-data-functions';
 import type {
-  FieldError, HistoryEntry, MdmFunctionsSchema, MemberRow, MemberStatus, MemberValue, Result, ScopeAttrs,
+  BatchRowInput, BatchRowResult, FieldError, HistoryEntry, MdmFunctionsSchema, MemberRow, MemberStatus, MemberValue, Result, ScopeAttrs,
 } from '@rayfin-app/shared';
 import { getPool, loadCaller, type SqlContext } from '../db.js';
 import {
@@ -18,7 +18,7 @@ import { loadEntity, loadRules, toField, type EntityMeta } from './catalog.js';
 import { TRANSITIONS, validateValues } from './validate.js';
 
 type In<K extends keyof MdmFunctionsSchema> = MdmFunctionsSchema[K]['input']['input'];
-type Channel = 'ui' | 'api';
+type Channel = 'ui' | 'grid' | 'api';
 
 const udf = new UserDataFunctions();
 const NO_SCOPE: ScopeAttrs = [null, null, null];
@@ -32,7 +32,7 @@ const INT_FIELD: FieldDef = { code: 'version', type: 'int', mandatory: true };
 const ok = <T>(value: T): Result<T> => ({ ok: true, value });
 const fail = <T>(errors: FieldError[]): Result<T> => ({ ok: false, errors });
 const fe = (field: string | null, code: FieldError['code'], message: string): FieldError => ({ field, code, message });
-const channelOf = (c: unknown): Channel => (c === 'ui' ? 'ui' : 'api');
+const channelOf = (c: unknown): Channel => (c === 'ui' || c === 'grid' ? c : 'api');
 
 /** Thrown inside a transaction to roll back and return field errors. */
 class Refusal extends Error {
@@ -153,21 +153,30 @@ async function inTx<T>(db: sql.ConnectionPool, fn: (tx: sql.Transaction) => Prom
 const notSupported = (meta: EntityMeta): FieldError[] =>
   meta.editMode === 'approval' ? [fe(null, 'notSupported', 'Approval workflow arrives in a later release')] : [];
 
+type Change = (stored: MemberRow, meta: EntityMeta) => { values: Record<string, unknown>; name: string | null; status: MemberStatus } | FieldError[];
+
 /**
  * Shared update path: guarded by expectedVersion and by the scope of the stored row.
  * `change` returns the new attribute values, name and status from the stored row.
  */
 async function applyUpdate(
   ctx: SqlContext, key: { modelCode: string; entityCode: string; code: string }, expectedVersion: number, channel: unknown,
-  given: Record<string, unknown>,
-  change: (stored: MemberRow, meta: EntityMeta) => { values: Record<string, unknown>; name: string | null; status: MemberStatus } | FieldError[],
+  given: Record<string, unknown>, change: Change,
 ): Promise<Result<MemberRow>> {
-  const { db, caller, meta, scope, policy } = await context(ctx, key.modelCode, key.entityCode, 'write');
-  const blocked = notSupported(meta);
+  const c = await context(ctx, key.modelCode, key.entityCode, 'write');
+  const blocked = notSupported(c.meta);
   if (blocked.length) return fail(blocked);
+  return updateOne(c, String(key.code), expectedVersion, channelOf(channel), given, change);
+}
+
+/** One member's update in its own transaction. Throws `Forbidden:` when the row is missing or out of scope. */
+async function updateOne(
+  { db, caller, meta, scope, policy }: Awaited<ReturnType<typeof context>>, code: string, expectedVersion: number, channel: Channel,
+  given: Record<string, unknown>, change: Change,
+): Promise<Result<MemberRow>> {
   return inTx(db, async (tx) => {
-    const raw = await readRow(() => tx.request(), meta, String(key.code), scope, true);
-    if (!raw) throw new Error(`Forbidden: write on ${meta.modelCode}.${meta.code}.${String(key.code)}`);
+    const raw = await readRow(() => tx.request(), meta, code, scope, true);
+    if (!raw) throw new Error(`Forbidden: write on ${meta.modelCode}.${meta.code}.${code}`);
     const stored = toMember(meta, raw);
     if (stored.version !== expectedVersion) throw new Refusal([fe(null, 'conflict', 'Someone else changed this member')]);
     const next = change(stored, meta);
@@ -197,7 +206,7 @@ async function applyUpdate(
     const res = await bindParams(tx.request(), bag.params).query(text);
     if (!res.rowsAffected[0]) throw new Refusal([fe(null, 'conflict', 'Someone else changed this member')]);
     const row = toMember(meta, (await readRow(() => tx.request(), meta, stored.code, [{}]))!);
-    await writeHistory(tx, meta, row, caller.email, channelOf(channel));
+    await writeHistory(tx, meta, row, caller.email, channel);
     return ok(maskMember(meta, policy, row));
   });
 }
@@ -284,19 +293,43 @@ udf.func('createMember', async (input: In<'createMember'>, ctx: SqlContext): Pro
   });
 }, []);
 
+/** The edit of name and attribute values, shared by updateMember and updateMembers. */
+const editMember = (input: Pick<BatchRowInput, 'name' | 'values'>): Change => (stored, meta) => {
+  if (stored.status === 'retired') return [fe('status', 'transition', 'Retired members are read-only')];
+  const v = validateValues(meta, input.values ?? {}, 'update');
+  const errors = v.ok ? [] : [...v.errors];
+  if (input.name !== undefined && input.name !== null && (typeof input.name !== 'string' || input.name.length > 200)) errors.push(fe('name', 'tooLong', 'At most 200 characters'));
+  if (errors.length || !v.ok) return errors;
+  return {
+    values: { ...stored.values, ...v.values },
+    name: input.name === undefined ? stored.name : input.name?.trim() || null,
+    status: stored.status,
+  };
+};
+
 udf.func('updateMember', async (input: In<'updateMember'>, ctx: SqlContext): Promise<Result<MemberRow>> =>
-  applyUpdate(ctx, input, input.expectedVersion, input.channel, input.values ?? {}, (stored, meta) => {
-    if (stored.status === 'retired') return [fe('status', 'transition', 'Retired members are read-only')];
-    const v = validateValues(meta, input.values ?? {}, 'update');
-    const errors = v.ok ? [] : [...v.errors];
-    if (input.name !== undefined && input.name !== null && (typeof input.name !== 'string' || input.name.length > 200)) errors.push(fe('name', 'tooLong', 'At most 200 characters'));
-    if (errors.length || !v.ok) return errors;
-    return {
-      values: { ...stored.values, ...v.values },
-      name: input.name === undefined ? stored.name : input.name?.trim() || null,
-      status: stored.status,
-    };
-  }), []);
+  applyUpdate(ctx, input, input.expectedVersion, input.channel, input.values ?? {}, editMember(input)), []);
+
+udf.func('updateMembers', async (input: In<'updateMembers'>, ctx: SqlContext): Promise<Result<BatchRowResult[]>> => {
+  const rows = input.rows;
+  if (!Array.isArray(rows) || rows.length > 500) return fail([fe('rows', 'invalid', 'At most 500 rows per save')]);
+  const c = await context(ctx, input.modelCode, input.entityCode, 'write');
+  const blocked = notSupported(c.meta);
+  if (blocked.length) return fail(blocked);
+  const results: BatchRowResult[] = [];
+  for (const row of rows) {
+    const code = String(row.code);
+    try {
+      const r = await updateOne(c, code, row.expectedVersion, 'grid', row.values ?? {}, editMember(row));
+      results.push(r.ok ? { code, ok: true, member: r.value } : { code, ok: false, errors: r.errors });
+    } catch (e) {
+      // Missing and out-of-scope rows get the same answer: no existence oracle.
+      if (!(e instanceof Error && e.message.startsWith('Forbidden:'))) throw e;
+      results.push({ code, ok: false, errors: [fe(null, 'invalid', 'You cannot change this member')] });
+    }
+  }
+  return ok(results);
+}, []);
 
 udf.func('setMemberStatus', async (input: In<'setMemberStatus'>, ctx: SqlContext): Promise<Result<MemberRow>> =>
   applyUpdate(ctx, input, input.expectedVersion, input.channel, {}, (stored) => {

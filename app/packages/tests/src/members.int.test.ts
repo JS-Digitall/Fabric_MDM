@@ -167,3 +167,64 @@ describe('member functions', () => {
     await expect((async () => data.Region!.select(['id']).execute())()).rejects.toThrow();
   });
 });
+
+describe('updateMembers', () => {
+  const batch = (c: TestClient, rows: { code: string; expectedVersion: number; values?: Record<string, MemberValue> }[], entityCode = 'Customer') =>
+    c.functions.updateMembers.invoke({ input: { modelCode: m, entityCode, rows } });
+
+  test('saves good rows and reports bad ones', async () => {
+    await create(steward, 'B1', { region: 'EMEA' });
+    await create(steward, 'B2', { region: 'EMEA' });
+    const r = await batch(steward, [{ code: 'B1', expectedVersion: 1, values: { segment: 'ENT' } }, { code: 'B2', expectedVersion: 1, values: { revenue: 'abc' } }]);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value[0]).toMatchObject({ code: 'B1', ok: true, member: { version: 2, values: { segment: 'ENT' } } });
+    expect(r.value[1]).toMatchObject({ code: 'B2', ok: false, errors: [{ field: 'revenue', code: 'type' }] });
+    expect(r.value[1].ok || r.value[1].errors).toHaveLength(1);
+    expect(await steward.functions.getMember.invoke({ input: key('B2') })).toMatchObject({ version: 1 });
+  });
+
+  test('history records channel grid', async () => {
+    const h = await steward.functions.getMemberHistory.invoke({ input: key('B1') });
+    expect(h[0]).toMatchObject({ version: 2, channel: 'grid' });
+  });
+
+  test('stale version is a row conflict', async () => {
+    const r = await batch(steward, [{ code: 'B1', expectedVersion: 1, values: { segment: 'X' } }]);
+    expect(r.ok && r.value).toEqual([{ code: 'B1', ok: false, errors: [{ field: null, code: 'conflict', message: 'Someone else changed this member' }] }]);
+  });
+
+  test("row outside the caller's scope is a row error, not a rejection", async () => {
+    await create(steward, 'B3', { region: 'EMEA' });
+    expect((await admin.functions.updateMember.invoke({ input: { ...key('B3'), expectedVersion: 1, values: { region: 'APAC' } } })).ok).toBe(true);
+    const r = await batch(steward, [
+      { code: 'B3', expectedVersion: 2, values: { segment: 'X' } },
+      { code: 'NOPE', expectedVersion: 1, values: { segment: 'X' } },
+      { code: 'B1', expectedVersion: 2, values: { segment: 'Y' } },
+    ]);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const [outOfScope, missing, good] = r.value;
+    expect(outOfScope).toEqual({ code: 'B3', ok: false, errors: [{ field: null, code: 'invalid', message: 'You cannot change this member' }] });
+    expect(missing).toEqual({ ...outOfScope, code: 'NOPE' }); // no existence oracle
+    expect(good).toMatchObject({ code: 'B1', ok: true, member: { version: 3 } });
+  });
+
+  test('more than 500 rows is refused', async () => {
+    const rows = Array.from({ length: 501 }, (_, i) => ({ code: `Z${i}`, expectedVersion: 1, values: {} }));
+    const r = await batch(steward, rows);
+    expect(r.ok).toBe(false);
+    expect(errorsOf(r)).toEqual(['rows:invalid']);
+  });
+
+  test('approval entity refuses the whole call', async () => {
+    await admin.functions.createEntity.invoke({ input: { modelCode: m, code: 'Supplier', name: 'Supplier', isReference: false } });
+    await (await sqlAdmin()).request().input('m', m).query(
+      `UPDATE e SET editMode = 'approval' FROM mdm.Entity e JOIN mdm.Model mo ON mo.id = e.modelId WHERE mo.code = @m AND e.code = 'Supplier'`);
+    expect(errorsOf(await batch(admin, [{ code: 'S1', expectedVersion: 1, values: {} }], 'Supplier'))).toEqual(['null:notSupported']);
+  });
+
+  test('reader is rejected', async () => {
+    await expect(batch(reader, [{ code: 'B1', expectedVersion: 3, values: { segment: 'R' } }])).rejects.toThrow(/Forbidden/);
+  });
+});
