@@ -152,12 +152,12 @@ describe('MemberList', () => {
       renderList();
       await screen.findByText('C1', {}, { timeout: 5000 });
       await editCell('C1', 'segment', 'ENT');
-      expect(screen.getByText('1 rows changed')).toBeVisible();
+      expect(screen.getByText('1 row changed')).toBeVisible();
       expect(cell('C1', 'segment')).toHaveClass('is-changed');
       fireEvent.click(screen.getByRole('button', { name: 'Save all' }));
       await waitFor(() => expect(updateCalls()).toHaveLength(1));
       expect(updateCalls()[0][1]).toEqual({ modelCode: 'crm', entityCode: 'Customer', rows: [{ code: 'C1', expectedVersion: 1, values: { segment: 'ENT' } }] });
-      await waitFor(() => expect(screen.queryByText('1 rows changed')).toBeNull());
+      await waitFor(() => expect(screen.queryByText('1 row changed')).toBeNull());
       expect(cell('C1', 'segment')).toHaveTextContent('ENT');
       expect(cell('C1', 'segment')).not.toHaveClass('is-changed');
     });
@@ -166,9 +166,9 @@ describe('MemberList', () => {
       renderList();
       await screen.findByText('C1', {}, { timeout: 5000 });
       await editCell('C1', 'segment', 'ENT');
-      expect(screen.getByText('1 rows changed')).toBeVisible();
+      expect(screen.getByText('1 row changed')).toBeVisible();
       await editCell('C1', 'segment', 'SMB');
-      expect(screen.queryByText(/rows changed/)).toBeNull();
+      expect(screen.queryByText(/rows? changed/)).toBeNull();
       expect(screen.queryByRole('button', { name: 'Save all' })).toBeNull();
     });
 
@@ -185,7 +185,7 @@ describe('MemberList', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Save all' }));
       const alert = await screen.findByRole('alert');
       expect(alert).toHaveTextContent('C2 · Revenue: Expected a number');
-      expect(screen.getByText('1 rows changed')).toBeVisible();
+      expect(screen.getByText('1 row changed')).toBeVisible();
       await waitFor(() => expect(cell('C2', 'revenue').querySelector('[aria-invalid="true"]')).not.toBeNull());
       expect(cell('C2', 'revenue')).toHaveClass('is-error');
       expect(cell('C2', 'revenue').querySelector('svg[aria-hidden]')).not.toBeNull();
@@ -209,7 +209,7 @@ describe('MemberList', () => {
       expect(await screen.findByRole('alert')).toHaveTextContent('C1 · Row: Someone else changed this member');
       fireEvent.click(screen.getByRole('button', { name: 'Reload row' }));
       await waitFor(() => expect(mdmMock).toHaveBeenCalledWith('getMember', { modelCode: 'crm', entityCode: 'Customer', code: 'C1' }));
-      await waitFor(() => expect(screen.queryByText(/rows changed/)).toBeNull());
+      await waitFor(() => expect(screen.queryByText(/rows? changed/)).toBeNull());
       expect(screen.queryByRole('alert')).toBeNull();
       await waitFor(() => expect(cell('C1', 'segment')).toHaveTextContent('MID'));
     });
@@ -274,13 +274,23 @@ describe('MemberList', () => {
       const { rerender } = render(<MemberList {...props} entityCode="Customer" />);
       await screen.findByText('C1', {}, { timeout: 5000 });
       await editCell('C1', 'segment', 'ENT');
-      expect(screen.getByText('1 rows changed')).toBeVisible();
+      expect(screen.getByText('1 row changed')).toBeVisible();
       rerender(<MemberList {...props} entityCode="Region" />);
-      await waitFor(() => expect(screen.queryByText(/rows changed/)).toBeNull());
+      await waitFor(() => expect(screen.queryByText(/rows? changed/)).toBeNull());
       expect(screen.queryByRole('button', { name: 'Save all' })).toBeNull();
       rerender(<MemberList {...props} entityCode="Customer" />);
       await screen.findByText('C1');
-      expect(screen.queryByText(/rows changed/)).toBeNull();
+      expect(screen.queryByText(/rows? changed/)).toBeNull();
+    });
+
+    it('a new discardToken drops the edits', async () => {
+      const props = { catalog: catalogFixture(), modelCode: 'crm', entityCode: 'Customer' };
+      const { rerender } = render(<MemberList {...props} discardToken={0} />);
+      await screen.findByText('C1', {}, { timeout: 5000 });
+      await editCell('C1', 'segment', 'ENT');
+      expect(screen.getByText('1 row changed')).toBeVisible();
+      rerender(<MemberList {...props} discardToken={1} />);
+      await waitFor(() => expect(screen.queryByText(/rows? changed/)).toBeNull());
     });
 
     it('an inline onDirtyChange is not re-fired on every render', async () => {

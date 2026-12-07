@@ -70,12 +70,12 @@ describe('EntityWorkspace', () => {
   describe('unsaved grid edits', () => {
     const cell = (code: string, col: string) => document.querySelector(`.ag-row[row-id="id-${code}"] [col-id="${col}"]`) as HTMLElement;
     async function editGrid() {
-      await screen.findByText('Name C1', {}, { timeout: 5000 });
+      await waitFor(() => expect(cell('C1', 'segment')).toBeTruthy(), { timeout: 5000 });
       fireEvent.doubleClick(cell('C1', 'segment'), { detail: 2 });
       const input = await waitFor(() => { const i = cell('C1', 'segment').querySelector('input'); expect(i).not.toBeNull(); return i!; });
       fireEvent.input(input, { target: { value: 'ENT' } });
       fireEvent.keyDown(input, { key: 'Enter' });
-      expect(await screen.findByText('1 rows changed')).toBeVisible();
+      expect(await screen.findByText('1 row changed')).toBeVisible();
     }
 
     it('holds navigation to another entity and navigates on Discard', async () => {
@@ -85,7 +85,7 @@ describe('EntityWorkspace', () => {
       await editGrid();
       go('#/m/crm/e/Region');
       expect(await screen.findByRole('dialog', { name: 'Discard unsaved grid changes?' })).toBeVisible();
-      expect(screen.getByText('1 rows have changes that are not saved.')).toBeVisible();
+      expect(screen.getByText('1 row has changes that are not saved.')).toBeVisible();
       expect(window.location.hash).toBe('#/m/crm/e/Customer');
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Discard' }));
       await waitFor(() => expect(window.location.hash).toBe('#/m/crm/e/Region'));
@@ -100,9 +100,36 @@ describe('EntityWorkspace', () => {
       go('#/m/crm/e/Customer/c/C1');
       expect(await screen.findByRole('textbox', { name: 'Name' })).toHaveValue('Name C1');
       expect(screen.queryByRole('dialog')).toBeNull();
-      expect(screen.getByText('1 rows changed')).toBeVisible();
+      expect(screen.getByText('1 row changed')).toBeVisible();
       go('#/m/crm/e/Region'); // still protected after the pass-through
       expect(await screen.findByRole('dialog', { name: 'Discard unsaved grid changes?' })).toBeVisible();
+    });
+
+    it('lets a wide screen go from a member to the same entity list', async () => {
+      window.innerWidth = 1440;
+      window.history.replaceState(null, '', '#/m/crm/e/Customer/c/C1');
+      render(<AppShell />);
+      await editGrid();
+      go('#/m/crm/e/Customer');
+      await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull());
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(screen.getByText('1 row changed')).toBeVisible();
+    });
+
+    it('asks about the grid edits after the detail is discarded, instead of dropping them', async () => {
+      window.innerWidth = 1440;
+      window.history.replaceState(null, '', '#/m/crm/e/Customer/c/C1');
+      render(<AppShell />);
+      await editGrid();
+      fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Edited' } });
+      go('#/m/crm/e/Region');
+      expect(await screen.findByText('Save or discard your changes first')).toBeVisible();
+      fireEvent.click(within(screen.getByRole('complementary', { name: 'Member' })).getByRole('button', { name: 'Discard' }));
+      expect(await screen.findByRole('dialog', { name: 'Discard unsaved grid changes?' })).toBeVisible();
+      expect(screen.getByText('1 row changed')).toBeVisible();
+      expect(window.location.hash).toBe('#/m/crm/e/Customer/c/C1');
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Discard' }));
+      await waitFor(() => expect(window.location.hash).toBe('#/m/crm/e/Region'));
     });
 
     it('holds opening a member on a narrow screen', async () => {
@@ -112,7 +139,7 @@ describe('EntityWorkspace', () => {
       await editGrid();
       go('#/m/crm/e/Customer/c/C1');
       expect(await screen.findByRole('dialog', { name: 'Discard unsaved grid changes?' })).toBeVisible();
-      expect(screen.getByText('1 rows changed')).toBeVisible();
+      expect(screen.getByText('1 row changed')).toBeVisible();
     });
 
     it('Keep editing closes the dialog and stays', async () => {
@@ -124,7 +151,7 @@ describe('EntityWorkspace', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Keep editing' }));
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
       expect(window.location.hash).toBe('#/m/crm/e/Customer');
-      expect(screen.getByText('1 rows changed')).toBeVisible();
+      expect(screen.getByText('1 row changed')).toBeVisible();
     });
   });
 });

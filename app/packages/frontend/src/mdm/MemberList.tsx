@@ -321,7 +321,7 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
           </select>
           {dirty && (
             <div className="ml-auto flex items-center gap-2">
-              <span role="status" className="tabular text-200 text-muted-foreground">{formatInt(changed)} rows changed</span>
+              <span role="status" className="tabular text-200 text-muted-foreground">{formatInt(changed)} {changed === 1 ? 'row' : 'rows'} changed</span>
               <Button size="sm" busy={saving} onClick={() => void saveAll()}>Save all</Button>
               <Button size="sm" variant="ghost" disabled={saving} onClick={discard}>Discard</Button>
             </div>
