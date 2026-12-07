@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { getGridApi } from 'ag-grid-community';
 import { axe } from 'vitest-axe';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { mdm } from '@/lib/mdm';
@@ -173,6 +174,18 @@ describe('MemberList', () => {
       fireEvent.keyDown(input, { key: 'Enter' });
       await waitFor(() => expect(cell('C1', 'revenue').querySelector('input')).toBeNull());
       expect(screen.queryByText(/rows? changed/)).toBeNull();
+    });
+
+    it('keeps resized column widths across edits and discard', async () => {
+      renderList();
+      await screen.findByText('C1', {}, { timeout: 5000 });
+      const api = getGridApi(document.querySelector('.ag-root-wrapper')?.parentElement)!;
+      api.setColumnWidths([{ key: 'segment', newWidth: 333 }]);
+      await editCell('C1', 'segment', 'ENT');
+      expect(api.getColumn('segment')!.getActualWidth()).toBe(333);
+      fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+      await waitFor(() => expect(screen.queryByText(/rows? changed/)).toBeNull());
+      expect(api.getColumn('segment')!.getActualWidth()).toBe(333);
     });
 
     it('reverting a cell to its original value clears the change', async () => {

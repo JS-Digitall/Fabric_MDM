@@ -257,20 +257,20 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
       return false;
     };
     return [
-      { colId: 'code', headerName: 'Code', field: 'code', width: 140, pinned: 'left', comparator: noClientSort, sortable: !dirty, cellClassRules: cellClassRules('code'),
+      { colId: 'code', headerName: 'Code', field: 'code', initialWidth: 140, pinned: 'left', comparator: noClientSort, sortable: !dirty, cellClassRules: cellClassRules('code'),
         cellRenderer: (p: ICellRendererParams<MemberRow, string>) => {
           const link = <a href={memberHref(p.value!)} className="font-semibold text-brand-foreground underline-offset-2 hover:underline">{p.value}</a>;
           return hasError(p.data, 'code') ? <ErrorMark>{link}</ErrorMark> : link;
         } },
-      { colId: 'name', headerName: 'Name', width: 220, comparator: noClientSort, sortable: !dirty,
+      { colId: 'name', headerName: 'Name', initialWidth: 220, comparator: noClientSort, sortable: !dirty,
         editable: editable('name'), valueSetter: valueSetter('name'), cellClassRules: cellClassRules('name'),
         valueGetter: (p) => { const e = rowEdits(p.data); return e && 'name' in e ? e.name : p.data?.name; },
         cellRendererSelector: (p) => (hasError(p.data, 'name') ? { component: ErrorCell } : undefined) },
-      { colId: 'status', headerName: 'Status', field: 'status', width: 120, comparator: noClientSort, sortable: !dirty,
+      { colId: 'status', headerName: 'Status', field: 'status', initialWidth: 120, comparator: noClientSort, sortable: !dirty,
         valueFormatter: (p) => STATUS_LABEL[p.value as MemberStatus] ?? p.value,
         cellRenderer: (p: { value: MemberStatus }) => <StatusBadge status={p.value} /> },
       ...attrs.map((a): ColDef<MemberRow> => ({
-        colId: a.code, headerName: a.name, width: a.displayWidth ?? 160, comparator: noClientSort,
+        colId: a.code, headerName: a.name, initialWidth: a.displayWidth ?? 160, comparator: noClientSort,
         sortable: !dirty && a.filterable, // the server refuses to sort by a field the caller cannot read on every row
         editable: a.access === 'write' && editable(a.code), valueSetter: valueSetter(a.code), cellClassRules: cellClassRules(a.code),
         cellRendererSelector: (p) => (p.data?.masked.includes(a.code) ? { component: MaskedValue } : hasError(p.data, a.code) ? { component: ErrorCell } : undefined),
