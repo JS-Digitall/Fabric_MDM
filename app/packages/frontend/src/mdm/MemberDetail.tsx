@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { AttributeDto, CatalogDto, HistoryEntry, MemberRow, MemberStatus, MemberValue } from '@rayfin-app/shared';
+import type { AttributeDto, CatalogDto, ChangeRequestDetail, HistoryEntry, MemberRow, MemberStatus, MemberValue } from '@rayfin-app/shared';
 import { mdm } from '@/lib/mdm';
 import {
   Button, changedFields, controlClass, EmptyState, ErrorState, Field, FormErrors, formatDateTime, InlineConfirm, LoadingState, MaskedValue,
@@ -15,11 +15,17 @@ type Load = { state: 'loading' } | { state: 'missing' } | { state: 'error'; mess
 
 // An unticked Yes/No means No, so a new member starts at false rather than empty.
 const defaultOf = (a: AttributeDto): MemberValue => a.dataType === 'bool' ? a.defaultValue === 'true' : a.defaultValue;
+const fromRequest = (d: ChangeRequestDetail): Form => ({ code: d.code, name: d.proposed.name ?? '', values: { ...d.proposed.values } });
 const CONFLICT = 'Someone else changed this member. Reload to see their version.';
 
-/** Create (no `code`) or view/edit one member: values, lifecycle moves and history. */
-export function MemberDetail({ catalog, modelCode, entityCode, code, showBack = true, heldNavigation, onDirtyChange, onDiscard, onSaved, onCreated }: {
+/**
+ * Create (no `code`) or view/edit one member: values, lifecycle moves and history.
+ * On an approval entity every change is submitted as a change request; the requester edits their own open request here.
+ */
+export function MemberDetail({ catalog, modelCode, entityCode, code, request, showBack = true, heldNavigation, onDirtyChange, onDiscard, onSaved, onCreated }: {
   catalog: CatalogDto; modelCode: string; entityCode: string; code?: string;
+  /** With no `code`: the open create request to edit. */
+  request?: string;
   /** Show the link back to the list (when the list is not beside the detail). */
   showBack?: boolean;
   /** Navigation was held because of unsaved edits: ask to save or discard. */
@@ -29,8 +35,8 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, showBack = 
   onDiscard?: () => void;
   /** An existing member was saved or moved; gets the new row. */
   onSaved?: (m: MemberRow) => void;
-  /** A new member was created; called before navigating to it. */
-  onCreated?: (m: MemberRow) => void;
+  /** A new member was created (or its create request submitted); called before navigating to it. */
+  onCreated?: () => void;
 }) {
   const model = catalog.models.find((m) => m.code === modelCode);
   const entity = model?.entities.find((e) => e.code === entityCode);
@@ -45,13 +51,28 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, showBack = 
   const formRef = useRef<HTMLFormElement>(null);
   const heldSave = useRef<HTMLButtonElement>(null);
   const [saved, setSaved] = useState<string | null>(null);
+  const [created, setCreated] = useState<string>(); // a create request just submitted here
+  const [req, setReq] = useState<ChangeRequestDetail | null>(null);
+  const [reqError, setReqError] = useState<string | null>(null);
+  const [reqReloads, setReqReloads] = useState(0);
+  // The detail stays mounted between /new and /new/r/<id>: another request than the one just submitted starts clean.
+  const [shownRequest, setShownRequest] = useState(request);
+  if (request !== shownRequest) {
+    setShownRequest(request);
+    if (!request || request !== created) { setCreated(undefined); setSaved(null); setForm(blank()); }
+  }
 
-  // Unsaved edits: an existing member differs from its stored values; a new one from its defaults.
   const fromMember = (m: MemberRow): Form => ({ code: m.code, name: m.name ?? '', values: { ...m.values } });
   const stored = load.state === 'ready' ? load.member : null;
-  const dirty = load.state === 'ready' && (stored
-    ? JSON.stringify(fromMember(stored)) !== JSON.stringify({ ...form, values: { ...stored.values, ...form.values } })
-    : JSON.stringify(form) !== JSON.stringify(blank()));
+  const pending = stored?.pending;
+  // The request to show: a create request (route or just submitted), else the member's open one.
+  const requestId = request ?? created ?? pending?.requestId ?? null;
+  // Only the requester's own request is loaded, to edit it.
+  const ownId = request ?? created ?? (pending?.mine ? pending.requestId : null);
+  const own = req && req.id === ownId ? req : null;
+  // Unsaved edits: differ from the open own request, the stored member, or a new member's defaults.
+  const base = own ? fromRequest(own) : stored ? fromMember(stored) : blank();
+  const dirty = load.state === 'ready' && JSON.stringify(base) !== JSON.stringify({ ...form, values: { ...base.values, ...form.values } });
   useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
@@ -81,6 +102,20 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, showBack = 
     return () => { live = false; };
   }, [modelCode, entityCode, code, reloads]);
 
+  useEffect(() => {
+    if (!ownId) return;
+    let live = true;
+    mdm('getChangeRequest', { id: ownId }).then(
+      (d) => {
+        if (!live) return;
+        setReq(d); setReqError(d ? null : 'The request is gone or you can no longer see it.');
+        if (d?.canEdit) setForm(fromRequest(d));
+      },
+      (e: unknown) => { if (live) setReqError(e instanceof Error ? e.message : String(e)); },
+    );
+    return () => { live = false; };
+  }, [ownId, reqReloads]);
+
   const refAttrs = attrs.filter((a) => a.dataType === 'reference' && a.reference);
   const refKey = refAttrs.map((a) => `${a.code}=${a.reference!.modelCode}.${a.reference!.entityCode}`).join(',');
   useEffect(() => {
@@ -103,18 +138,42 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, showBack = 
   if (load.state === 'error') return <div className="p-4"><ErrorState title="The member could not load." message={load.message} onRetry={() => setReloads((n) => n + 1)} /></div>;
 
   const member = load.member;
-  const readOnly = !entity.canWrite || member?.status === 'retired';
+  const approval = entity.editMode === 'approval';
+  // The requester edits their open create or update request; a status request can only be withdrawn.
+  const editing = !!own?.canEdit && own.kind !== 'status';
+  const readOnly = member?.status === 'retired' || (approval ? !entity.canSubmit || ((!!ownId || !!pending) && !editing) : !entity.canWrite);
+  const masked = member?.masked ?? own?.proposed.masked ?? [];
   const others = otherErrors(['code', 'name', ...attrs.map((a) => a.code)]);
   const conflict = others.some((e) => e.code === 'conflict');
-  const moves = member && !readOnly ? TRANSITIONS[member.status] : [];
+  const moves = member && !readOnly && !own ? TRANSITIONS[member.status] : [];
+  const primary = editing ? 'Update request' : approval ? 'Submit for approval' : member ? 'Save' : 'Create member';
 
   function save(ev: FormEvent) {
     ev.preventDefault();
     if (readOnly) return; // Enter in a lone text field submits even with no Save button
-    const common = { modelCode, entityCode, name: form.name.trim() === '' ? null : form.name.trim(), values: writableValues(form.values, attrs, member?.masked ?? [], member?.values), channel: 'ui' as const };
-    if (!member) {
+    const name = form.name.trim() === '' ? null : form.name.trim();
+    const values = writableValues(form.values, attrs, masked, member?.values);
+    const common = { modelCode, entityCode, name, values, channel: 'ui' as const };
+    // A request carries only what changes against the live member.
+    const proposal = { ...(member && name === member.name ? {} : { name }), values };
+    if (own) {
+      void run(() => mdm('updateChangeRequest', { id: own.id, expectedRevision: own.revision, ...proposal }), () => {
+        setSaved('Request updated');
+        setReqReloads((n) => n + 1);
+      });
+    } else if (approval && !member) {
+      void run(() => mdm('submitChangeRequest', { ...common, code: form.code.trim(), kind: 'create' }), (r) => {
+        onCreated?.();
+        setSaved('Submitted for approval');
+        setCreated(r.id);
+        window.location.hash = formatRoute({ view: 'newMember', model: modelCode, entity: entityCode, request: r.id });
+      });
+    } else if (approval && member) {
+      void run(() => mdm('submitChangeRequest', { modelCode, entityCode, code: member.code, kind: 'update', baseVersion: member.version, ...proposal, channel: 'ui' }),
+        (r) => applyPending(member, r.id));
+    } else if (!member) {
       void run(() => mdm('createMember', { ...common, code: form.code.trim() }), (m) => {
-        onCreated?.(m);
+        onCreated?.();
         window.location.hash = formatRoute({ view: 'member', model: modelCode, entity: entityCode, code: m.code });
       });
     } else {
@@ -123,8 +182,32 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, showBack = 
   }
   function move(status: MemberStatus) {
     if (!member) return;
+    if (approval) {
+      void run(() => mdm('submitChangeRequest', { modelCode, entityCode, code: member.code, kind: 'status', baseVersion: member.version, status, channel: 'ui' }),
+        (r) => applyPending(member, r.id));
+      return;
+    }
     void run(() => mdm('setMemberStatus', { modelCode, entityCode, code: member.code, expectedVersion: member.version, status, channel: 'ui' }),
       (m) => applySaved(m, `Status is now ${STATUS_LABEL[m.status]}, version ${m.version}`));
+  }
+  // The member is unchanged until approval; it now has the caller's open request, which loads into the form.
+  function applyPending(m: MemberRow, requestId: string) {
+    const next = { ...m, pending: { requestId, mine: true } };
+    setLoad((l) => (l.state === 'ready' ? { ...l, member: next } : l));
+    setSaved('Submitted for approval');
+    onSaved?.(next);
+  }
+  function withdraw() {
+    if (!own) return;
+    void run(() => mdm('withdrawChangeRequest', { id: own.id, expectedRevision: own.revision }), () => {
+      if (!member) { window.location.hash = listHref; return; }
+      const next = { ...member, pending: undefined };
+      setReq(null);
+      setLoad((l) => (l.state === 'ready' ? { ...l, member: next } : l));
+      setForm(fromMember(member));
+      setSaved('Request withdrawn');
+      onSaved?.(next);
+    });
   }
   // The returned row is the stored state: show it at once (no flash of stale "unsaved"), then refresh only the revisions.
   function applySaved(m: MemberRow, message: string) {
@@ -161,17 +244,26 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, showBack = 
       <form ref={formRef} onSubmit={save} noValidate className="flex flex-col gap-4 border-b border-border p-4">
         {heldNavigation && dirty && (
           <Notice tone="warning" actions={<>
-            <Button ref={heldSave} size="sm" variant="secondary" busy={busy} onClick={() => formRef.current?.requestSubmit()}>Save</Button>
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setForm(member ? fromMember(member) : blank()); onDiscard?.(); }}>Discard</Button>
+            <Button ref={heldSave} size="sm" variant="secondary" busy={busy} onClick={() => formRef.current?.requestSubmit()}>{primary}</Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setForm(base); onDiscard?.(); }}>Discard</Button>
           </>}>Save or discard your changes first</Notice>
         )}
-        {readOnly && (
+        {(pending || requestId) ? (
+          <Notice tone="info" actions={own?.canEdit && entity.canSubmit && (
+            <InlineConfirm label="Withdraw" question="Withdraw this request?" confirmLabel="Withdraw request" busy={busy} onConfirm={withdraw} />
+          )}>
+            {saved && <p className="font-semibold">{saved}</p>}
+            <p><span>Change pending</span>{requestId && <> · <a href={formatRoute({ view: 'request', id: requestId })}
+              className="font-semibold text-brand-foreground underline-offset-2 hover:underline">Open request</a></>}</p>
+            {reqError && <p className="text-destructive">{reqError}</p>}
+          </Notice>
+        ) : readOnly && (
           <Notice tone="info">{member?.status === 'retired' ? 'Retired members are kept for history and cannot be changed.' : 'You can view this member but not change it.'}</Notice>
         )}
         <div className="grid gap-x-4 gap-y-3 @[520px]:grid-cols-2">
           {!member && (
             <Field label="Code" required error={fieldError('code')}>
-              {(p) => <input {...p} className={controlClass} value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} />}
+              {(p) => <input {...p} readOnly={!!own} className={controlClass} value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} />}
             </Field>
           )}
           <Field label="Name" error={fieldError('name')}>
@@ -179,7 +271,7 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, showBack = 
           </Field>
           {attrs.map((a) => {
             const v = form.values[a.code];
-            if (member?.masked.includes(a.code)) {
+            if (masked.includes(a.code)) {
               return (
                 <Field key={a.code} label={a.name}>
                   {(p) => <div {...p} className={`${controlClass} flex items-center bg-muted`}><MaskedValue /></div>}
@@ -197,13 +289,13 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, showBack = 
           })}
         </div>
         {conflict ? (
-          <Notice tone="danger" actions={<Button size="sm" variant="secondary" onClick={() => setReloads((n) => n + 1)}>Reload</Button>}>{CONFLICT}</Notice>
+          <Notice tone="danger" actions={<Button size="sm" variant="secondary" onClick={() => (own ? setReqReloads : setReloads)((n) => n + 1)}>Reload</Button>}>{CONFLICT}</Notice>
         ) : <FormErrors errors={others} />}
         {!readOnly && (
           <div className="flex flex-wrap items-center gap-2">
-            <Button type="submit" busy={busy}>{member ? 'Save' : 'Create member'}</Button>
-            {member && dirty && <Button variant="ghost" onClick={() => setForm(fromMember(member))}>Undo changes</Button>}
-            <p role="status" className="text-200 text-muted-foreground">{!dirty && saved}</p>
+            <Button type="submit" busy={busy}>{primary}</Button>
+            {(member || own) && dirty && <Button variant="ghost" onClick={() => setForm(base)}>Undo changes</Button>}
+            <p role="status" className="text-200 text-muted-foreground">{!dirty && !pending && !requestId && saved}</p>
             {moves.length > 0 && (
               <div role="group" aria-label="Change status" className="ml-auto flex flex-wrap items-center gap-2">
                 {moves.filter((st) => st !== 'retired').map((st) => (

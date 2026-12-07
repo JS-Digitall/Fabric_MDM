@@ -3,7 +3,7 @@ import { getGridApi } from 'ag-grid-community';
 import { axe } from 'vitest-axe';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { mdm } from '@/lib/mdm';
-import { catalogFixture, memberFixture } from './fixtures';
+import { catalogFixture, memberFixture, requestFixture } from './fixtures';
 import { formatDecimal } from '@/ui';
 import { MemberList } from './MemberList';
 
@@ -272,27 +272,60 @@ describe('MemberList', () => {
       ] });
     });
 
-    it('retired rows and approval entities are not editable', async () => {
+    it('retired rows are not editable', async () => {
       const onOpen = vi.fn();
       serve({}, page([memberFixture('C1'), memberFixture('C3', { status: 'retired' })]));
-      const { unmount } = render(<MemberList catalog={catalogFixture()} modelCode="crm" entityCode="Customer" onOpen={onOpen} />);
+      render(<MemberList catalog={catalogFixture()} modelCode="crm" entityCode="Customer" onOpen={onOpen} />);
       await screen.findByText('C3', {}, { timeout: 5000 });
       fireEvent.doubleClick(cell('C3', 'segment'), { detail: 2 });
       expect(cell('C3', 'segment').querySelector('input')).toBeNull();
       await waitFor(() => expect(onOpen).toHaveBeenCalledWith('C3')); // non-editable cells still open the member
-      unmount();
-      const catalog = catalogFixture();
-      catalog.models[0].entities[1].editMode = 'approval';
-      onOpen.mockClear();
-      render(<MemberList catalog={catalog} modelCode="crm" entityCode="Customer" onOpen={onOpen} />);
-      await screen.findByText('C1');
-      for (const col of ['name', 'segment', 'revenue']) {
-        fireEvent.doubleClick(cell('C1', col), { detail: 2 });
-        // the grid treated the double-click as "open" (only non-editable cells do), so no editor will start
-        await waitFor(() => expect(onOpen).toHaveBeenCalledTimes(1));
+    });
+
+    describe('on an approval entity', () => {
+      const approvalCatalog = (canSubmit = true) => {
+        const c = catalogFixture();
+        Object.assign(c.models[0].entities[1], { editMode: 'approval', canSubmit, canWrite: false });
+        return c;
+      };
+      const submitCalls = () => mdmMock.mock.calls.filter((c) => c[0] === 'submitChangeRequests');
+      /** Double-click on a cell that cannot be edited opens the member instead. */
+      async function expectReadOnly(onOpen: ReturnType<typeof vi.fn>, code: string, col: string) {
         onOpen.mockClear();
-        expect(cell('C1', col).querySelector('input')).toBeNull();
+        fireEvent.doubleClick(cell(code, col), { detail: 2 });
+        await waitFor(() => expect(onOpen).toHaveBeenCalledTimes(1));
+        expect(cell(code, col).querySelector('input')).toBeNull();
       }
+
+      it('submits edits for approval, then marks the rows pending and read-only', async () => {
+        const onOpen = vi.fn();
+        serve({ submitChangeRequests: () => ({ ok: true, value: [{ code: 'C1', ok: true, request: requestFixture('r5', { code: 'C1' }) }] }) });
+        render(<MemberList catalog={approvalCatalog()} modelCode="crm" entityCode="Customer" onOpen={onOpen} />);
+        await screen.findByText('C1', {}, { timeout: 5000 });
+        await editCell('C1', 'segment', 'ENT');
+        expect(screen.queryByRole('button', { name: 'Save all' })).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'Submit 1 for approval' }));
+        await waitFor(() => expect(submitCalls()).toHaveLength(1));
+        expect(submitCalls()[0][1]).toEqual({ modelCode: 'crm', entityCode: 'Customer', rows: [{ code: 'C1', expectedVersion: 1, values: { segment: 'ENT' } }] });
+        expect(updateCalls()).toHaveLength(0);
+        await waitFor(() => expect(screen.queryByText('1 row changed')).toBeNull());
+        await waitFor(() => expect(cell('C1', 'code')).toHaveTextContent('pending'));
+        await expectReadOnly(onOpen, 'C1', 'segment');
+      });
+
+      it('keeps rows with an open request read-only, and is read-only without submit rights', async () => {
+        const onOpen = vi.fn();
+        serve({}, page([memberFixture('C1', { pending: { requestId: null, mine: false } }), memberFixture('C2')]));
+        const { unmount } = render(<MemberList catalog={approvalCatalog()} modelCode="crm" entityCode="Customer" onOpen={onOpen} />);
+        await screen.findByText('C1', {}, { timeout: 5000 });
+        expect(cell('C1', 'code')).toHaveTextContent('pending');
+        expect(cell('C2', 'code')).not.toHaveTextContent('pending');
+        await expectReadOnly(onOpen, 'C1', 'segment');
+        unmount();
+        render(<MemberList catalog={approvalCatalog(false)} modelCode="crm" entityCode="Customer" onOpen={onOpen} />);
+        await screen.findByText('C2');
+        await expectReadOnly(onOpen, 'C2', 'segment');
+      });
     });
 
     it('switching entity drops the edits', async () => {

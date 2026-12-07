@@ -4,8 +4,10 @@ import {
   type RowClassRules, type SortChangedEvent, type ValueSetterParams,
 } from 'ag-grid-community';
 import { AgGridReact } from 'ag-grid-react';
-import { CircleAlert } from 'lucide-react';
-import type { BatchRowInput, CatalogDto, FieldError, Filter, MemberRow, MemberStatus, MemberValue, OrderBy } from '@rayfin-app/shared';
+import { CircleAlert, Clock } from 'lucide-react';
+import type {
+  BatchRowInput, BatchRowResult, BatchSubmitResult, CatalogDto, FieldError, Filter, MemberRow, MemberStatus, MemberValue, OrderBy, Result,
+} from '@rayfin-app/shared';
 import { mdm } from '@/lib/mdm';
 import { cn } from '@/lib/utils';
 import { STATUS_LABEL } from './lifecycle';
@@ -24,7 +26,7 @@ type Edits = Record<string, RowEdits>;
 type Errors = Record<string, FieldError[]>;
 type Change = [row: MemberRow, field: string, value: MemberValue];
 
-const BATCH = 500; // updateMembers refuses more rows per call
+const BATCH = 500; // updateMembers and submitChangeRequests refuse more rows per call
 // Row-level errors (field null, e.g. a version conflict) are shown on the code cell.
 const errorCol = (e: FieldError) => e.field ?? 'code';
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -65,6 +67,9 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
   discardToken?: number;
 }) {
   const entity = catalog.models.find((m) => m.code === modelCode)?.entities.find((e) => e.code === entityCode);
+  // On an approval entity, edits are submitted as change requests.
+  const approval = entity?.editMode === 'approval';
+  const canEdit = !!entity && (approval ? entity.canSubmit : entity.canWrite);
   const [draft, setDraft] = useState('');
   const [q, setQ] = useState<Query>({ search: '', status: 'live', orderBy: [] });
   const [page, setPage] = useState<Page | null>(null);
@@ -132,7 +137,8 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
   const [applied, setApplied] = useState(updated);
   if (updated !== applied) {
     setApplied(updated);
-    if (updated) setPage((p) => p && { ...p, rows: p.rows.map((r) => (r.id === updated.id && updated.version > r.version ? updated : r)) });
+    // Same version too: a change submitted for approval only marks the row pending.
+    if (updated) setPage((p) => p && { ...p, rows: p.rows.map((r) => (r.id === updated.id && updated.version >= r.version ? updated : r)) });
   }
 
   async function loadMore() {
@@ -158,11 +164,13 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
     }));
     try {
       for (const part of chunk(rows, BATCH)) {
-        const res = await mdm('updateMembers', { modelCode, entityCode, rows: part });
+        const input = { modelCode, entityCode, rows: part };
+        const res: Result<(BatchRowResult | BatchSubmitResult)[]> = approval ? await mdm('submitChangeRequests', input) : await mdm('updateMembers', input);
         if (editScope.current !== scope) return;
         if (!res.ok) { setSaveError(`Changes could not be saved: ${res.errors.map((x) => x.message).join(' ')}`); return; }
-        const saved = new Map(res.value.flatMap((r) => (r.ok ? [[r.code, r.member] as const] : [])));
-        setPage((p) => p && { ...p, rows: p.rows.map((r) => saved.get(r.code) ?? r) });
+        // A saved row is replaced by the stored member; a submitted one stays as it is, marked pending.
+        const saved = new Map(res.value.flatMap((r) => (r.ok ? [[r.code, (m: MemberRow) => ('member' in r ? r.member : { ...m, pending: { requestId: r.request.id, mine: true } })] as const] : [])));
+        setPage((p) => p && { ...p, rows: p.rows.map((r) => saved.get(r.code)?.(r) ?? r) });
         setEdits((cur) => omit(cur, saved.keys()));
         setRowErrors((cur) => ({ ...omit(cur, saved.keys()), ...Object.fromEntries(res.value.flatMap((r) => (r.ok ? [] : [[r.code, r.errors]]))) }));
       }
@@ -236,9 +244,8 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
   const columns = useMemo<ColDef<MemberRow>[]>(() => {
     const noClientSort = () => 0; // the server sorts; the grid only reports which header was clicked
     const attrs = [...(entity?.attributes ?? [])].sort((a, b) => a.displayOrder - b.displayOrder);
-    const canEdit = !!entity?.canWrite && entity.editMode === 'direct';
     const editable = (col: string) => (p: EditableCallbackParams<MemberRow>) =>
-      canEdit && !live.current.saving && !!p.data && p.data.status !== 'retired' && !p.data.masked.includes(col);
+      canEdit && !live.current.saving && !!p.data && p.data.status !== 'retired' && !p.data.pending && !p.data.masked.includes(col);
     const rowEdits = (row?: MemberRow) => (row ? live.current.edits[row.code] : undefined);
     const hasError = (row: MemberRow | undefined, col: string) => !!row && !!live.current.rowErrors[row.code]?.some((x) => errorCol(x) === col);
     const cellClassRules = (col: string) => ({
@@ -257,7 +264,12 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
       { colId: 'code', headerName: 'Code', field: 'code', initialWidth: 140, pinned: 'left', comparator: noClientSort, sortable: !dirty, cellClassRules: cellClassRules('code'),
         cellRenderer: (p: ICellRendererParams<MemberRow, string>) => {
           const link = <a href={memberHref(p.value!)} className="font-semibold text-brand-foreground underline-offset-2 hover:underline">{p.value}</a>;
-          return hasError(p.data, 'code') ? <ErrorMark>{link}</ErrorMark> : link;
+          const cellBody = hasError(p.data, 'code') ? <ErrorMark>{link}</ErrorMark> : link;
+          return p.data?.pending ? (
+            <span className="inline-flex items-center gap-2">{cellBody}
+              <span className="inline-flex items-center gap-1 text-200 text-muted-foreground"><Clock aria-hidden className="size-3.5 shrink-0" />pending</span>
+            </span>
+          ) : cellBody;
         } },
       { colId: 'name', headerName: 'Name', initialWidth: 220, comparator: noClientSort, sortable: !dirty,
         editable: editable('name'), valueSetter: valueSetter('name'), cellClassRules: cellClassRules('name'),
@@ -281,7 +293,7 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
     ];
     // memberHref and parseCell depend only on modelCode/entityCode/entity
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entity, modelCode, entityCode, dirty]);
+  }, [entity, modelCode, entityCode, dirty, canEdit]);
 
   if (!entity) return <p className="p-6 text-muted-foreground">No entity “{entityCode}”, or you have no access to it.</p>;
 
@@ -299,7 +311,7 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
           title={entity.name}
           actions={<>
             <a href={formatRoute({ view: 'model', model: modelCode })} className="inline-flex h-8 items-center rounded-[var(--radius)] px-3 text-130 font-semibold hover:bg-hover">Model design</a>
-            {entity.canWrite && (
+            {canEdit && (
               <a href={formatRoute({ view: 'newMember', model: modelCode, entity: entityCode })}
                 className="inline-flex h-8 items-center rounded-[var(--radius)] bg-primary px-3 text-130 font-semibold text-primary-foreground transition-colors duration-[120ms] hover:bg-primary/90">
                 New member
@@ -321,7 +333,7 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
           {dirty && (
             <div className="ml-auto flex items-center gap-2">
               <span role="status" className="tabular text-200 text-muted-foreground">{formatInt(changed)} {changed === 1 ? 'row' : 'rows'} changed</span>
-              <Button size="sm" busy={saving} onClick={() => void saveAll()}>Save all</Button>
+              <Button size="sm" busy={saving} onClick={() => void saveAll()}>{approval ? `Submit ${formatInt(changed)} for approval` : 'Save all'}</Button>
               <Button size="sm" variant="ghost" disabled={saving} onClick={discard}>Discard</Button>
             </div>
           )}

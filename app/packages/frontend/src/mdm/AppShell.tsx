@@ -108,7 +108,8 @@ function Page({ catalog, route, onChanged, onDecided }: { catalog: CatalogDto; r
     case 'newMember':
       // Keyed by entity only: moving between its members keeps the list mounted.
       return <EntityWorkspace key={`${route.model}/${route.entity}`} catalog={catalog} modelCode={route.model} entityCode={route.entity}
-        code={route.view === 'member' ? route.code : undefined} isNew={route.view === 'newMember'} />;
+        code={route.view === 'member' ? route.code : undefined} isNew={route.view === 'newMember'}
+        request={route.view === 'newMember' ? route.request : undefined} />;
     case 'security': return <SecurityScreen catalog={catalog} model={route.model} entity={route.entity} onChanged={onChanged} />;
     case 'requests': return <RequestInbox key={route.tab} catalog={catalog} tab={route.tab} onDecided={onDecided} />;
     case 'request': return <RequestDetail key={route.id} catalog={catalog} id={route.id} onDecided={onDecided} />;
