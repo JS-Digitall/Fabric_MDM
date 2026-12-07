@@ -63,6 +63,8 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
   // The detail stays mounted between /new and /new/r/<id>: another request than the one just submitted starts clean.
   const [shownRequest, setShownRequest] = useState(request);
   const [restoring, setRestoring] = useState<number | null>(null); // the version whose restore preview is open
+  const [restoreRan, setRestoreRan] = useState(false); // the action errors come from the open preview, not an earlier action
+  const focusBack = useRef<number | null>(null); // the version whose Restore trigger takes focus back after Cancel
   if (request !== shownRequest) {
     setShownRequest(request);
     if (!request || request !== created) { setCreated(undefined); setSaved(null); setForm(blank()); }
@@ -92,7 +94,7 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
   }, [held]);
   useEffect(() => {
     // A failed restore shows its errors in the open preview and keeps focus there.
-    if (restoring === null && errors.some((e) => e.field)) formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+    if (!(restoring !== null && restoreRan) && errors.some((e) => e.field)) formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
     // Only a new set of errors moves focus, not closing the preview.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [errors]);
@@ -225,6 +227,7 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
   }
   function restore(toVersion: number) {
     if (!member) return;
+    setRestoreRan(true);
     void run(() => mdm('rollbackMember', { modelCode, entityCode, code: member.code, toVersion, expectedVersion: member.version }), (r) => {
       setRestoring(null);
       if ('applied' in r) applySaved(r.applied, `Restored version ${toVersion}`);
@@ -252,9 +255,10 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
       .then((history) => setLoad((l) => (l.state === 'ready' ? { ...l, history } : l)), () => {});
   }
 
+  const inPreview = restoring !== null && restoreRan;
   const failure = conflict ? (
     <Notice tone="danger" actions={<Button size="sm" variant="secondary" onClick={() => { setRestoring(null); (own ? setReqReloads : setReloads)((n) => n + 1); }}>Reload</Button>}>{CONFLICT}</Notice>
-  ) : <FormErrors errors={restoring === null ? others : errors} />; // in a restore preview, field errors too: the field may be out of view
+  ) : <FormErrors errors={inPreview ? errors : others} />; // in a restore preview, field errors too: the field may be out of view
   const fields = changedFields(load.history);
   return (
     <div className="@container flex flex-col">
@@ -326,7 +330,7 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
             );
           })}
         </div>
-        {restoring === null && failure}
+        {!inPreview && failure}
         {!readOnly && (
           <div className="flex flex-wrap items-center gap-2">
             <Button type="submit" busy={busy} disabled={approval && !own && !dirty}>{primary}</Button>
@@ -359,11 +363,12 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
             note: h.restoredFrom ? `Rolled back to version ${h.restoredFrom}` : undefined,
             action: canRestore && h.version < member.version && restoring !== h.version && (
               <Button size="sm" variant="ghost" disabled={busy || dirty || restoring !== null} aria-label={`Restore version ${h.version}`}
-                onClick={() => setRestoring(h.version)}>Restore this version</Button>
+                ref={(el) => { if (el && focusBack.current === h.version) { focusBack.current = null; el.focus(); } }}
+                onClick={() => { setRestoreRan(false); setRestoring(h.version); }}>Restore this version</Button>
             ),
             detail: canRestore && restoring === h.version && (
-              <RestorePreview version={h.version} changes={restoreChanges(h)} busy={busy} failure={failure}
-                onConfirm={() => restore(h.version)} onCancel={() => setRestoring(null)} />
+              <RestorePreview version={h.version} changes={restoreChanges(h)} busy={busy} disabled={dirty} failure={inPreview && failure}
+                onConfirm={() => restore(h.version)} onCancel={() => { focusBack.current = h.version; setRestoring(null); }} />
             ),
           }))} />
         </section>
@@ -373,8 +378,10 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
 }
 
 /** In-place confirmation of a restore, listing what it changes (the house InlineConfirm pattern: focus on Cancel, Escape cancels). */
-function RestorePreview({ version, changes, busy, failure, onConfirm, onCancel }: {
-  version: number; changes: string[]; busy: boolean; failure: ReactNode; onConfirm: () => void; onCancel: () => void;
+function RestorePreview({ version, changes, busy, disabled, failure, onConfirm, onCancel }: {
+  version: number; changes: string[]; busy: boolean;
+  /** Unsaved edits: a restore would overwrite them. */
+  disabled: boolean; failure: ReactNode; onConfirm: () => void; onCancel: () => void;
 }) {
   const cancel = useRef<HTMLButtonElement>(null);
   useEffect(() => { cancel.current?.focus(); }, []);
@@ -384,7 +391,7 @@ function RestorePreview({ version, changes, busy, failure, onConfirm, onCancel }
       <p className="font-semibold">{question}</p>
       {changes.length ? <ul className="flex flex-col gap-0.5">{changes.map((c) => <li key={c}>{c}</li>)}</ul> : <p className="text-muted-foreground">Nothing to change</p>}
       <div className="flex items-center gap-2">
-        {changes.length > 0 && <Button size="sm" busy={busy} onClick={onConfirm}>Restore</Button>}
+        {changes.length > 0 && <Button size="sm" busy={busy} disabled={disabled} onClick={onConfirm}>Restore</Button>}
         <Button ref={cancel} size="sm" variant="ghost" onClick={onCancel}>Cancel</Button>
       </div>
       {failure}

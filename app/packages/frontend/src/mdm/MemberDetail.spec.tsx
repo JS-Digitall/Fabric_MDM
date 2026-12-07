@@ -304,6 +304,38 @@ describe('MemberDetail', () => {
       await waitFor(() => expect(screen.queryByRole('group', { name: 'Restore version 1?' })).toBeNull());
     });
 
+    it('does not show errors of an earlier action in a new preview', async () => {
+      serveHistory(current(), { updateMember: { ok: false, errors: [{ field: null, code: 'invalid', message: 'Earlier save failed' }] } });
+      renderDetail();
+      fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+      expect(await screen.findByText('Earlier save failed')).toBeVisible();
+      fireEvent.click(screen.getByRole('button', { name: 'Restore version 1' }));
+      expect(within(screen.getByRole('group', { name: 'Restore version 1?' })).queryByText('Earlier save failed')).toBeNull();
+    });
+
+    it('holds the confirm while the form has unsaved edits', async () => {
+      serveHistory(current());
+      renderDetail();
+      fireEvent.click(await screen.findByRole('button', { name: 'Restore version 1' }));
+      const confirm = within(screen.getByRole('group', { name: 'Restore version 1?' })).getByRole('button', { name: 'Restore' });
+      expect(confirm).toBeEnabled();
+      fireEvent.change(screen.getByLabelText('Segment'), { target: { value: 'Edited' } });
+      expect(confirm).toBeDisabled();
+      fireEvent.click(confirm);
+      expect(mdmMock).not.toHaveBeenCalledWith('rollbackMember', expect.anything());
+    });
+
+    it('returns focus to the entry’s Restore button on Cancel and Escape', async () => {
+      serveHistory(current());
+      renderDetail();
+      fireEvent.click(await screen.findByRole('button', { name: 'Restore version 1' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(screen.getByRole('button', { name: 'Restore version 1' })).toHaveFocus();
+      fireEvent.click(screen.getByRole('button', { name: 'Restore version 2' }));
+      fireEvent.keyDown(screen.getByRole('button', { name: 'Cancel' }), { key: 'Escape' });
+      expect(screen.getByRole('button', { name: 'Restore version 2' })).toHaveFocus();
+    });
+
     it('on an approval entity submits the rollback for approval', async () => {
       const catalog = catalogFixture();
       Object.assign(catalog.models[0].entities[1], { editMode: 'approval', canSubmit: true, canWrite: false });
