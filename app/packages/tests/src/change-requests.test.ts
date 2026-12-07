@@ -27,7 +27,13 @@ describe('change request visibility', () => {
   });
   test('a create (no current scope) needs only the proposed scope', () => {
     expect(canDecide(approver('ap@example.com', 'B'), meta, { ...move, currentScope: null })).toBe(true);
-    expect(canDecide(approver('ap@example.com', 'B'), meta, { ...move, currentScope: [null, null, null] })).toBe(true);
+  });
+  test('an update moving a member from no region to B needs the null scope covered too', () => {
+    const fromNull = { ...move, currentScope: [null, null, null] };
+    expect(canDecide(approver('ap@example.com', 'B'), meta, fromNull)).toBe(false);
+    expect(canSeeRequest(approver('ap@example.com', 'B'), meta, fromNull)).toBe(false);
+    const unrestricted: CallerRoles = { email: 'ap@example.com', assignments: [{ role: 'approver', modelCode: 'crm', entityCode: null, scope1: null, scope2: null, scope3: null }] };
+    expect(canDecide(unrestricted, meta, fromNull)).toBe(true);
   });
   test('a steward without approve rights cannot decide', () => {
     const steward: CallerRoles = { email: 's@example.com', assignments: [{ role: 'steward', modelCode: 'crm', entityCode: null, scope1: null, scope2: null, scope3: null }] };

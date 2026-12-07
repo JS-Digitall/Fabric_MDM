@@ -291,17 +291,17 @@ export async function withPending(c: Pick<Ctx, 'db' | 'caller' | 'meta'>, rows: 
   const bag = new ParamBag();
   const key: FieldDef = { code: 'key', type: 'text', length: 64, mandatory: true };
   // Built before binding: bindParams binds only the parameters added so far.
-  const text = `SELECT id, memberCode, requestedBy, scope1, scope2, scope3, currentScope1, currentScope2, currentScope3 FROM mdm.ChangeRequest
+  const text = `SELECT id, memberCode, kind, requestedBy, scope1, scope2, scope3, currentScope1, currentScope2, currentScope3 FROM mdm.ChangeRequest
     WHERE modelCode = ${bag.add(key, c.meta.modelCode)} AND entityCode = ${bag.add(key, c.meta.code)} AND state = 'pending'
       AND memberCode IN (${rows.map((r) => bag.add(CODE_FIELD, r.code)).join(', ')})`;
-  type Open = { id: string; memberCode: string; requestedBy: string } & Record<`${'scope' | 'currentScope'}${1 | 2 | 3}`, string | null>;
+  type Open = { id: string; memberCode: string; kind: string; requestedBy: string } & Record<`${'scope' | 'currentScope'}${1 | 2 | 3}`, string | null>;
   const open = new Map(((await bindParams(c.db.request(), bag.params).query(text)).recordset as Open[])
     .map((o) => [o.memberCode.toLowerCase(), o]));
   return rows.map((row) => {
     const o = open.get(row.code.toLowerCase());
     if (!o) return row;
     const req = {
-      requestedBy: o.requestedBy, scope: [o.scope1, o.scope2, o.scope3], currentScope: [o.currentScope1, o.currentScope2, o.currentScope3],
+      requestedBy: o.requestedBy, scope: [o.scope1, o.scope2, o.scope3], currentScope: o.kind === 'create' ? null : [o.currentScope1, o.currentScope2, o.currentScope3],
     };
     return { ...row, pending: { requestId: canSeeRequest(c.caller, c.meta, req) ? String(o.id) : null, mine: o.requestedBy === c.caller.email } };
   });
