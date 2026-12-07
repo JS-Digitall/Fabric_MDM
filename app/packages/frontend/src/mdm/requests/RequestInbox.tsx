@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import type { CatalogDto, ChangeRequestSummary, ChangeState } from '@rayfin-app/shared';
 import { mdm, type MdmInput } from '@/lib/mdm';
@@ -33,7 +33,7 @@ export function RequestState({ r }: { r: ChangeRequestSummary }) {
 type Tab = 'toDecide' | 'mine';
 
 /** "Waiting for me" (decide, one by one or in bulk) and "My requests". */
-export function RequestInbox({ catalog, tab }: { catalog: CatalogDto; tab: Tab }) {
+export function RequestInbox({ catalog, tab, onDecided }: { catalog: CatalogDto; tab: Tab; onDecided?: () => void }) {
   const [entity, setEntity] = useState(''); // "model/entity", or '' for all
   const [state, setState] = useState<ChangeState | ''>('');
   const [list, setList] = useState<{ rows: ChangeRequestSummary[]; next: string | null; total: number } | null>(null);
@@ -43,6 +43,7 @@ export function RequestInbox({ catalog, tab }: { catalog: CatalogDto; tab: Tab }
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [failures, setFailures] = useState<string[]>([]);
   const [rejecting, setRejecting] = useState(false);
+  const [rejectCount, setRejectCount] = useState(0); // fixed while the dialog is open: the reload empties the selection
   const [reason, setReason] = useState('');
   const [reasonError, setReasonError] = useState<string>();
   const { busy, run, errors, fieldError, otherErrors } = useAction();
@@ -53,8 +54,10 @@ export function RequestInbox({ catalog, tab }: { catalog: CatalogDto; tab: Tab }
     view: tab, ...(tab === 'mine' && state ? { state } : {}), ...(entity ? { modelCode, entityCode } : {}),
   };
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
+  const listing = useRef(0); // bumped per list load: a Load more answer from an older list is dropped
   useEffect(() => {
     let live = true;
+    listing.current += 1;
     mdm('listChangeRequests', input).then(
       (r) => { if (live) { setList({ rows: r.rows, next: r.nextCursor, total: r.total }); setError(null); setSelected(new Set()); } },
       (e: unknown) => { if (live) fail(e); },
@@ -63,10 +66,11 @@ export function RequestInbox({ catalog, tab }: { catalog: CatalogDto; tab: Tab }
   }, [tab, entity, state, reloads]); // eslint-disable-line react-hooks/exhaustive-deps -- input derives from these
 
   function loadMore(after: string, keep: ChangeRequestSummary[]) {
+    const mine = listing.current;
     setMore(true);
     mdm('listChangeRequests', { ...input, after }).then(
-      (r) => setList({ rows: [...keep, ...r.rows], next: r.nextCursor, total: r.total }),
-      fail,
+      (r) => { if (listing.current === mine) setList({ rows: [...keep, ...r.rows], next: r.nextCursor, total: r.total }); },
+      (e: unknown) => { if (listing.current === mine) fail(e); },
     ).finally(() => setMore(false));
   }
 
@@ -78,6 +82,7 @@ export function RequestInbox({ catalog, tab }: { catalog: CatalogDto; tab: Tab }
 
   function decide(decision: 'approve' | 'reject', comment?: string) {
     const rows = list?.rows.filter((r) => selected.has(r.id)) ?? [];
+    setFailures([]);
     void run(() => mdm('decideChangeRequests', {
       items: rows.map((r) => ({ id: r.id, expectedRevision: r.revision })), decision, ...(comment ? { comment } : {}),
     }), (results) => {
@@ -86,6 +91,7 @@ export function RequestInbox({ catalog, tab }: { catalog: CatalogDto; tab: Tab }
       setRejecting(false);
       setReason('');
       setReloads((n) => n + 1);
+      onDecided?.();
     });
   }
 
@@ -137,7 +143,7 @@ export function RequestInbox({ catalog, tab }: { catalog: CatalogDto; tab: Tab }
         )}
         {deciding && rows.length > 0 && (
           <div className="ml-auto flex gap-2">
-            <Button variant="secondary" disabled={selected.size === 0} onClick={() => { setReasonError(undefined); setRejecting(true); }}>Reject selected</Button>
+            <Button variant="secondary" disabled={selected.size === 0} onClick={() => { setReasonError(undefined); setRejectCount(selected.size); setRejecting(true); }}>Reject selected</Button>
             <Button disabled={selected.size === 0} busy={busy && !rejecting} onClick={() => decide('approve')}>Approve selected</Button>
           </div>
         )}
@@ -177,7 +183,7 @@ export function RequestInbox({ catalog, tab }: { catalog: CatalogDto; tab: Tab }
       {!rejecting && <FormErrors errors={errors} />}
       {list?.next && <div><Button variant="secondary" size="sm" busy={more} onClick={() => loadMore(list.next!, rows)}>Load more</Button></div>}
 
-      <Dialog open={rejecting} onClose={() => setRejecting(false)} title={`Reject ${selected.size} ${selected.size === 1 ? 'request' : 'requests'}`} footer={<>
+      <Dialog open={rejecting} onClose={() => setRejecting(false)} title={`Reject ${rejectCount} ${rejectCount === 1 ? 'request' : 'requests'}`} footer={<>
         <Button variant="secondary" onClick={() => setRejecting(false)}>Cancel</Button>
         <Button type="submit" form={formId} busy={busy}>Reject</Button>
       </>}>

@@ -87,6 +87,36 @@ describe('RequestInbox', () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 
+  it('drops a Load more answer that arrives after the filter changed', async () => {
+    let answerMore!: (v: unknown) => void;
+    mdmMock.mockImplementation(((_: string, input?: { after?: string; state?: string }) => {
+      if (input?.after) return new Promise((res) => { answerMore = res; });
+      return Promise.resolve(input?.state ? { rows: [rows[2]], nextCursor: null, total: 1 } : { rows: [rows[0]], nextCursor: 'c1', total: 2 });
+    }) as never);
+    render(<RequestInbox catalog={catalogFixture()} tab="mine" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+    fireEvent.change(screen.getByLabelText('State'), { target: { value: 'rejected' } });
+    expect(await screen.findByRole('link', { name: 'C-3' })).toBeVisible();
+    answerMore({ rows: [rows[1]], nextCursor: null, total: 2 });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByRole('link', { name: 'C-2' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'C-1' })).toBeNull();
+  });
+
+  it('keeps the reject dialog title while the list reloads, and tells the shell', async () => {
+    serve();
+    const onDecided = vi.fn();
+    render(<RequestInbox catalog={catalogFixture()} tab="toDecide" onDecided={onDecided} />);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select C-1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reject selected' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select C-1', hidden: true }));
+    expect(screen.getByRole('dialog', { name: 'Reject 1 request' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select C-1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Approve selected' }));
+    await waitFor(() => expect(onDecided).toHaveBeenCalledTimes(1));
+  });
+
   it('loads the next page from the cursor', async () => {
     mdmMock.mockResolvedValueOnce({ rows: [rows[0]], nextCursor: 'c1', total: 2 } as never)
       .mockResolvedValueOnce({ rows: [rows[2]], nextCursor: null, total: 2 } as never);

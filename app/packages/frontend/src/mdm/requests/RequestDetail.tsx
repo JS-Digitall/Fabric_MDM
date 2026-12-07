@@ -20,7 +20,7 @@ function show(v: MemberValue | undefined, attr?: AttributeDto) {
 }
 
 /** One change request: what it changes, its comments, and the actions the viewer may take. */
-export function RequestDetail({ catalog, id }: { catalog: CatalogDto; id: string }) {
+export function RequestDetail({ catalog, id, onDecided }: { catalog: CatalogDto; id: string; onDecided?: () => void }) {
   const [load, setLoad] = useState<Load>({ state: 'loading' });
   const [reloads, setReloads] = useState(0);
   const [showAll, setShowAll] = useState(false);
@@ -62,10 +62,11 @@ export function RequestDetail({ catalog, id }: { catalog: CatalogDto; id: string
     return show(f === 'name' ? row.name : row.values[f], attrs.find((a) => a.code === f));
   };
 
+  // Reload after a failure too (kept errors stay shown): a conflict means the request moved on, so a retry needs its new revision.
   const decide = (decision: 'approve' | 'reject', c?: string) => void action.run(
     () => mdm('decideChangeRequest', { id: d.id, expectedRevision: d.revision, decision, ...(c ? { comment: c } : {}) }),
-    () => { setRejecting(false); setReason(''); reload(); },
-  );
+    () => { setRejecting(false); setReason(''); onDecided?.(); },
+  ).then(reload);
   const reject = (ev: FormEvent) => {
     ev.preventDefault();
     if (!reason.trim()) { setReasonError(REASON_REQUIRED); return; }
@@ -92,7 +93,7 @@ export function RequestDetail({ catalog, id }: { catalog: CatalogDto; id: string
         </span>}
         actions={<>
           {d.canEdit && <InlineConfirm label="Withdraw" question="Withdraw this request?" confirmLabel="Withdraw request" busy={action.busy}
-            onConfirm={() => void action.run(() => mdm('withdrawChangeRequest', { id: d.id, expectedRevision: d.revision }), reload)} />}
+            onConfirm={() => void action.run(() => mdm('withdrawChangeRequest', { id: d.id, expectedRevision: d.revision }), () => {}).then(reload)} />}
           {d.canEdit && <Button variant="secondary" onClick={edit}>Edit</Button>}
           {d.canDecide && <Button variant="secondary" onClick={() => { setReasonError(undefined); setRejecting(true); }}>Reject</Button>}
           {d.canDecide && <Button busy={action.busy && !rejecting} onClick={() => decide('approve')}>Approve</Button>}

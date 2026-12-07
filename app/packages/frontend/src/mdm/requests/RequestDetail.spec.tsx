@@ -60,11 +60,26 @@ describe('RequestDetail', () => {
 
   it('approves with the revision it showed and reloads', async () => {
     serve([detail(), detail({ state: 'approved', canDecide: false, decidedBy: 'boss@example.com' })]);
-    render(<RequestDetail catalog={catalogFixture()} id="r1" />);
+    const onDecided = vi.fn();
+    render(<RequestDetail catalog={catalogFixture()} id="r1" onDecided={onDecided} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
     await waitFor(() => expect(mdmMock).toHaveBeenCalledWith('decideChangeRequest', { id: 'r1', expectedRevision: 4, decision: 'approve' }));
+    expect(onDecided).toHaveBeenCalledTimes(1);
     expect(await screen.findByText(/Approved/)).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+  });
+
+  it('reloads after a refused decision so a retry uses the new revision', async () => {
+    const conflict = { ok: false, errors: [{ field: null, code: 'conflict', message: 'The member changed since this request was made' }] };
+    serve([detail(), detail({ revision: 5, stale: true })], conflict);
+    const onDecided = vi.fn();
+    render(<RequestDetail catalog={catalogFixture()} id="r1" onDecided={onDecided} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(mdmMock.mock.calls.filter(([n]) => n === 'getChangeRequest')).toHaveLength(2));
+    expect(await screen.findAllByText('The member changed since this request was made')).not.toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(mdmMock).toHaveBeenCalledWith('decideChangeRequest', { id: 'r1', expectedRevision: 5, decision: 'approve' }));
+    expect(onDecided).not.toHaveBeenCalled();
   });
 
   it('needs a reason to reject', async () => {
