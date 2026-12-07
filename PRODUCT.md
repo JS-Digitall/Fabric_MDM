@@ -30,7 +30,8 @@ Native to Fabric: it is a Fabric App, stores master data in SQL Server in the cu
 
 - Phase 1 (shipped): metadata designer (models, entities, attributes, reference entities, scope attributes) and member maintenance (grid with search, filter, sort and paging; detail form; lifecycle draft, active, inactive, blocked, retired; optimistic concurrency; full history).
 - Phase 2 (shipped): security - field access with sensitive-by-default masking, delegated role administration by model/entity with a change log, owners, least-privilege app login.
-- Next: Phase 3 (workflows).
+- Phase 3a (shipped): grid bulk edit - edit cells in the member grid, paste a TSV block from Excel, Save all in one batch with per-cell errors.
+- Next: Phase 3b (change requests and approval), then 3c (rollback).
 - Stack: React 19, Vite, Tailwind v4, AG Grid Community, lucide icons, Rayfin SDK.
 - **Rebrandable per client:** the app is open source and reused by other organisations; no hard-coded brand beyond a replaceable accent and logo.
 - **No external CDNs:** fonts and icons ship with the app or come from the system; locked-down tenants block Google Fonts and similar.
