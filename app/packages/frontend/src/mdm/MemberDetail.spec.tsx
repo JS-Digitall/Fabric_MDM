@@ -202,7 +202,7 @@ describe('MemberDetail', () => {
     };
     function serveApproval(member: MemberRow | null, answers: Record<string, unknown> = {}) {
       mdmMock.mockImplementation((async (name: string) => name in answers ? answers[name]
-        : name === 'getMember' ? member : name === 'getMemberHistory' ? [] : { rows: [], nextCursor: null }) as never);
+        : name === 'getMember' ? member : name === 'getMemberHistory' ? [] : name === 'getChangeRequest' ? null : { rows: [], nextCursor: null }) as never);
     }
     const renderApproval = (code?: string, request?: string) =>
       render(<MemberDetail catalog={approvalCatalog()} modelCode="crm" entityCode="Customer" code={code} request={request} />);
@@ -213,7 +213,9 @@ describe('MemberDetail', () => {
     });
 
     it('submits only the changed values with the base version, then shows the pending state', async () => {
-      serveApproval(memberFixture('C1', { status: 'draft' }), { submitChangeRequest: { ok: true, value: requestFixture('r9', { code: 'C1' }) } });
+      serveApproval(memberFixture('C1', { status: 'draft' }), {
+        submitChangeRequest: { ok: true, value: requestFixture('r9', { code: 'C1' }) }, getChangeRequest: detail({ id: 'r9' }),
+      });
       const { container } = renderApproval('C1');
       fireEvent.change(await screen.findByLabelText('Segment'), { target: { value: 'Enterprise' } });
       expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
@@ -310,6 +312,13 @@ describe('MemberDetail', () => {
       expect(submit).toBeDisabled();
       fireEvent.change(screen.getByLabelText('Segment'), { target: { value: 'Enterprise' } });
       expect(submit).toBeEnabled();
+    });
+
+    it('treats a malformed request answer as missing instead of crashing', async () => {
+      serveApproval(memberFixture('C1', { status: 'draft', pending: { requestId: 'r7', mine: true } }), { getChangeRequest: { id: 'r7' } });
+      renderApproval('C1');
+      expect(await screen.findByText('The request is gone or you can no longer see it.')).toBeVisible();
+      expect(screen.getByLabelText('Segment')).toHaveAttribute('readonly');
     });
 
     it('starts a clean new member when the route drops the request', async () => {

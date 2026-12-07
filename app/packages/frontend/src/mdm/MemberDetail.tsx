@@ -108,8 +108,9 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
     if (!ownId) return;
     let live = true;
     mdm('getChangeRequest', { id: ownId }).then(
-      (d) => {
+      (got) => {
         if (!live) return;
+        const d = got?.proposed ? got : null; // a malformed answer counts as missing rather than crashing the form
         setReq(d); setReqError(d ? null : 'The request is gone or you can no longer see it.');
         if (d) setForm(fromRequest(d));
       },
