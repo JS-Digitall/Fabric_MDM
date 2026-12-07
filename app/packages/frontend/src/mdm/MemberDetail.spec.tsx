@@ -179,7 +179,7 @@ describe('MemberDetail', () => {
     renderDetail();
     const revisions = await screen.findByRole('region', { name: 'Revisions' });
     const v2 = within(revisions).getAllByRole('row')[1];
-    expect(within(v2).getAllByRole('cell')[5]).toHaveTextContent(/^segment.*revenue.*••••••$/);
+    expect(within(v2).getAllByRole('cell')[4]).toHaveTextContent(/^segment.*revenue.*••••••$/);
     expect(within(v2).getByRole('img', { name: 'hidden — no access' })).toBeInTheDocument();
   });
 
