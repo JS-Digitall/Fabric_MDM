@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { CatalogDto, MemberRow } from '@rayfin-app/shared';
-import { useMediaQuery } from '@/ui';
+import { Button, Dialog, useMediaQuery } from '@/ui';
 import { MemberDetail } from './MemberDetail';
 import { MemberList } from './MemberList';
-import { formatRoute, setNavigationGuard } from './route';
+import { formatRoute, parseRoute, setNavigationGuard } from './route';
 
 export const SPLIT_QUERY = '(min-width: 1280px)';
 
 /**
  * One entity's members. Wide screens keep the grid beside the open member, so its search, filter,
  * sort and loaded pages survive moving between members; narrow screens show one or the other.
- * While the detail has unsaved edits, navigation is held and the detail asks to save or discard.
+ * While the detail or the grid has unsaved edits, navigation is held; the detail asks to save or
+ * discard, the grid asks here.
  */
 export function EntityWorkspace({ catalog, modelCode, entityCode, code, isNew }: {
   catalog: CatalogDto; modelCode: string; entityCode: string; code?: string; isNew: boolean;
@@ -20,12 +21,26 @@ export function EntityWorkspace({ catalog, modelCode, entityCode, code, isNew }:
   const [reloadToken, setReloadToken] = useState(0);
   const [dirty, setDirty] = useState(false);
   const [pending, setPending] = useState<string | null>(null);
+  const [gridCount, setGridCount] = useState(0);
+  const [discardToken, setDiscardToken] = useState(0);
+  const gridDirty = gridCount > 0;
+  const routeKey = isNew ? 'new' : code;
 
+  // Re-runs on every route change, which also re-arms the guard after a pass-through navigation.
   useEffect(() => {
-    if (!dirty) return undefined;
-    setNavigationGuard(setPending);
+    if (!dirty && !gridDirty) return undefined;
+    setNavigationGuard((h) => {
+      const r = parseRoute(h);
+      // The grid stays mounted on a wide screen when only the open member changes: nothing is lost.
+      if (!dirty && wide && (r.view === 'member' || r.view === 'newMember') && r.model === modelCode && r.entity === entityCode) {
+        setNavigationGuard(null);
+        window.location.hash = h;
+        return;
+      }
+      setPending(h);
+    });
     return () => setNavigationGuard(null);
-  }, [dirty]);
+  }, [dirty, gridDirty, wide, modelCode, entityCode, routeKey]);
 
   /** Leave the detail: drop the guard first so the held navigation goes through. */
   const proceed = useCallback(() => {
@@ -34,7 +49,6 @@ export function EntityWorkspace({ catalog, modelCode, entityCode, code, isNew }:
     setPending((h) => { if (h) window.location.hash = h; return null; });
   }, []);
 
-  const routeKey = isNew ? 'new' : code;
   const detail = routeKey !== undefined && (
     <MemberDetail
       key={formatRoute(isNew ? { view: 'newMember', model: modelCode, entity: entityCode } : { view: 'member', model: modelCode, entity: entityCode, code: code! })}
@@ -52,7 +66,15 @@ export function EntityWorkspace({ catalog, modelCode, entityCode, code, isNew }:
   return (
     <div className="flex min-h-0 flex-1">
       <MemberList catalog={catalog} modelCode={modelCode} entityCode={entityCode}
-        selectedCode={isNew ? undefined : code} updated={updated} reloadToken={reloadToken} />
+        selectedCode={isNew ? undefined : code} updated={updated} reloadToken={reloadToken}
+        onChangedCount={setGridCount} discardToken={discardToken} />
+      <Dialog open={pending !== null && !dirty && gridDirty} onClose={() => setPending(null)} title="Discard unsaved grid changes?"
+        footer={<>
+          <Button variant="ghost" onClick={() => setPending(null)}>Keep editing</Button>
+          <Button onClick={() => { setDiscardToken((n) => n + 1); proceed(); }}>Discard</Button>
+        </>}>
+        <p>{gridCount} rows have changes that are not saved.</p>
+      </Dialog>
       {detail && <aside aria-label="Member" className="w-[560px] shrink-0 overflow-y-auto border-l border-border">{detail}</aside>}
     </div>
   );

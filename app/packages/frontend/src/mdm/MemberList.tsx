@@ -50,7 +50,7 @@ const ErrorCell = (p: ICellRendererParams<MemberRow>) => <ErrorMark>{p.valueForm
 
 /** Members of one entity: server-side search, status filter, sort and keyset paging ("Load more"),
  *  plus in-grid editing (cells, TSV paste) saved in batches with "Save all". */
-export function MemberList({ catalog, modelCode, entityCode, selectedCode, updated, reloadToken = 0, onOpen, onDirtyChange }: {
+export function MemberList({ catalog, modelCode, entityCode, selectedCode, updated, reloadToken = 0, onOpen, onDirtyChange, onChangedCount, discardToken = 0 }: {
   catalog: CatalogDto; modelCode: string; entityCode: string;
   /** Member shown in the detail pane; its row is marked. */
   selectedCode?: string;
@@ -61,6 +61,10 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
   onOpen?: (code: string) => void;
   /** True while any row has unsaved grid edits; false after save, discard or unmount. */
   onDirtyChange?: (dirty: boolean) => void;
+  /** Number of rows with unsaved edits (0 after save, discard or unmount). */
+  onChangedCount?: (n: number) => void;
+  /** Changing this drops all unsaved edits, row errors and save messages (a parent's "Discard"). */
+  discardToken?: number;
 }) {
   const entity = catalog.models.find((m) => m.code === modelCode)?.entities.find((e) => e.code === entityCode);
   const [draft, setDraft] = useState('');
@@ -93,12 +97,19 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
     dirtyCb.current?.(dirty);
     return () => dirtyCb.current?.(false);
   }, [dirty]);
+  const countCb = useRef(onChangedCount);
+  useEffect(() => { countCb.current = onChangedCount; });
+  useEffect(() => {
+    countCb.current?.(changed);
+    return () => countCb.current?.(0);
+  }, [changed]);
 
   // Edits belong to one entity: drop them when the list switches entity (state adjusted during render).
   const entityKey = `${modelCode}/${entityCode}`;
   const [editsFor, setEditsFor] = useState(entityKey);
-  if (editsFor !== entityKey) {
-    setEditsFor(entityKey); setEdits({}); setRowErrors({}); setSaveError(null); setSkipped(0);
+  const [discardedAt, setDiscardedAt] = useState(discardToken);
+  if (editsFor !== entityKey || discardedAt !== discardToken) {
+    setEditsFor(entityKey); setDiscardedAt(discardToken); setEdits({}); setRowErrors({}); setSaveError(null); setSkipped(0);
   }
   // A row reverted to its original values has nothing left to save, so its errors go too.
   const orphanErrors = Object.keys(rowErrors).filter((c) => !(c in edits));
