@@ -313,6 +313,17 @@ describe('MemberList', () => {
         await expectReadOnly(onOpen, 'C1', 'segment');
       });
 
+      it('drops grid edits of a row submitted from the detail', async () => {
+        const props = { catalog: approvalCatalog(), modelCode: 'crm', entityCode: 'Customer' };
+        const { rerender } = render(<MemberList {...props} />);
+        await screen.findByText('C1', {}, { timeout: 5000 });
+        await editCell('C1', 'segment', 'ENT');
+        expect(screen.getByText('1 row changed')).toBeVisible();
+        rerender(<MemberList {...props} updated={memberFixture('C1', { pending: { requestId: 'r5', mine: true } })} />);
+        await waitFor(() => expect(screen.queryByText('1 row changed')).toBeNull());
+        await waitFor(() => expect(cell('C1', 'code')).toHaveTextContent('pending'));
+      });
+
       it('keeps rows with an open request read-only, and is read-only without submit rights', async () => {
         const onOpen = vi.fn();
         serve({}, page([memberFixture('C1', { pending: { requestId: null, mine: false } }), memberFixture('C2')]));

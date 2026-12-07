@@ -139,6 +139,7 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
     setApplied(updated);
     // Same version too: a change submitted for approval only marks the row pending.
     if (updated) setPage((p) => p && { ...p, rows: p.rows.map((r) => (r.id === updated.id && updated.version >= r.version ? updated : r)) });
+    if (updated?.pending) setEdits((cur) => omit(cur, [updated.code])); // the row is locked now: its grid edits could not be submitted
   }
 
   async function loadMore() {

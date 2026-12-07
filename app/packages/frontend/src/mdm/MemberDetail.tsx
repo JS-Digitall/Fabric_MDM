@@ -16,6 +16,7 @@ type Load = { state: 'loading' } | { state: 'missing' } | { state: 'error'; mess
 // An unticked Yes/No means No, so a new member starts at false rather than empty.
 const defaultOf = (a: AttributeDto): MemberValue => a.dataType === 'bool' ? a.defaultValue === 'true' : a.defaultValue;
 const fromRequest = (d: ChangeRequestDetail): Form => ({ code: d.code, name: d.proposed.name ?? '', values: { ...d.proposed.values } });
+const linkClass = 'font-semibold text-brand-foreground underline-offset-2 hover:underline';
 const CONFLICT = 'Someone else changed this member. Reload to see their version.';
 
 /**
@@ -72,7 +73,8 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
   const own = req && req.id === ownId ? req : null;
   // Unsaved edits: differ from the open own request, the stored member, or a new member's defaults.
   const base = own ? fromRequest(own) : stored ? fromMember(stored) : blank();
-  const dirty = load.state === 'ready' && JSON.stringify(base) !== JSON.stringify({ ...form, values: { ...base.values, ...form.values } });
+  // Not while the own request loads (just submitted): the form is read-only then, and must not hold navigation.
+  const dirty = load.state === 'ready' && !(ownId && !own) && JSON.stringify(base) !== JSON.stringify({ ...form, values: { ...base.values, ...form.values } });
   useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
@@ -109,7 +111,7 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
       (d) => {
         if (!live) return;
         setReq(d); setReqError(d ? null : 'The request is gone or you can no longer see it.');
-        if (d?.canEdit) setForm(fromRequest(d));
+        if (d) setForm(fromRequest(d));
       },
       (e: unknown) => { if (live) setReqError(e instanceof Error ? e.message : String(e)); },
     );
@@ -253,8 +255,10 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
             <InlineConfirm label="Withdraw" question="Withdraw this request?" confirmLabel="Withdraw request" busy={busy} onConfirm={withdraw} />
           )}>
             {saved && <p className="font-semibold">{saved}</p>}
-            <p><span>Change pending</span>{requestId && <> · <a href={formatRoute({ view: 'request', id: requestId })}
-              className="font-semibold text-brand-foreground underline-offset-2 hover:underline">Open request</a></>}</p>
+            <p><span>{own && own.state !== 'pending' ? `Request ${own.state}` : 'Change pending'}</span>
+              {requestId && <> · <a href={formatRoute({ view: 'request', id: requestId })} className={linkClass}>Open request</a></>}
+              {own?.state === 'approved' && own.kind === 'create' && <> · <a href={formatRoute({ view: 'member', model: modelCode, entity: entityCode, code: own.code })}
+                className={linkClass}>Open member</a></>}</p>
             {reqError && <p className="text-destructive">{reqError}</p>}
           </Notice>
         ) : readOnly && (
@@ -293,7 +297,7 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
         ) : <FormErrors errors={others} />}
         {!readOnly && (
           <div className="flex flex-wrap items-center gap-2">
-            <Button type="submit" busy={busy}>{primary}</Button>
+            <Button type="submit" busy={busy} disabled={approval && !own && !dirty}>{primary}</Button>
             {(member || own) && dirty && <Button variant="ghost" onClick={() => setForm(base)}>Undo changes</Button>}
             <p role="status" className="text-200 text-muted-foreground">{!dirty && !pending && !requestId && saved}</p>
             {moves.length > 0 && (
