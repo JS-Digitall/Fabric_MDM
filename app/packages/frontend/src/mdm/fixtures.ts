@@ -50,5 +50,5 @@ export function memberFixture(code: string, x: Partial<MemberRow> = {}, values: 
 export const requestFixture = (id: string, x: Partial<ChangeRequestSummary> = {}): ChangeRequestSummary => ({
   id, modelCode: 'crm', entityCode: 'Customer', code: `C-${id}`, kind: 'update', state: 'pending', revision: 1,
   requestedBy: 'ann@example.com', requestedAt: '2026-01-02T03:04:05.000Z', updatedAt: '2026-01-02T03:04:05.000Z',
-  decidedBy: null, decidedAt: null, channel: 'ui', batchId: null, stale: false, ...x,
+  decidedBy: null, decidedAt: null, channel: 'ui', batchId: null, stale: false, restoredFrom: null, ...x,
 });

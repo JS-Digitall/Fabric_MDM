@@ -5,18 +5,18 @@ import sql from 'mssql';
 import { UserDataFunctions } from '@microsoft/fabric-user-data-functions';
 import type {
   BatchDecideResult, BatchSubmitResult, ChangeKind, ChangeRequestComment, ChangeRequestDetail, ChangeRequestSummary, FieldError,
-  MdmFunctionsSchema, MemberValue, ProposedChange, Result,
+  MdmFunctionsSchema, MemberValue, ProposedChange, Result, RollbackResult,
 } from '@rayfin-app/shared';
 import { getPool, loadCaller, type CallerRoles, type SqlContext } from '../db.js';
 import { bindParams, ident, ParamBag, schemaIdent, scopePredicate, type FieldDef, type ScopeGroup } from '../query.js';
-import { callerEmail, fieldPolicy, inScope, readableIn, scopeFor } from './authz.js';
+import { callerEmail, fieldPolicy, inScope, readableIn, requireScope, scopeFor } from './authz.js';
 import { loadEntity, loadRules } from './catalog.js';
 import {
   addComment, canDecide, canSeeRequest, insertRequest, loadRequest, requestScope, toSummary, updateRequestRow, type Proposal, type RequestRow,
 } from './change-requests.js';
 import {
-  checkCreate, checkUpdate, context, editMember, fail, fe, inTx, insertMember, ok, readRow, Refusal, scopeOf, statusChange, toMember, writeUpdate,
-  type Channel, type Ctx,
+  checkCreate, checkUpdate, context, editMember, fail, fe, inTx, insertMember, loadSnapshot, maskMember, ok, readRow, Refusal, scopeOf, statusChange,
+  toMember, writeUpdate, type Channel, type Ctx,
 } from './member-core.js';
 
 type In<K extends keyof MdmFunctionsSchema> = MdmFunctionsSchema[K]['input']['input'];
@@ -55,11 +55,12 @@ async function propose(tx: sql.Transaction, c: Ctx, kind: ChangeKind, code: unkn
 /** Check and insert in one transaction; UPDLOCK in checkUpdate plus UX_ChangeRequest_open make racing submits deterministic. */
 async function submitOne(
   c: Ctx, kind: ChangeKind, code: unknown, baseVersion: unknown, given: ProposedChange, channel: Channel, batchId: string | null,
+  restoredFrom: number | null = null,
 ): Promise<Result<ChangeRequestSummary>> {
   return inTx(c.db, async (tx) => {
     const p = await propose(tx, c, kind, code, baseVersion, given);
     try {
-      return ok(toSummary(await insertRequest(tx, c.meta, p, c.caller.email, channel, batchId), p.baseVersion));
+      return ok(toSummary(await insertRequest(tx, c.meta, p, c.caller.email, channel, batchId, restoredFrom), p.baseVersion));
     } catch (e) {
       const n = (e as { number?: number }).number;
       if (n !== 2601 && n !== 2627) throw e;
@@ -198,7 +199,7 @@ async function apply(tx: sql.Transaction, c: Ctx, row: RequestRow): Promise<numb
     throw e;
   }
   if (!inScope(c.scope, checked.rowScope)) throw forbidden(id);
-  return (await writeUpdate(tx, c.meta, checked, base, row.requestedBy, row.channel, id)).version;
+  return (await writeUpdate(tx, c.meta, checked, base, row.requestedBy, row.channel, id, row.restoredFrom)).version;
 }
 
 /** One decision in its own transaction. Anything the caller may not decide gets the answer of a missing id. */
@@ -247,6 +248,48 @@ udf.func('decideChangeRequests', async (input: In<'decideChangeRequests'>, ctx: 
     }
   }
   return ok(results);
+}, []);
+
+/** Canonical form for comparing a snapshot value with today's: decimals without trailing zeros, dates without a time part. */
+function canonical(dataType: string, v: unknown): unknown {
+  if (v === null || v === undefined) return null;
+  if (dataType === 'decimal') return String(v).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+  if (dataType === 'date') return String(v).slice(0, 10);
+  return v;
+}
+
+/**
+ * Restores a member's name and attribute values from an older version, as a new change through the normal edit path:
+ * applied directly (write scope), or as an update request on approval entities (submit scope). Only differing fields are sent.
+ */
+udf.func('rollbackMember', async (input: In<'rollbackMember'>, ctx: SqlContext): Promise<Result<RollbackResult>> => {
+  const c = await context(ctx, input.modelCode, input.entityCode, 'read');
+  const { meta } = c;
+  const code = String(input.code);
+  const { toVersion, expectedVersion } = input;
+  const raw = await readRow(() => c.db.request(), meta, code, c.scope);
+  const snap = raw && Number.isInteger(toVersion) ? await loadSnapshot(() => c.db.request(), meta, code, toVersion) : null;
+  // Missing member, out of scope, unknown or not-older version: one answer, no existence oracle.
+  if (!raw || !snap || toVersion >= Number(raw.version)) throw new Error(`Forbidden: rollback on ${meta.modelCode}.${meta.code}.${code}`);
+  const live = toMember(meta, raw);
+  // Checked before the diff, so the diff is taken against the version checkUpdate will lock.
+  if (live.version !== expectedVersion) return fail([fe(null, 'conflict', 'Someone else changed this member')]);
+  const values = Object.fromEntries(meta.attributes
+    .filter((a) => Object.hasOwn(snap.values, a.code) && canonical(a.dataType, snap.values[a.code]) !== canonical(a.dataType, live.values[a.code]))
+    .map((a) => [a.code, snap.values[a.code] as MemberValue]));
+  const given: ProposedChange = { ...(snap.name !== live.name && { name: snap.name }), ...(Object.keys(values).length > 0 && { values }) };
+  if (!Object.keys(given).length) return fail([fe(null, 'invalid', 'Nothing to change')]);
+  if (meta.editMode === 'approval') {
+    const s = { ...c, scope: requireScope(c.caller, meta.modelCode, meta.code, 'submit', meta.scopeAttrs) };
+    const r = await submitOne(s, 'update', code, expectedVersion, given, 'rollback', null, toVersion);
+    return r.ok ? ok({ request: r.value }) : r;
+  }
+  const w = { ...c, scope: requireScope(c.caller, meta.modelCode, meta.code, 'write', meta.scopeAttrs) };
+  return inTx(c.db, async (tx) => {
+    const checked = await checkUpdate(tx, w, code, expectedVersion, values, editMember(given), true);
+    const row = await writeUpdate(tx, meta, checked, expectedVersion, c.caller.email, 'rollback', null, toVersion);
+    return ok({ applied: maskMember(meta, c.policy, row) });
+  });
 }, []);
 
 const NAME: FieldDef = { code: 'key', type: 'text', length: 254, mandatory: true };

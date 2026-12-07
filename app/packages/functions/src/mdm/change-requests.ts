@@ -26,7 +26,7 @@ export type Scope = (string | null)[];
 export interface RequestRow {
   id: string; modelCode: string; entityCode: string; memberCode: string; kind: ChangeKind; state: ChangeState; revision: number;
   baseVersion: number | null; proposed: string; requestedBy: string; requestedAt: Date; updatedAt: Date;
-  decidedBy: string | null; decidedAt: Date | null; channel: Channel; batchId: string | null;
+  decidedBy: string | null; decidedAt: Date | null; channel: Channel; batchId: string | null; restoredFrom: number | null;
   scope1: string | null; scope2: string | null; scope3: string | null;
   currentScope1: string | null; currentScope2: string | null; currentScope3: string | null;
 }
@@ -57,6 +57,7 @@ export function toSummary(r: RequestRow, liveVersion: number | null): ChangeRequ
     id: String(r.id), modelCode: r.modelCode, entityCode: r.entityCode, code: r.memberCode, kind: r.kind, state: r.state, revision: r.revision,
     requestedBy: r.requestedBy, requestedAt: r.requestedAt.toISOString(), updatedAt: r.updatedAt.toISOString(),
     decidedBy: r.decidedBy, decidedAt: iso(r.decidedAt), channel: r.channel, batchId: r.batchId === null ? null : String(r.batchId),
+    restoredFrom: r.restoredFrom,
     // Only an open request can be stale; a decided one is history.
     stale: r.state === 'pending' && r.baseVersion !== null && r.baseVersion !== liveVersion,
   };
@@ -70,15 +71,15 @@ function bindProposal(rq: sql.Request, p: Proposal): sql.Request {
 
 /** Inserts a pending request. A second open request for the member fails on UX_ChangeRequest_open (SQL error 2601). */
 export async function insertRequest(
-  tx: sql.Transaction, meta: Meta, p: Proposal, by: string, channel: Channel, batchId: string | null,
+  tx: sql.Transaction, meta: Meta, p: Proposal, by: string, channel: Channel, batchId: string | null, restoredFrom: number | null = null,
 ): Promise<RequestRow> {
   const r = await bindProposal(tx.request(), p)
     .input('m', sql.NVarChar(64), meta.modelCode).input('e', sql.NVarChar(64), meta.code).input('code', sql.NVarChar(100), p.code)
     .input('k', sql.NVarChar(10), p.kind).input('by', sql.NVarChar(254), by).input('ch', sql.NVarChar(10), channel)
-    .input('b', sql.UniqueIdentifier, batchId)
+    .input('b', sql.UniqueIdentifier, batchId).input('rf', sql.Int, restoredFrom)
     .query<RequestRow>(`INSERT INTO mdm.ChangeRequest (modelCode, entityCode, memberCode, kind, proposed, baseVersion,
-              scope1, scope2, scope3, currentScope1, currentScope2, currentScope3, requestedBy, channel, batchId)
-            OUTPUT INSERTED.* VALUES (@m, @e, @code, @k, @p, @bv, @s1, @s2, @s3, @c1, @c2, @c3, @by, @ch, @b)`);
+              scope1, scope2, scope3, currentScope1, currentScope2, currentScope3, requestedBy, channel, batchId, restoredFrom)
+            OUTPUT INSERTED.* VALUES (@m, @e, @code, @k, @p, @bv, @s1, @s2, @s3, @c1, @c2, @c3, @by, @ch, @b, @rf)`);
   return r.recordset[0];
 }
 

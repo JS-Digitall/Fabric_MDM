@@ -124,6 +124,7 @@ export interface HistoryEntry {
   masked: string[];
   changeRequestId: string | null;
   approvedBy: string | null;
+  restoredFrom: number | null;                     // set on a rollback: the version it restored
 }
 
 export interface MemberKey extends EntityRef { code: string }
@@ -139,7 +140,7 @@ export interface ChangeRequestSummary extends MemberKey {
   id: string; kind: ChangeKind; state: ChangeState; revision: number;
   requestedBy: string; requestedAt: string; updatedAt: string;
   decidedBy: string | null; decidedAt: string | null;
-  channel: 'ui' | 'grid' | 'api'; batchId: string | null; stale: boolean;
+  channel: 'ui' | 'grid' | 'api' | 'rollback'; batchId: string | null; stale: boolean; restoredFrom: number | null;
 }
 export interface ChangeRequestComment { id: string; author: string; createdAt: string; body: string }
 export interface ChangeRequestDetail extends ChangeRequestSummary {
@@ -151,6 +152,9 @@ export interface ChangeRequestDetail extends ChangeRequestSummary {
 }
 export type BatchSubmitResult = { code: string; ok: true; request: ChangeRequestSummary } | { code: string; ok: false; errors: FieldError[] };
 export type BatchDecideResult = { id: string; ok: true; request: ChangeRequestSummary } | { id: string; ok: false; errors: FieldError[] };
+
+/** A rollback applies directly on a direct entity and becomes a change request on an approval entity. */
+export type RollbackResult = { applied: MemberRow } | { request: ChangeRequestSummary };
 
 /** The change request Functions; part of MdmFunctionsSchema. */
 export type ChangeRequestFunctionsSchema = {
@@ -166,6 +170,7 @@ export type ChangeRequestFunctionsSchema = {
   };
   getChangeRequest: { input: { input: { id: string } }; output: ChangeRequestDetail | null };
   addChangeRequestComment: { input: { input: { id: string; body: string } }; output: Result<ChangeRequestComment> };
+  rollbackMember: { input: { input: MemberKey & { toVersion: number; expectedVersion: number } }; output: Result<RollbackResult> };
 };
 
 export type MdmFunctionsSchema = {
