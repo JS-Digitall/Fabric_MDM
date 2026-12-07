@@ -38,8 +38,11 @@ npm run db:migrate -- --grant admin@example.com:administrator --grant steward@ex
 ```
 - Applies the `mdm` schema migrations (prints the applied versions, or "Schema up to date") over `MDM_SQL_ADMIN_CONNECTION`.
 - Then `--app-user mdm_app` (passed by the script) applies the least-privilege grants: `mdm_app` leaves db_owner, gets `CREATE SCHEMA`/`CREATE TABLE`, read/write on the `mdm` tables, and only `SELECT, INSERT` on `mdm.SecurityLog` (append-only). Model schemas it creates are its own.
-- `--grant email:role[:model[:entity]]` adds a role assignment. Roles: `administrator`, `steward`, `requestor`, `approver`, `readonly`. Without model/entity the grant covers everything.
+- `--grant email:role[:model[:entity]]` adds a role assignment. Roles: `administrator`, `steward`, `requestor`, `approver`, `readonly`. Without model/entity the grant covers everything. Scopes (model/entity) are afterwards managed in the Security screen.
 - A user with no role sees nothing. Sign in (see `--sign-in-as`) as a granted email.
+
+## Deployed grants (phase 5)
+When deploying, run `migrate --app-user <app identity name>` as the owner so the deployed app identity gets the same least-privilege grants as `mdm_app` locally.
 
 ## Tests
 From `app/`:
