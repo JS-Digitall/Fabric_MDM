@@ -1,7 +1,8 @@
 // Dates and numbers follow the browser locale. Decimals arrive as exact strings and are only
 // regrouped as text, never through Number, so no digit is lost or rounded.
 
-const parts = (locale?: string) => {
+/** The locale's group and decimal separators, as Intl.NumberFormat writes them. */
+export const parts = (locale?: string) => {
   const p = new Intl.NumberFormat(locale).formatToParts(1234567.5);
   return { group: p.find((x) => x.type === 'group')?.value ?? ',', decimal: p.find((x) => x.type === 'decimal')?.value ?? '.' };
 };

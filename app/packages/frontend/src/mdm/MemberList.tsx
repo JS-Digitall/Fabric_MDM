@@ -278,6 +278,8 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
         valueFormatter: (p) => p.value === null ? '' : a.dataType === 'bool' ? (p.value ? 'Yes' : 'No') : a.dataType === 'date' ? formatDate(String(p.value))
           : a.dataType === 'decimal' ? formatDecimal(String(p.value)) : a.dataType === 'int' && Number.isFinite(Number(p.value)) ? formatInt(Number(p.value)) : String(p.value), // a typed edit may not be a number yet
         type: a.dataType === 'int' || a.dataType === 'decimal' ? 'rightAligned' : undefined,
+        // Numbers are edited as shown (de "12,5"): toCellValue reads that locale, so a raw "12.500" must not reach the editor.
+        cellEditorParams: a.dataType === 'int' || a.dataType === 'decimal' ? { useFormatter: true } : undefined,
       })),
     ];
     // memberHref and parseCell depend only on modelCode/entityCode/entity

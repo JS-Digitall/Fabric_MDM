@@ -34,6 +34,27 @@ describe('toCellValue', () => {
     for (const f of ['No', 'false', '0']) expect(toCellValue(attr('bool'), f)).toBe(false);
     expect(toCellValue(attr('bool'), 'maybe')).toBe('maybe');
   });
+  it('reads numbers, dates and booleans as a German grid shows them', () => {
+    const de = (type: AttributeDto['dataType'], s: string) => toCellValue(attr(type), s, 'de-DE');
+    expect(de('decimal', '12.500')).toBe('12500');
+    expect(de('decimal', '1.234,50')).toBe('1234.50');
+    expect(de('decimal', '10,5')).toBe('10.5');
+    expect(de('decimal', '-3,25')).toBe('-3.25');
+    expect(de('decimal', '10.5')).toBe('10.5');
+    expect(de('int', '1.500')).toBe('1500');
+    expect(de('date', '01.02.2020')).toBe('2020-02-01');
+    expect(de('date', '1.2.20')).toBe('2020-02-01');
+    expect(de('date', '2020-02-01')).toBe('2020-02-01');
+    expect(de('date', '1.2.123')).toBe('1.2.123'); // left for the server to reject
+    expect(de('bool', 'WAHR')).toBe(true);
+    expect(de('bool', 'falsch')).toBe(false);
+  });
+  it('reads US and space-grouped numbers and dates', () => {
+    expect(toCellValue(attr('decimal'), '1,234.50', 'en-US')).toBe('1234.50');
+    expect(toCellValue(attr('int'), '12,500', 'en-US')).toBe('12500');
+    expect(toCellValue(attr('date'), '2/1/2020', 'en-US')).toBe('2020-02-01');
+    expect(toCellValue(attr('decimal'), '1 234,5', 'fr-FR')).toBe('1234.5');
+  });
 });
 
 describe('withEdit', () => {

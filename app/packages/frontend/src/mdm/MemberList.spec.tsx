@@ -3,6 +3,7 @@ import { axe } from 'vitest-axe';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { mdm } from '@/lib/mdm';
 import { catalogFixture, memberFixture } from './fixtures';
+import { formatDecimal } from '@/ui';
 import { MemberList } from './MemberList';
 
 vi.mock('@/lib/mdm', () => ({ mdm: vi.fn() }));
@@ -160,6 +161,18 @@ describe('MemberList', () => {
       await waitFor(() => expect(screen.queryByText('1 row changed')).toBeNull());
       expect(cell('C1', 'segment')).toHaveTextContent('ENT');
       expect(cell('C1', 'segment')).not.toHaveClass('is-changed');
+    });
+
+    it('edits numbers as the grid shows them, so committing unchanged text changes nothing', async () => {
+      serve({}, page([memberFixture('C1', {}, { revenue: '12.500' })]));
+      renderList();
+      await screen.findByText('C1', {}, { timeout: 5000 });
+      fireEvent.doubleClick(cell('C1', 'revenue'), { detail: 2 });
+      const input = await waitFor(() => { const i = cell('C1', 'revenue').querySelector('input'); expect(i).not.toBeNull(); return i!; });
+      expect(input).toHaveValue(formatDecimal('12.500')); // de "12,500", not the raw "12.500" that would read as 12500
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await waitFor(() => expect(cell('C1', 'revenue').querySelector('input')).toBeNull());
+      expect(screen.queryByText(/rows? changed/)).toBeNull();
     });
 
     it('reverting a cell to its original value clears the change', async () => {
