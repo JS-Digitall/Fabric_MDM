@@ -19,6 +19,10 @@ async function main(): Promise<void> {
     else if (args[i] === '--app-user' && args[i + 1]) appUser = args[++i];
     else throw new Error(`Unknown argument: ${args[i]}`);
   }
+  // The app login must never be the one demoting itself.
+  if (appUser && !process.env.MDM_SQL_ADMIN_CONNECTION) {
+    throw new Error('--app-user needs MDM_SQL_ADMIN_CONNECTION (an owner login); see docs/dev-setup.md');
+  }
   const db = await new sql.ConnectionPool(conn).connect();
   try {
     const applied = await migrate(db);
