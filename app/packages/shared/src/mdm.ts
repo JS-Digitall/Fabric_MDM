@@ -184,6 +184,7 @@ export type MdmFunctionsSchema = {
     output: Result<AttributeDto>;
   };
   setScopeAttrs: { input: { input: EntityRef & { scopeAttrs: ScopeAttrs } }; output: Result<EntityDto> };
+  setEditMode: { input: { input: EntityRef & { editMode: 'direct' | 'approval' } }; output: Result<EntityDto> };
   queryMembers: { input: { input: MemberQuery }; output: { rows: MemberRow[]; nextCursor: string | null } };
   getMember: { input: { input: MemberKey }; output: MemberRow | null };
   createMember: {

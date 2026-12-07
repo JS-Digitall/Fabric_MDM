@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, expectTypeOf, test } from 'vitest';
 import type { MdmFunctionsSchema } from '@rayfin-app/shared';
 
-const MDM_FUNCTION_NAMES = ['getCatalog', 'createModel', 'createEntity', 'addAttribute', 'updateAttribute', 'setScopeAttrs',
+const MDM_FUNCTION_NAMES = ['getCatalog', 'createModel', 'createEntity', 'addAttribute', 'updateAttribute', 'setScopeAttrs', 'setEditMode',
   'queryMembers', 'getMember', 'createMember', 'updateMember', 'updateMembers', 'setMemberStatus', 'getMemberHistory',
   'listAccess', 'grantAccess', 'updateAccess', 'revokeAccess', 'listScopeValues', 'getFieldAccess', 'setFieldAccess', 'getSecurityLog', 'setOwners'] as const satisfies readonly (keyof MdmFunctionsSchema)[];
 

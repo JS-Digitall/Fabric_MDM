@@ -306,3 +306,10 @@ export async function withPending(c: Pick<Ctx, 'db' | 'caller' | 'meta'>, rows: 
     return { ...row, pending: { requestId: canSeeRequest(c.caller, c.meta, req) ? String(o.id) : null, mine: o.requestedBy === c.caller.email } };
   });
 }
+
+/** Open (pending) change requests of an entity; used to lock edit mode and scope changes. */
+export async function openRequestCount(db: { request(): sql.Request }, modelCode: string, entityCode: string): Promise<number> {
+  const r = await db.request().input('m', sql.NVarChar(64), modelCode).input('e', sql.NVarChar(64), entityCode)
+    .query<{ n: number }>(`SELECT COUNT(*) AS n FROM mdm.ChangeRequest WHERE modelCode = @m AND entityCode = @e AND state = 'pending'`);
+  return r.recordset[0].n;
+}

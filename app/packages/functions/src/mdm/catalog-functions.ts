@@ -7,6 +7,7 @@ import type {
 import { getPool, loadCaller, type CallerRoles, type SqlContext } from '../db.js';
 import { addColumn, createEntityTable, ident, RESERVED_ATTRIBUTE_CODES, schemaIdent } from '../query.js';
 import { adminReach, bestAccess, canCreateModels, canManage, callerEmail, fieldPolicy, requireScope, scopeFor, type AttributeRule } from './authz.js';
+import { openRequestCount } from './member-core.js';
 import { loadAll, loadEntity, loadRules, parseOwners, toField, type EntityMeta } from './catalog.js';
 import { writeLog } from './security-log.js';
 import { coerce } from './validate.js';
@@ -264,6 +265,8 @@ udf.func('setScopeAttrs', async (input: In<'setScopeAttrs'>, ctx: SqlContext): P
   }
   if (resolved.some((a) => a?.isSensitive)) return fail([fe('scopeAttrs', 'invalid', 'A sensitive attribute cannot be a scope dimension')]);
   const codes = resolved.map((a) => a?.code ?? null) as ScopeAttrs;
+  const open = await openRequestCount(db, meta.modelCode, meta.code);
+  if (open > 0) return fail([fe('scopeAttrs', 'invalid', `${open} change requests are still open`)]);
   const table = `${schemaIdent(meta.modelCode)}.${ident(meta.code)}`;
   await inTx(db, async (tx) => {
     await tx.request().input('id', sql.UniqueIdentifier, meta.id)
@@ -272,6 +275,21 @@ udf.func('setScopeAttrs', async (input: In<'setScopeAttrs'>, ctx: SqlContext): P
     const set = codes.map((c, i) => `[scope${i + 1}] = ${c === null ? 'NULL' : ident(c)}`).join(', ');
     await tx.request().query(`UPDATE ${table} SET ${set}`);
   });
+  return ok(await entityDto(db, (await loadEntity(db, meta.modelCode, meta.code))!, caller));
+}, []);
+
+udf.func('setEditMode', async (input: In<'setEditMode'>, ctx: SqlContext): Promise<Result<EntityDto>> => {
+  const { db, caller } = await begin(ctx);
+  const meta = await loadEntity(db, String(input.modelCode), String(input.entityCode));
+  requireScope(caller, String(input.modelCode), String(input.entityCode), 'admin', meta?.scopeAttrs ?? NO_SCOPE);
+  if (!meta) return fail([fe('entityCode', 'invalid', 'Entity does not exist')]);
+  if (input.editMode !== 'direct' && input.editMode !== 'approval') return fail([fe('editMode', 'invalid', 'Edit mode must be direct or approval')]);
+  if (input.editMode === 'direct' && meta.editMode !== 'direct') {
+    const open = await openRequestCount(db, meta.modelCode, meta.code);
+    if (open > 0) return fail([fe('editMode', 'invalid', `${open} change requests are still open`)]);
+  }
+  await db.request().input('id', sql.UniqueIdentifier, meta.id).input('v', sql.NVarChar(10), input.editMode)
+    .query('UPDATE mdm.Entity SET editMode = @v WHERE id = @id');
   return ok(await entityDto(db, (await loadEntity(db, meta.modelCode, meta.code))!, caller));
 }, []);
 
