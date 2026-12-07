@@ -122,4 +122,18 @@ export const MIGRATIONS: Migration[] = [
       `CREATE INDEX IX_ChangeRequestComment_request ON mdm.ChangeRequestComment (changeRequestId, createdAt)`,
     ],
   },
+  {
+    version: 4,
+    batches: [
+      `ALTER TABLE mdm.MemberHistory ADD restoredFrom int NULL`,
+      `ALTER TABLE mdm.ChangeRequest ADD restoredFrom int NULL`,
+      // The channel CHECK of migration 3 is inline, so SQL Server named it; look the name up.
+      `DECLARE @n sysname = (SELECT cc.name FROM sys.check_constraints cc
+         JOIN sys.columns c ON c.object_id = cc.parent_object_id AND c.column_id = cc.parent_column_id
+         WHERE cc.parent_object_id = OBJECT_ID('mdm.ChangeRequest') AND c.name = 'channel');
+       DECLARE @s nvarchar(400) = N'ALTER TABLE mdm.ChangeRequest DROP CONSTRAINT ' + QUOTENAME(@n);
+       EXEC sp_executesql @s;`,
+      `ALTER TABLE mdm.ChangeRequest ADD CONSTRAINT CK_ChangeRequest_channel CHECK (channel IN ('ui','grid','api','rollback'))`,
+    ],
+  },
 ];

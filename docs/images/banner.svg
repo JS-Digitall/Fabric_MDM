@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="320" viewBox="0 0 1280 320" role="img" aria-labelledby="t d">
+  <title id="t">Fabric MDM</title>
+  <desc id="d">Open-source master data management as a Microsoft Fabric App</desc>
+  <style>
+    text { font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif; }
+    .mono { font-family: "Cascadia Mono", Consolas, ui-monospace, monospace; }
+  </style>
+  <rect width="1280" height="320" fill="#f4f4f3"/>
+  <rect x="0" y="0" width="8" height="320" fill="#11706a"/>
+
+  <!-- Name and tagline -->
+  <text x="72" y="132" font-size="64" font-weight="600" fill="#1f2328">Fabric MDM</text>
+  <text x="74" y="184" font-size="24" fill="#5f6670">Open-source master data management</text>
+  <text x="74" y="218" font-size="24" fill="#5f6670">as a Microsoft Fabric App</text>
+  <text x="74" y="266" font-size="13" font-weight="600" letter-spacing="1.2" fill="#11706a">MODELS · ENTITIES · MEMBERS · APPROVALS · HISTORY</text>
+
+  <!-- A ruled member grid, the app's working surface -->
+  <g transform="translate(700 56)">
+    <rect width="508" height="208" fill="#ffffff" stroke="#e3e3e0"/>
+    <rect width="508" height="36" fill="#f4f4f3"/>
+    <line x1="0" y1="36" x2="508" y2="36" stroke="#e3e3e0"/>
+    <text x="16" y="23" font-size="11" font-weight="600" letter-spacing="0.7" fill="#5f6670">CODE</text>
+    <text x="112" y="23" font-size="11" font-weight="600" letter-spacing="0.7" fill="#5f6670">NAME</text>
+    <text x="320" y="23" font-size="11" font-weight="600" letter-spacing="0.7" fill="#5f6670">STATUS</text>
+    <text x="428" y="23" font-size="11" font-weight="600" letter-spacing="0.7" fill="#5f6670">REGION</text>
+
+    <g font-size="13">
+      <rect x="0" y="37" width="508" height="42" fill="#e6f2f0"/>
+      <rect x="0" y="37" width="3" height="42" fill="#11706a"/>
+      <text class="mono" x="16" y="63" fill="#11706a" font-weight="600">C1001</text>
+      <text x="112" y="63" fill="#0b4a46">Alder &amp; Finch GmbH</text>
+      <circle cx="324" cy="58" r="4" fill="#17733a"/><text x="334" y="63" fill="#17733a">Active</text>
+      <text x="428" y="63" fill="#0b4a46">EMEA</text>
+      <line x1="0" y1="79" x2="508" y2="79" stroke="#e3e3e0"/>
+
+      <text class="mono" x="16" y="105" fill="#11706a" font-weight="600">C1002</text>
+      <text x="112" y="105" fill="#1f2328">Blue Harbour Logistics</text>
+      <circle cx="324" cy="100" r="4" fill="#17733a"/><text x="334" y="105" fill="#17733a">Active</text>
+      <text x="428" y="105" fill="#1f2328">EMEA</text>
+      <line x1="0" y1="121" x2="508" y2="121" stroke="#e3e3e0"/>
+
+      <text class="mono" x="16" y="147" fill="#11706a" font-weight="600">C1003</text>
+      <text x="112" y="147" fill="#1f2328">Cedar Point Foods</text>
+      <circle cx="324" cy="142" r="4" fill="#8a5a00"/><text x="334" y="147" fill="#8a5a00">Draft</text>
+      <text x="428" y="147" fill="#1f2328">AMER</text>
+      <line x1="0" y1="163" x2="508" y2="163" stroke="#e3e3e0"/>
+
+      <text class="mono" x="16" y="189" fill="#11706a" font-weight="600">C1004</text>
+      <text x="112" y="189" fill="#1f2328">Lotus Gate Imports</text>
+      <circle cx="324" cy="184" r="4" fill="#5f6670"/><text x="334" y="189" fill="#5f6670">Inactive</text>
+      <text x="428" y="189" fill="#1f2328">APAC</text>
+    </g>
+    <line x1="96" y1="0" x2="96" y2="208" stroke="#e3e3e0"/>
+  </g>
+</svg>

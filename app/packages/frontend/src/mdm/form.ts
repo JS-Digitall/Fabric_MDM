@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import type { AttributeDto, FieldError, MemberValue, Result } from '@rayfin-app/shared';
+import { formatDate, formatDecimal } from '@/ui';
 
 /** Runs a Function that returns `Result`, tracking busy state and field errors. */
 export function useAction() {
@@ -26,6 +27,8 @@ export function useAction() {
     busy,
     run,
     errors,
+    /** Drop the errors of a finished run, e.g. when the place that showed them closes. */
+    clear: () => setErrors([]),
     fieldError: (f: string) => errors.find((e) => e.field === f)?.message,
     /** Errors not owned by one of `fields`. */
     otherErrors: (fields: string[]) => errors.filter((e) => !e.field || !fields.includes(e.field)),
@@ -39,3 +42,12 @@ export function useAction() {
 export const writableValues = (values: Record<string, MemberValue>, attrs: AttributeDto[], masked: string[], loaded?: Record<string, MemberValue>) =>
   Object.fromEntries(Object.entries(values).filter(([k, v]) => !masked.includes(k) && attrs.find((a) => a.code === k)?.access === 'write'
     && (!loaded || JSON.stringify(loaded[k] ?? null) !== JSON.stringify(v ?? null))));
+
+/** A value as text for read-only display: em dash for empty, Yes/No, exact decimals, calendar dates. */
+export function show(v: MemberValue | undefined, attr?: AttributeDto) {
+  if (v === null || v === undefined || v === '') return '—';
+  if (typeof v === 'boolean') return v ? 'Yes' : 'No';
+  if (attr?.dataType === 'decimal') return formatDecimal(String(v));
+  if (attr?.dataType === 'date') return formatDate(String(v));
+  return String(v);
+}

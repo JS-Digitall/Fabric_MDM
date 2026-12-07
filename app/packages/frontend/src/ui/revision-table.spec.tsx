@@ -6,7 +6,7 @@ import { changedFields } from './history';
 import { RevisionTable } from './revision-table';
 
 const h = (version: number, status: HistoryEntry['status'], values: HistoryEntry['values'], name = 'Acme'): HistoryEntry =>
-  ({ version, status, values, name, changedBy: 'a@x', changedAt: '2026-12-06T10:00:00Z', channel: 'ui', masked: [], changeRequestId: null, approvedBy: null });
+  ({ version, status, values, name, changedBy: 'a@x', changedAt: '2026-12-06T10:00:00Z', channel: 'ui', masked: [], changeRequestId: null, approvedBy: null, restoredFrom: null });
 
 describe('changedFields', () => {
   it('names what each version changed', () => {

@@ -12,7 +12,7 @@ import { loadEntity, loadRules, toField, type EntityMeta } from './catalog.js';
 import { canSeeRequest } from './change-requests.js';
 import { TRANSITIONS, validateValues } from './validate.js';
 
-export type Channel = 'ui' | 'grid' | 'api';
+export type Channel = 'ui' | 'grid' | 'api' | 'rollback';
 
 const NO_SCOPE: ScopeAttrs = [null, null, null];
 const MEMBER_CODE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
@@ -125,14 +125,27 @@ export function scopeError(meta: EntityMeta): FieldError {
 
 export async function writeHistory(
   tx: sql.Transaction, meta: EntityMeta, row: MemberRow, by: string, channel: Channel, changeRequestId: string | null,
+  restoredFrom: number | null = null,
 ): Promise<void> {
   await tx.request()
     .input('m', sql.NVarChar(64), meta.modelCode).input('e', sql.NVarChar(64), meta.code).input('c', sql.NVarChar(100), row.code)
     .input('v', sql.Int, row.version).input('s', sql.NVarChar(20), row.status).input('n', sql.NVarChar(200), row.name)
     .input('vals', sql.NVarChar(sql.MAX), JSON.stringify(row.values)).input('by', sql.NVarChar(254), by).input('ch', sql.NVarChar(10), channel)
-    .input('cr', sql.UniqueIdentifier, changeRequestId)
-    .query(`INSERT INTO mdm.MemberHistory (modelCode, entityCode, memberCode, version, status, name, [values], changedBy, channel, changeRequestId)
-            VALUES (@m, @e, @c, @v, @s, @n, @vals, @by, @ch, @cr)`);
+    .input('cr', sql.UniqueIdentifier, changeRequestId).input('rf', sql.Int, restoredFrom)
+    .query(`INSERT INTO mdm.MemberHistory (modelCode, entityCode, memberCode, version, status, name, [values], changedBy, channel, changeRequestId, restoredFrom)
+            VALUES (@m, @e, @c, @v, @s, @n, @vals, @by, @ch, @cr, @rf)`);
+}
+
+/** A member's name and attribute values at `version`, from its history snapshot; null when there is none. */
+export async function loadSnapshot(
+  rq: () => sql.Request, meta: EntityMeta, code: string, version: number,
+): Promise<{ name: string | null; values: Record<string, unknown> } | null> {
+  const r = await rq().input('m', sql.NVarChar(64), meta.modelCode).input('e', sql.NVarChar(64), meta.code).input('c', sql.NVarChar(100), code)
+    .input('v', sql.Int, version)
+    .query<{ name: string | null; values: string }>(`SELECT name, [values] FROM mdm.MemberHistory
+            WHERE modelCode = @m AND entityCode = @e AND memberCode = @c AND version = @v`);
+  const h = r.recordset[0];
+  return h ? { name: h.name, values: JSON.parse(h.values) as Record<string, unknown> } : null;
 }
 
 export async function inTx<T>(db: sql.ConnectionPool, fn: (tx: sql.Transaction) => Promise<Result<T>>): Promise<Result<T>> {
@@ -187,7 +200,7 @@ export async function checkUpdate(
 /** Versioned UPDATE of a checked change plus its history snapshot. Returns the unmasked row. */
 export async function writeUpdate(
   tx: sql.Transaction, meta: EntityMeta, { stored, next, rowScope }: Checked, expectedVersion: number, by: string, channel: Channel,
-  changeRequestId: string | null,
+  changeRequestId: string | null, restoredFrom: number | null = null,
 ): Promise<MemberRow> {
   const bag = new ParamBag();
   const sets = [
@@ -202,7 +215,7 @@ export async function writeUpdate(
   const res = await bindParams(tx.request(), bag.params).query(text);
   if (!res.rowsAffected[0]) throw new Refusal([fe(null, 'conflict', 'Someone else changed this member')]);
   const row = toMember(meta, (await readRow(() => tx.request(), meta, stored.code, [{}]))!);
-  await writeHistory(tx, meta, row, by, channel, changeRequestId);
+  await writeHistory(tx, meta, row, by, channel, changeRequestId, restoredFrom);
   return row;
 }
 

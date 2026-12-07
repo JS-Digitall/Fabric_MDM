@@ -76,18 +76,19 @@ udf.func('getMemberHistory', async (input: In<'getMemberHistory'>, ctx: SqlConte
   const masked = meta.attributes.map((a) => a.code).filter((c) => !readable.has(c));
   const r = await db.request().input('m', sql.NVarChar(64), meta.modelCode).input('e', sql.NVarChar(64), meta.code)
     .input('c', sql.NVarChar(100), input.code)
-    .query(`SELECT h.version, h.status, h.name, h.[values], h.changedBy, h.changedAt, h.channel, h.changeRequestId, cr.decidedBy AS approvedBy
+    .query(`SELECT h.version, h.status, h.name, h.[values], h.changedBy, h.changedAt, h.channel, h.changeRequestId, h.restoredFrom, cr.decidedBy AS approvedBy
             FROM mdm.MemberHistory h LEFT JOIN mdm.ChangeRequest cr ON cr.id = h.changeRequestId
             WHERE h.modelCode = @m AND h.entityCode = @e AND h.memberCode = @c ORDER BY h.version DESC`);
   type Row = {
     version: number; status: MemberStatus; name: string | null; values: string; changedBy: string; changedAt: Date; channel: HistoryEntry['channel'];
-    changeRequestId: string | null; approvedBy: string | null;
+    changeRequestId: string | null; approvedBy: string | null; restoredFrom: number | null;
   };
   return r.recordset.map((h: Row) => ({
     version: h.version, status: h.status, name: h.name,
     values: Object.fromEntries(Object.entries(JSON.parse(h.values) as Record<string, MemberValue>).filter(([k]) => readable.has(k))),
     changedBy: h.changedBy, changedAt: h.changedAt.toISOString(), channel: h.channel, masked,
     changeRequestId: h.changeRequestId === null ? null : String(h.changeRequestId), approvedBy: h.approvedBy,
+    restoredFrom: h.restoredFrom,
   }));
 }, []);
 

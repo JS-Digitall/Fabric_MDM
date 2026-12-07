@@ -26,7 +26,7 @@ export type Scope = (string | null)[];
 export interface RequestRow {
   id: string; modelCode: string; entityCode: string; memberCode: string; kind: ChangeKind; state: ChangeState; revision: number;
   baseVersion: number | null; proposed: string; requestedBy: string; requestedAt: Date; updatedAt: Date;
-  decidedBy: string | null; decidedAt: Date | null; channel: Channel; batchId: string | null;
+  decidedBy: string | null; decidedAt: Date | null; channel: Channel; batchId: string | null; restoredFrom: number | null;
   scope1: string | null; scope2: string | null; scope3: string | null;
   currentScope1: string | null; currentScope2: string | null; currentScope3: string | null;
 }
@@ -57,6 +57,7 @@ export function toSummary(r: RequestRow, liveVersion: number | null): ChangeRequ
     id: String(r.id), modelCode: r.modelCode, entityCode: r.entityCode, code: r.memberCode, kind: r.kind, state: r.state, revision: r.revision,
     requestedBy: r.requestedBy, requestedAt: r.requestedAt.toISOString(), updatedAt: r.updatedAt.toISOString(),
     decidedBy: r.decidedBy, decidedAt: iso(r.decidedAt), channel: r.channel, batchId: r.batchId === null ? null : String(r.batchId),
+    restoredFrom: r.restoredFrom,
     // Only an open request can be stale; a decided one is history.
     stale: r.state === 'pending' && r.baseVersion !== null && r.baseVersion !== liveVersion,
   };
@@ -70,15 +71,15 @@ function bindProposal(rq: sql.Request, p: Proposal): sql.Request {
 
 /** Inserts a pending request. A second open request for the member fails on UX_ChangeRequest_open (SQL error 2601). */
 export async function insertRequest(
-  tx: sql.Transaction, meta: Meta, p: Proposal, by: string, channel: Channel, batchId: string | null,
+  tx: sql.Transaction, meta: Meta, p: Proposal, by: string, channel: Channel, batchId: string | null, restoredFrom: number | null = null,
 ): Promise<RequestRow> {
   const r = await bindProposal(tx.request(), p)
     .input('m', sql.NVarChar(64), meta.modelCode).input('e', sql.NVarChar(64), meta.code).input('code', sql.NVarChar(100), p.code)
     .input('k', sql.NVarChar(10), p.kind).input('by', sql.NVarChar(254), by).input('ch', sql.NVarChar(10), channel)
-    .input('b', sql.UniqueIdentifier, batchId)
+    .input('b', sql.UniqueIdentifier, batchId).input('rf', sql.Int, restoredFrom)
     .query<RequestRow>(`INSERT INTO mdm.ChangeRequest (modelCode, entityCode, memberCode, kind, proposed, baseVersion,
-              scope1, scope2, scope3, currentScope1, currentScope2, currentScope3, requestedBy, channel, batchId)
-            OUTPUT INSERTED.* VALUES (@m, @e, @code, @k, @p, @bv, @s1, @s2, @s3, @c1, @c2, @c3, @by, @ch, @b)`);
+              scope1, scope2, scope3, currentScope1, currentScope2, currentScope3, requestedBy, channel, batchId, restoredFrom)
+            OUTPUT INSERTED.* VALUES (@m, @e, @code, @k, @p, @bv, @s1, @s2, @s3, @c1, @c2, @c3, @by, @ch, @b, @rf)`);
   return r.recordset[0];
 }
 
@@ -90,13 +91,22 @@ export async function updateRequestRow(
   let set: string;
   if ('proposal' in change) {
     bindProposal(rq, change.proposal);
+    // An edited rollback no longer matches the version it restored, so it loses that label (the channel stays).
     set = `proposed = @p, baseVersion = @bv, scope1 = @s1, scope2 = @s2, scope3 = @s3,
-      currentScope1 = @c1, currentScope2 = @c2, currentScope3 = @c3, revision = revision + 1`;
+      currentScope1 = @c1, currentScope2 = @c2, currentScope3 = @c3, restoredFrom = NULL, revision = revision + 1`;
   } else {
     rq.input('st', sql.NVarChar(10), change.state).input('by', sql.NVarChar(254), change.decidedBy);
     set = 'state = @st, decidedBy = @by, decidedAt = SYSUTCDATETIME()';
   }
   return (await rq.query<RequestRow>(`UPDATE mdm.ChangeRequest SET ${set}, updatedAt = SYSUTCDATETIME() OUTPUT INSERTED.* WHERE id = @id`)).recordset[0];
+}
+
+/** Canonical form for comparing a snapshot value with today's: decimals without trailing zeros, dates without a time part. */
+export function canonical(dataType: string, v: unknown): unknown {
+  if (v === null || v === undefined) return null;
+  if (dataType === 'decimal') return String(v).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+  if (dataType === 'date') return String(v).slice(0, 10);
+  return v;
 }
 
 export async function addComment(tx: sql.Transaction, id: string, author: string, body: string): Promise<ChangeRequestComment> {
