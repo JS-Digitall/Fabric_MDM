@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { axe } from 'vitest-axe';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ChangeRequestDetail, MemberRow, Result } from '@rayfin-app/shared';
+import type { ChangeRequestDetail, HistoryEntry, MemberRow, MemberValue, Result } from '@rayfin-app/shared';
 import { mdm } from '@/lib/mdm';
 import { catalogFixture, memberFixture, requestFixture } from './fixtures';
 import { MemberDetail } from './MemberDetail';
@@ -14,8 +14,8 @@ function serve(member: MemberRow, save?: Result<MemberRow>) {
     switch (name) {
       case 'getMember': return member;
       case 'getMemberHistory': return [
-        { version: 2, status: 'draft', values: { segment: 'Mid' }, masked: [], name: null, changedBy: 'b@example.com', changedAt: '2026-01-02T00:00:00Z', channel: 'ui' },
-        { version: 1, status: 'draft', values: { segment: 'SMB' }, masked: [], name: null, changedBy: 'a@example.com', changedAt: '2026-01-01T00:00:00Z', channel: 'api' },
+        { version: 2, status: 'draft', values: { segment: 'Mid' }, masked: [], name: null, changedBy: 'b@example.com', changedAt: '2026-01-02T00:00:00Z', channel: 'ui', changeRequestId: null, approvedBy: null, restoredFrom: null },
+        { version: 1, status: 'draft', values: { segment: 'SMB' }, masked: [], name: null, changedBy: 'a@example.com', changedAt: '2026-01-01T00:00:00Z', channel: 'api', changeRequestId: null, approvedBy: null, restoredFrom: null },
       ];
       case 'queryMembers': return { rows: [memberFixture('EMEA'), memberFixture('APAC')], nextCursor: null };
       default: return save;
@@ -173,8 +173,8 @@ describe('MemberDetail', () => {
 
   it('shows a field masked in history as hidden, not as changed', async () => {
     mdmMock.mockImplementation((async (name: string) => name === 'getMember' ? memberFixture('C1', { version: 2, masked: ['revenue'] }) : name === 'getMemberHistory' ? [
-      { version: 2, status: 'draft', values: { segment: 'Mid' }, masked: ['revenue'], name: null, changedBy: 'b@example.com', changedAt: '2026-01-02T00:00:00Z', channel: 'ui' },
-      { version: 1, status: 'draft', values: { segment: 'SMB', revenue: '1.0000' }, masked: [], name: null, changedBy: 'a@example.com', changedAt: '2026-01-01T00:00:00Z', channel: 'api' },
+      { version: 2, status: 'draft', values: { segment: 'Mid' }, masked: ['revenue'], name: null, changedBy: 'b@example.com', changedAt: '2026-01-02T00:00:00Z', channel: 'ui', changeRequestId: null, approvedBy: null, restoredFrom: null },
+      { version: 1, status: 'draft', values: { segment: 'SMB', revenue: '1.0000' }, masked: [], name: null, changedBy: 'a@example.com', changedAt: '2026-01-01T00:00:00Z', channel: 'api', changeRequestId: null, approvedBy: null, restoredFrom: null },
     ] : { rows: [], nextCursor: null }) as never);
     renderDetail();
     const revisions = await screen.findByRole('region', { name: 'Revisions' });
@@ -193,6 +193,118 @@ describe('MemberDetail', () => {
     fireEvent.change(await screen.findByLabelText('Code'), { target: { value: 'N1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create member' }));
     expect(mdmMock).toHaveBeenCalledWith('createMember', expect.objectContaining({ values: expect.objectContaining({ vip: false }) }));
+  });
+  describe('restoring a version', () => {
+    const entry = (version: number, values: Record<string, MemberValue>, x: Partial<HistoryEntry> = {}): HistoryEntry => ({
+      version, status: 'active', values, masked: [], name: 'Name C1', changedBy: 'a@example.com', changedAt: `2026-01-0${version}T00:00:00Z`,
+      channel: 'ui', changeRequestId: null, approvedBy: null, restoredFrom: null, ...x,
+    });
+    // v1 had segment SMB and another revenue (hidden from this caller today); v3 is the current version.
+    const history = [
+      entry(3, { region: 'EMEA', segment: 'Enterprise', founded: '2020-01-02' }, { masked: ['revenue'], restoredFrom: 1, channel: 'rollback' }),
+      entry(2, { region: 'EMEA', segment: 'Mid', founded: '2020-01-02' }, { masked: ['revenue'] }),
+      entry(1, { region: 'EMEA', revenue: '99.0000', segment: 'SMB', founded: '2020-01-02T00:00:00' }),
+    ];
+    const current = (x: Partial<MemberRow> = {}) => {
+      const m = memberFixture('C1', { version: 3, masked: ['revenue'], ...x }, { segment: 'Enterprise', founded: '2020-01-02' });
+      delete m.values.revenue;
+      return m;
+    };
+    function serveHistory(member: MemberRow, answers: Record<string, unknown> = {}) {
+      mdmMock.mockImplementation((async (name: string) => name in answers ? answers[name]
+        : name === 'getMember' ? member : name === 'getMemberHistory' ? history : name === 'getChangeRequest' ? null : { rows: [], nextCursor: null }) as never);
+    }
+    const restoreButtons = () => within(screen.getByRole('region', { name: 'Revisions' })).queryAllByRole('button', { name: 'Restore this version' });
+    const rowOf = (version: number) => within(screen.getByRole('region', { name: 'Revisions' })).getAllByRole('row')
+      .find((r) => within(r).queryAllByRole('cell')[0]?.textContent === String(version))!;
+
+    it('offers Restore on older versions only', async () => {
+      serveHistory(current());
+      const { container } = renderDetail();
+      await screen.findByRole('region', { name: 'Revisions' });
+      await waitFor(() => expect(restoreButtons()).toHaveLength(2));
+      expect(within(rowOf(3)).queryByRole('button', { name: 'Restore this version' })).toBeNull();
+      expect(within(rowOf(1)).getByRole('button', { name: 'Restore this version' })).toBeVisible();
+      expect(await axe(container)).toHaveNoViolations();
+    });
+
+    it('offers no Restore on a retired member, to a reader, or while a change is pending', async () => {
+      serveHistory(current({ status: 'retired' }));
+      const { unmount } = renderDetail();
+      await screen.findByRole('region', { name: 'Revisions' });
+      expect(restoreButtons()).toHaveLength(0);
+      unmount();
+
+      serveHistory(current());
+      const reader = render(<MemberDetail catalog={catalogFixture(false)} modelCode="crm" entityCode="Customer" code="C1" />);
+      await screen.findByRole('region', { name: 'Revisions' });
+      expect(restoreButtons()).toHaveLength(0);
+      reader.unmount();
+
+      serveHistory(current({ pending: { requestId: null, mine: false } }));
+      renderDetail();
+      await screen.findByRole('region', { name: 'Revisions' });
+      expect(restoreButtons()).toHaveLength(0);
+    });
+
+    it('previews what would change, without masked fields', async () => {
+      serveHistory(current());
+      const { container } = renderDetail();
+      await screen.findByRole('region', { name: 'Revisions' });
+      fireEvent.click(within(rowOf(1)).getByRole('button', { name: 'Restore this version' }));
+      const preview = screen.getByRole('group', { name: 'Restore version 1?' });
+      expect(within(preview).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Segment: Enterprise → SMB']);
+      expect(preview).not.toHaveTextContent('Revenue');
+      expect(within(preview).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+      expect(await axe(container)).toHaveNoViolations();
+    });
+
+    it('says when nothing would change and offers no confirm', async () => {
+      mdmMock.mockImplementation((async (name: string) => name === 'getMember' ? current() : name === 'getMemberHistory'
+        ? [history[0], entry(2, { region: 'EMEA', segment: 'Enterprise', founded: '2020-01-02' })] : { rows: [], nextCursor: null }) as never);
+      renderDetail();
+      await screen.findByRole('region', { name: 'Revisions' });
+      fireEvent.click(within(rowOf(2)).getByRole('button', { name: 'Restore this version' }));
+      const preview = screen.getByRole('group', { name: 'Restore version 2?' });
+      expect(preview).toHaveTextContent('Nothing to change');
+      expect(within(preview).queryByRole('button', { name: 'Restore' })).toBeNull();
+    });
+
+    it('restores on confirm with the current version, then reloads history', async () => {
+      const restored = memberFixture('C1', { version: 4, masked: ['revenue'] }, { segment: 'SMB', founded: '2020-01-02' });
+      serveHistory(current(), { rollbackMember: { ok: true, value: { applied: restored } } });
+      renderDetail();
+      await screen.findByRole('region', { name: 'Revisions' });
+      fireEvent.click(within(rowOf(1)).getByRole('button', { name: 'Restore this version' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+      await waitFor(() => expect(mdmMock).toHaveBeenCalledWith('rollbackMember', expect.objectContaining({
+        modelCode: 'crm', entityCode: 'Customer', code: 'C1', toVersion: 1, expectedVersion: 3,
+      })));
+      expect(await screen.findByText('Restored version 1')).toBeInTheDocument();
+      await waitFor(() => expect(mdmMock.mock.calls.filter((c) => c[0] === 'getMemberHistory')).toHaveLength(2));
+      expect(screen.getByLabelText('Segment')).toHaveValue('SMB');
+    });
+
+    it('on an approval entity submits the rollback for approval', async () => {
+      const catalog = catalogFixture();
+      Object.assign(catalog.models[0].entities[1], { editMode: 'approval', canSubmit: true, canWrite: false });
+      serveHistory(current(), { rollbackMember: { ok: true, value: { request: requestFixture('r9', { code: 'C1', channel: 'rollback', restoredFrom: 1 }) } } });
+      render(<MemberDetail catalog={catalog} modelCode="crm" entityCode="Customer" code="C1" />);
+      await screen.findByRole('region', { name: 'Revisions' });
+      fireEvent.click(within(rowOf(1)).getByRole('button', { name: 'Restore this version' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+      expect(await screen.findByText('Submitted for approval')).toBeVisible();
+      expect(screen.getByRole('link', { name: 'Open request' })).toHaveAttribute('href', '#/requests/r/r9');
+      expect(restoreButtons()).toHaveLength(0);
+    });
+
+    it('labels a rollback entry with the version it restored', async () => {
+      serveHistory(current());
+      renderDetail();
+      await screen.findByRole('region', { name: 'Revisions' });
+      expect(rowOf(3)).toHaveTextContent('Rolled back to version 1');
+      expect(rowOf(2)).not.toHaveTextContent('Rolled back');
+    });
   });
   describe('on an approval entity', () => {
     const approvalCatalog = () => {

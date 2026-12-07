@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { AttributeDto, CatalogDto, ChangeRequestDetail, HistoryEntry, MemberRow, MemberStatus, MemberValue } from '@rayfin-app/shared';
 import { mdm } from '@/lib/mdm';
 import {
   Button, changedFields, controlClass, EmptyState, ErrorState, Field, FormErrors, formatDateTime, InlineConfirm, LoadingState, MaskedValue,
   Notice, RevisionTable, StageStrip, StatusBadge, TitleBlock,
 } from '@/ui';
-import { useAction, writableValues } from './form';
+import { show, useAction, writableValues } from './form';
 import { MOVE_LABEL, STATUS_LABEL, TRANSITIONS } from './lifecycle';
 import { formatRoute } from './route';
 import { ValueInput, type RefOption } from './valueInput';
@@ -18,6 +18,10 @@ const defaultOf = (a: AttributeDto): MemberValue => a.dataType === 'bool' ? a.de
 const fromRequest = (d: ChangeRequestDetail): Form => ({ code: d.code, name: d.proposed.name ?? '', values: { ...d.proposed.values } });
 const linkClass = 'font-semibold text-brand-foreground underline-offset-2 hover:underline';
 const CONFLICT = 'Someone else changed this member. Reload to see their version.';
+// Stored and snapshot values can differ in form only: decimals in trailing zeros, dates in a time part (as the server compares).
+const canonical = (a: AttributeDto, v: MemberValue | undefined) =>
+  v === null || v === undefined ? null : a.dataType === 'decimal' ? String(v).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '')
+    : a.dataType === 'date' ? String(v).slice(0, 10) : v;
 
 /**
  * Create (no `code`) or view/edit one member: values, lifecycle moves and history.
@@ -58,6 +62,7 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
   const [reqReloads, setReqReloads] = useState(0);
   // The detail stays mounted between /new and /new/r/<id>: another request than the one just submitted starts clean.
   const [shownRequest, setShownRequest] = useState(request);
+  const [restoring, setRestoring] = useState<number | null>(null); // the version whose restore preview is open
   if (request !== shownRequest) {
     setShownRequest(request);
     if (!request || request !== created) { setCreated(undefined); setSaved(null); setForm(blank()); }
@@ -149,6 +154,7 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
   const others = otherErrors(['code', 'name', ...attrs.map((a) => a.code)]);
   const conflict = others.some((e) => e.code === 'conflict');
   const moves = member && !readOnly && !own ? TRANSITIONS[member.status] : [];
+  const canRestore = !!member && member.status !== 'retired' && !member.pending && (approval ? entity.canSubmit : entity.canWrite);
   const primary = editing ? 'Update request' : approval ? 'Submit for approval' : member ? 'Save' : 'Create member';
 
   function save(ev: FormEvent) {
@@ -212,6 +218,25 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
       onSaved?.(next);
     });
   }
+  function restore(toVersion: number) {
+    if (!member) return;
+    void run(() => mdm('rollbackMember', { modelCode, entityCode, code: member.code, toVersion, expectedVersion: member.version }), (r) => {
+      setRestoring(null);
+      if ('applied' in r) applySaved(r.applied, `Restored version ${toVersion}`);
+      else applyPending(member, r.request.id);
+    });
+  }
+  /** `Field: current → restored` for each visible field the version would change: name first, then attributes in display order. */
+  function restoreChanges(h: HistoryEntry): string[] {
+    if (!member) return [];
+    const hidden = [...h.masked, ...member.masked];
+    return [
+      ...(h.name !== member.name ? [`Name: ${member.name ?? '—'} → ${h.name ?? '—'}`] : []),
+      ...attrs.filter((a) => !hidden.includes(a.code) && Object.hasOwn(h.values, a.code) && canonical(a, h.values[a.code]) !== canonical(a, member.values[a.code]))
+        .map((a) => `${a.name}: ${show(member.values[a.code], a)} → ${show(h.values[a.code], a)}`),
+    ];
+  }
+
   // The returned row is the stored state: show it at once (no flash of stale "unsaved"), then refresh only the revisions.
   function applySaved(m: MemberRow, message: string) {
     setLoad((l) => (l.state === 'ready' ? { ...l, member: m } : l));
@@ -325,9 +350,35 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
           <RevisionTable rows={[...load.history].sort((a, b) => b.version - a.version).map((h) => ({
             version: h.version, status: <StatusBadge status={h.status} />, changedAt: formatDateTime(h.changedAt),
             changedBy: h.changedBy, channel: h.channel, fields: fields.get(h.version) ?? [], masked: h.masked,
+            note: h.restoredFrom ? `Rolled back to version ${h.restoredFrom}` : undefined,
+            action: canRestore && h.version < member.version && restoring !== h.version && (
+              <Button size="sm" variant="ghost" disabled={busy || dirty || restoring !== null} onClick={() => setRestoring(h.version)}>Restore this version</Button>
+            ),
+            detail: canRestore && restoring === h.version && (
+              <RestorePreview version={h.version} changes={restoreChanges(h)} busy={busy} onConfirm={() => restore(h.version)} onCancel={() => setRestoring(null)} />
+            ),
           }))} />
         </section>
       )}
+    </div>
+  );
+}
+
+/** In-place confirmation of a restore, listing what it changes (the house InlineConfirm pattern: focus on Cancel, Escape cancels). */
+function RestorePreview({ version, changes, busy, onConfirm, onCancel }: {
+  version: number; changes: string[]; busy: boolean; onConfirm: () => void; onCancel: () => void;
+}) {
+  const cancel = useRef<HTMLButtonElement>(null);
+  useEffect(() => { cancel.current?.focus(); }, []);
+  const question = `Restore version ${version}?`;
+  return (
+    <div role="group" aria-label={question} className="flex flex-col gap-2" onKeyDown={(e: KeyboardEvent) => { if (e.key === 'Escape') onCancel(); }}>
+      <p className="font-semibold">{question}</p>
+      {changes.length ? <ul className="flex flex-col gap-0.5">{changes.map((c) => <li key={c}>{c}</li>)}</ul> : <p className="text-muted-foreground">Nothing to change</p>}
+      <div className="flex items-center gap-2">
+        {changes.length > 0 && <Button size="sm" busy={busy} onClick={onConfirm}>Restore</Button>}
+        <Button ref={cancel} size="sm" variant="ghost" onClick={onCancel}>Cancel</Button>
+      </div>
     </div>
   );
 }

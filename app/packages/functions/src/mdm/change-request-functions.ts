@@ -12,7 +12,7 @@ import { bindParams, ident, ParamBag, schemaIdent, scopePredicate, type FieldDef
 import { callerEmail, fieldPolicy, inScope, readableIn, requireScope, scopeFor } from './authz.js';
 import { loadEntity, loadRules } from './catalog.js';
 import {
-  addComment, canDecide, canSeeRequest, insertRequest, loadRequest, requestScope, toSummary, updateRequestRow, type Proposal, type RequestRow,
+  addComment, canDecide, canonical, canSeeRequest, insertRequest, loadRequest, requestScope, toSummary, updateRequestRow, type Proposal, type RequestRow,
 } from './change-requests.js';
 import {
   checkCreate, checkUpdate, context, editMember, fail, fe, inTx, insertMember, loadSnapshot, maskMember, ok, readRow, Refusal, scopeOf, statusChange,
@@ -249,14 +249,6 @@ udf.func('decideChangeRequests', async (input: In<'decideChangeRequests'>, ctx: 
   }
   return ok(results);
 }, []);
-
-/** Canonical form for comparing a snapshot value with today's: decimals without trailing zeros, dates without a time part. */
-function canonical(dataType: string, v: unknown): unknown {
-  if (v === null || v === undefined) return null;
-  if (dataType === 'decimal') return String(v).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
-  if (dataType === 'date') return String(v).slice(0, 10);
-  return v;
-}
 
 /**
  * Restores a member's name and attribute values from an older version, as a new change through the normal edit path:

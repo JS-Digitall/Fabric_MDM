@@ -53,6 +53,19 @@ describe('RequestDetail', () => {
       .toEqual(['Field', 'Name', 'Status', 'region', 'Revenue', 'Segment', 'Founded']);
   });
 
+  it('says which version a rollback request restores', async () => {
+    serve([detail({ channel: 'rollback', restoredFrom: 2 })]);
+    render(<RequestDetail catalog={catalogFixture()} id="r1" />);
+    expect(await screen.findByText(/Rollback to version 2/)).toBeVisible();
+  });
+
+  it('names no rollback on an ordinary request', async () => {
+    serve([detail()]);
+    render(<RequestDetail catalog={catalogFixture()} id="r1" />);
+    await screen.findByRole('heading', { name: 'Customer C-1042' });
+    expect(screen.queryByText(/Rollback to version/)).toBeNull();
+  });
+
   it('warns when the request is stale', async () => {
     serve([detail({ stale: true })]);
     render(<RequestDetail catalog={catalogFixture()} id="r1" />);

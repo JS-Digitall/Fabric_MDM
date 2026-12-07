@@ -1,23 +1,15 @@
 import { useEffect, useId, useState, type FormEvent } from 'react';
-import type { AttributeDto, CatalogDto, ChangeRequestDetail, MemberStatus, MemberValue } from '@rayfin-app/shared';
+import type { CatalogDto, ChangeRequestDetail, MemberStatus } from '@rayfin-app/shared';
 import { mdm } from '@/lib/mdm';
 import {
-  Button, controlClass, Dialog, ErrorState, Field, FormErrors, formatDate, formatDecimal, InlineConfirm, LoadingState, Notice, PageHeader, StatusBadge,
+  Button, controlClass, Dialog, ErrorState, Field, FormErrors, InlineConfirm, LoadingState, Notice, PageHeader, StatusBadge,
 } from '@/ui';
-import { useAction } from '../form';
+import { show, useAction } from '../form';
 import { formatRoute } from '../route';
 import { KIND_LABEL, REASON_REQUIRED, STALE_TEXT } from '../lifecycle';
 import { Age, RequestState } from './RequestInbox';
 
 type Load = { state: 'loading' } | { state: 'error'; message: string } | { state: 'ready'; detail: ChangeRequestDetail | null };
-
-function show(v: MemberValue | undefined, attr?: AttributeDto) {
-  if (v === null || v === undefined || v === '') return '—';
-  if (typeof v === 'boolean') return v ? 'Yes' : 'No';
-  if (attr?.dataType === 'decimal') return formatDecimal(String(v));
-  if (attr?.dataType === 'date') return formatDate(String(v));
-  return String(v);
-}
 
 /** One change request: what it changes, its comments, and the actions the viewer may take. */
 export function RequestDetail({ catalog, id, onDecided }: { catalog: CatalogDto; id: string; onDecided?: () => void }) {
@@ -88,7 +80,7 @@ export function RequestDetail({ catalog, id, onDecided }: { catalog: CatalogDto;
     <div className="flex max-w-5xl flex-col gap-4">
       <PageHeader title={`${entity?.name ?? d.entityCode} ${d.code}`}
         meta={<span className="inline-flex flex-wrap items-center gap-x-1.5">
-          {KIND_LABEL[d.kind]} · <RequestState r={d} /> · requested by {d.requestedBy} · <Age iso={d.requestedAt} />
+          {KIND_LABEL[d.kind]}{d.restoredFrom ? ` · Rollback to version ${d.restoredFrom}` : null} · <RequestState r={d} /> · requested by {d.requestedBy} · <Age iso={d.requestedAt} />
           {d.decidedBy && <> · decided by {d.decidedBy}</>}
         </span>}
         actions={<>

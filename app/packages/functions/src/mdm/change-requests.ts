@@ -91,13 +91,22 @@ export async function updateRequestRow(
   let set: string;
   if ('proposal' in change) {
     bindProposal(rq, change.proposal);
+    // An edited rollback no longer matches the version it restored, so it loses that label (the channel stays).
     set = `proposed = @p, baseVersion = @bv, scope1 = @s1, scope2 = @s2, scope3 = @s3,
-      currentScope1 = @c1, currentScope2 = @c2, currentScope3 = @c3, revision = revision + 1`;
+      currentScope1 = @c1, currentScope2 = @c2, currentScope3 = @c3, restoredFrom = NULL, revision = revision + 1`;
   } else {
     rq.input('st', sql.NVarChar(10), change.state).input('by', sql.NVarChar(254), change.decidedBy);
     set = 'state = @st, decidedBy = @by, decidedAt = SYSUTCDATETIME()';
   }
   return (await rq.query<RequestRow>(`UPDATE mdm.ChangeRequest SET ${set}, updatedAt = SYSUTCDATETIME() OUTPUT INSERTED.* WHERE id = @id`)).recordset[0];
+}
+
+/** Canonical form for comparing a snapshot value with today's: decimals without trailing zeros, dates without a time part. */
+export function canonical(dataType: string, v: unknown): unknown {
+  if (v === null || v === undefined) return null;
+  if (dataType === 'decimal') return String(v).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+  if (dataType === 'date') return String(v).slice(0, 10);
+  return v;
 }
 
 export async function addComment(tx: sql.Transaction, id: string, author: string, body: string): Promise<ChangeRequestComment> {

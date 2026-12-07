@@ -185,4 +185,16 @@ describe('approval entity', () => {
     const [h] = await history(approver, 'S1', 'Supplier');
     expect(h).toMatchObject({ version: 3, channel: 'rollback', restoredFrom: 1, changeRequestId: requestId, values: { segment: 'SMB' } });
   });
+
+  test('editing a rollback request clears restoredFrom; the channel stays rollback', async () => {
+    const r = await rollback(requestor, 'S1', 2, 3, 'Supplier'); // v2 had segment Mid; v3 (the approved rollback) has SMB
+    const request = r.ok && 'request' in r.value ? r.value.request : null;
+    expect(request).toMatchObject({ restoredFrom: 2 });
+    const u = await requestor.functions.updateChangeRequest.invoke({ input: { id: request!.id, expectedRevision: 1, values: { segment: 'Other' } } });
+    expect(errorsOf(u)).toEqual([]);
+    expect(u.ok && u.value).toMatchObject({ channel: 'rollback', restoredFrom: null, revision: 2 });
+    expect(errorsOf(await approver.functions.decideChangeRequest.invoke({ input: { id: request!.id, expectedRevision: 2, decision: 'approve' } }))).toEqual([]);
+    const [h] = await history(approver, 'S1', 'Supplier');
+    expect(h).toMatchObject({ version: 4, channel: 'rollback', restoredFrom: null, changeRequestId: request!.id, values: { segment: 'Other' } });
+  });
 });
