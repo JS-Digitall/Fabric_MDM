@@ -354,6 +354,21 @@ describe('read', () => {
     expect(r.total).toBe(r.rows.length);
   });
 
+  test('a decided request shows what it changed, and no live row the viewer cannot read', async () => {
+    const e1 = (await list(requestor, { view: 'mine', pageSize: 200 })).rows.find((r) => r.code === 'E1')!;
+    expect(await approverEmea.functions.getChangeRequest.invoke({ input: { id: e1.id } }))
+      .toMatchObject({ state: 'approved', changedFields: ['segment'], current: { code: 'E1', values: { segment: 'Big' } } });
+    await (await sqlAdmin()).request()
+      .query(`UPDATE [${m}].[Customer] SET region = 'APAC', scope1 = 'APAC', name = 'Secret APAC', version = version + 1 WHERE code = 'E1'`);
+    const d = await approverEmea.functions.getChangeRequest.invoke({ input: { id: e1.id } });
+    expect(d).toMatchObject({ id: e1.id, state: 'approved', current: null, changedFields: ['segment'] });
+    expect(JSON.stringify(d)).not.toContain('Secret APAC');
+  });
+
+  test('an unknown view is refused', async () => {
+    await expect(list(requestor, { view: 'all' as never })).rejects.toThrow(/invalid view/i);
+  });
+
   test('the requester sees their request with canEdit', async () => {
     const { id } = await pendingOf('E5');
     const d = await requestor.functions.getChangeRequest.invoke({ input: { id } });

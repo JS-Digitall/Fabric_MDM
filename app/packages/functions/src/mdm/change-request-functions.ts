@@ -185,13 +185,17 @@ async function apply(tx: sql.Transaction, c: Ctx, row: RequestRow): Promise<numb
     return (await insertMember(tx, c.meta, checked, row.requestedBy, row.channel, id)).version;
   }
   const base = row.baseVersion as number;
+  let checked;
   try {
-    const checked = await checkUpdate(tx, c, row.memberCode, base, {}, row.kind === 'status' ? statusChange(p.status) : editMember(p), false);
-    return (await writeUpdate(tx, c.meta, checked, base, row.requestedBy, row.channel, id)).version;
+    checked = await checkUpdate(tx, c, row.memberCode, base, {}, row.kind === 'status' ? statusChange(p.status) : editMember(p), false);
   } catch (e) {
     if (e instanceof Refusal && e.errors.some((x) => x.code === 'conflict')) throw new Refusal([fe(null, 'conflict', STALE)]);
+    // Live row outside the approve scope: the same answer as any request the caller can't decide.
+    if (e instanceof Error && e.message.startsWith('Forbidden:')) throw forbidden(id);
     throw e;
   }
+  if (!inScope(c.scope, checked.rowScope)) throw forbidden(id);
+  return (await writeUpdate(tx, c.meta, checked, base, row.requestedBy, row.channel, id)).version;
 }
 
 /** One decision in its own transaction. Anything the caller may not decide gets the answer of a missing id. */
@@ -289,6 +293,7 @@ udf.func('listChangeRequests', async (input: In<'listChangeRequests'>, ctx: SqlC
   const db = await getPool(ctx);
   const caller = await loadCaller(db, callerEmail(ctx));
   const bag = new ParamBag();
+  if (input.view !== 'toDecide' && input.view !== 'mine') throw new Error('Invalid view');
   const where = input.view === 'toDecide'
     ? [`[state] = 'pending'`, `[requestedBy] <> ${bag.add(NAME, caller.email)}`, await toDecidePredicate(db, caller, bag)]
     : [`[requestedBy] = ${bag.add(NAME, caller.email)}`];
@@ -323,15 +328,19 @@ udf.func('getChangeRequest', async (input: In<'getChangeRequest'>, ctx: SqlConte
   if (!v) return null;
   const { db, caller, meta, row } = v;
   const p = JSON.parse(row.proposed) as ProposedChange;
-  const raw = row.kind === 'create' ? null : await readRow(() => db.request(), meta, row.memberCode, [{}]);
+  // The live member only within the viewer's read scope: it may have moved away since the request was made.
+  const readScope = scopeFor(caller, meta.modelCode, meta.code, 'read', meta.scopeAttrs) ?? [];
+  const raw = row.kind === 'create' ? null : await readRow(() => db.request(), meta, row.memberCode, readScope);
   const current = raw ? toMember(meta, raw) : null;
+  const pending = row.state === 'pending';
   const proposed = {
     name: p.name !== undefined ? p.name ?? null : current?.name ?? null,
     status: p.status ?? current?.status ?? 'draft',
     values: { ...current?.values, ...p.values },
   };
-  const changedFields = current === null
-    ? [...(p.name ? ['name'] : []), ...Object.keys(p.values ?? {})]
+  // Against the live row only while pending; a decided request shows what it proposed.
+  const changedFields = current === null || !pending
+    ? [...(p.name !== undefined ? ['name'] : []), ...(p.status !== undefined ? ['status'] : []), ...Object.keys(p.values ?? {})]
     : [
       ...(proposed.name !== current.name ? ['name'] : []), ...(proposed.status !== current.status ? ['status'] : []),
       ...meta.attributes.map((a) => a.code).filter((k) => Object.hasOwn(p.values ?? {}, k) && proposed.values[k] !== current.values[k]),
@@ -347,7 +356,6 @@ udf.func('getChangeRequest', async (input: In<'getChangeRequest'>, ctx: SqlConte
   const comments = await db.request().input('id', sql.UniqueIdentifier, String(row.id))
     .query<{ id: string; author: string; createdAt: Date; body: string }>(
       'SELECT id, author, createdAt, body FROM mdm.ChangeRequestComment WHERE changeRequestId = @id ORDER BY createdAt, id');
-  const pending = row.state === 'pending';
   return {
     ...toSummary(row, current?.version ?? null),
     current: current && { ...current, values: keep(current.values), masked },
