@@ -1,16 +1,17 @@
-// Import Functions (phase 4a, B-09): previewImport dry-runs file rows through the normal save checks.
-// Each row runs in its own transaction that is always rolled back, so the preview is exactly as strict as the save.
+// Import Functions (phase 4a, B-09): previewImport dry-runs file rows through the normal save checks; importMembers commits them.
+// Each row runs in its own transaction (always rolled back in the preview), so the preview is exactly as strict as the save.
+import { randomUUID } from 'node:crypto';
 import sql from 'mssql';
 import { UserDataFunctions } from '@microsoft/fabric-user-data-functions';
 import type {
-  AttributeDto, FieldError, ImportChange, ImportPreviewRow, ImportResult, ImportRow, MdmFunctionsSchema, MemberRow, MemberValue, Result,
+  AttributeDto, FieldError, ImportChange, ImportCommitRow, ImportPreviewRow, ImportResult, ImportResultRow, ImportRow, MdmFunctionsSchema, MemberRow, MemberValue, Result,
 } from '@rayfin-app/shared';
 import type { SqlContext } from '../db.js';
 import { readableIn, requireScope, type FieldPolicy } from './authz.js';
 import { toField, type EntityMeta } from './catalog.js';
-import { propose } from './change-request-functions.js';
+import { propose, submitOne } from './change-request-functions.js';
 import {
-  checkCreate, checkUpdate, context, editMember, fail, fe, maskMember, ok, readRow, Refusal, scopeOf, toMember, type Ctx,
+  checkCreate, checkUpdate, context, editMember, fail, fe, inTx, insertMember, maskMember, ok, readRow, Refusal, scopeOf, toMember, writeUpdate, type Ctx,
 } from './member-core.js';
 import { coerce } from './validate.js';
 
@@ -80,6 +81,20 @@ export function blankErrors(row: ImportRow): FieldError[] {
   ].map((f) => fe(f, 'invalid', 'Blank values are not imported'));
 }
 
+type Left = ReturnType<typeof dropEqual>;
+type Proposed = { name?: string; values: Record<string, MemberValue> };
+const isEmpty = (left: Left) => left.name === undefined && !Object.keys(left.values).length;
+const refuse = (errors: FieldError[]) => { if (errors.length) throw new Refusal(errors); };
+
+/** The update steps preview and commit share once the stored row is read: file version, then dropping equal values. */
+function staged(c: Ctx, raw: Record<string, unknown>, row: ImportRow): { stored: MemberRow; left: Left } {
+  const stored = toMember(c.meta, raw);
+  if (row.version !== undefined && row.version !== stored.version) {
+    throw new Refusal([fe(null, 'conflict', `Changed since your export (version ${row.version}, now ${stored.version})`)]);
+  }
+  return { stored, left: dropEqual(c.meta, c.policy, stored, row) };
+}
+
 /** Runs `fn` in a transaction that is always rolled back. */
 export async function dryRun<T>(db: sql.ConnectionPool, fn: (tx: sql.Transaction) => Promise<T>): Promise<T> {
   const tx = new sql.Transaction(db);
@@ -106,7 +121,6 @@ function changesOf(given: { name?: unknown; values: Record<string, unknown> }, f
 export async function checkRow(tx: sql.Transaction, c: Ctx, row: ImportRow): Promise<ImportPreviewRow> {
   const { meta, policy } = c;
   const approval = meta.editMode === 'approval';
-  const refuse = (errors: FieldError[]) => { if (errors.length) throw new Refusal(errors); };
   try {
     refuse(blankErrors(row));
     const raw = await readRow(() => tx.request(), meta, row.code, c.scope);
@@ -122,15 +136,11 @@ export async function checkRow(tx: sql.Transaction, c: Ctx, row: ImportRow): Pro
       }
       return { code: row.code, action: 'create', baseVersion: null, changes: changesOf(given, null, to) };
     }
-    const stored = toMember(meta, raw);
-    if (row.version !== undefined && row.version !== stored.version) {
-      throw new Refusal([fe(null, 'conflict', `Changed since your export (version ${row.version}, now ${stored.version})`)]);
-    }
-    const left = dropEqual(meta, policy, stored, row);
-    if (left.name === undefined && !Object.keys(left.values).length) return { code: row.code, action: 'unchanged', baseVersion: stored.version, changes: [] };
+    const { stored, left } = staged(c, raw, row);
+    if (isEmpty(left)) return { code: row.code, action: 'unchanged', baseVersion: stored.version, changes: [] };
     let to: { name?: string | null; values?: Record<string, unknown> };
     if (approval) {
-      const p = await propose(tx, c, 'update', stored.code, stored.version, left as { name?: string; values: Record<string, MemberValue> });
+      const p = await propose(tx, c, 'update', stored.code, stored.version, left as Proposed);
       refuse(await pendingErrors(tx, meta, stored.code, 'update'));
       to = p.proposed;
     } else {
@@ -145,14 +155,68 @@ export async function checkRow(tx: sql.Transaction, c: Ctx, row: ImportRow): Pro
   }
 }
 
+const forbidden = (c: Ctx, code: string) => new Error(`Forbidden: write on ${c.meta.modelCode}.${c.meta.code}.${code}`);
+
+/**
+ * Commits one row: blank values first, then (updates) the stored row, file version, equal-value drop and the normal checks.
+ * Direct entities write with history channel `import`; approval entities submit a request with channel `import` in `batchId`.
+ * Throws Refusal or `Forbidden:` like the save Functions.
+ */
+async function commitRow(c: Ctx, row: ImportCommitRow, batchId: string): Promise<ImportResultRow> {
+  const { meta, caller } = c;
+  const { code, expectedVersion } = row;
+  refuse(blankErrors(row));
+  const done = (action: 'created' | 'updated' | 'requested'): ImportResultRow => ({ code, ok: true, action });
+  const result = (r: Result<unknown>, action: 'created' | 'updated' | 'requested') => (r.ok ? done(action) : { code, ok: false as const, errors: r.errors });
+  if (meta.editMode === 'approval') {
+    if (expectedVersion === null) return result(await submitOne(c, 'create', code, null, { name: row.name, values: row.values }, 'import', batchId), 'requested');
+    // Unlocked read: submitOne re-reads under lock and checks expectedVersion.
+    const raw = await readRow(() => c.db.request(), meta, code, c.scope);
+    if (!raw) throw forbidden(c, code);
+    const { left } = staged(c, raw, row);
+    if (isEmpty(left)) return done('updated');
+    return result(await submitOne(c, 'update', code, expectedVersion, left as Proposed, 'import', batchId), 'requested');
+  }
+  return result(await inTx(c.db, async (tx) => {
+    if (expectedVersion === null) {
+      await insertMember(tx, meta, await checkCreate(tx, c, row, true), caller.email, 'import', null);
+      return ok(null);
+    }
+    const raw = await readRow(() => tx.request(), meta, code, c.scope, true);
+    if (!raw) throw forbidden(c, code);
+    const { left } = staged(c, raw, row);
+    if (isEmpty(left)) return ok(null);
+    const checked = await checkUpdate(tx, c, code, expectedVersion, left.values, editMember(left), true);
+    await writeUpdate(tx, meta, checked, expectedVersion, caller.email, 'import', null);
+    return ok(null);
+  }), expectedVersion === null ? 'created' : 'updated');
+}
+
+const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** A passed batch id is the caller's own import run in this entity: at least one request, all theirs and here. */
+async function batchOk(c: Ctx, batchId: unknown): Promise<boolean> {
+  if (typeof batchId !== 'string' || !GUID.test(batchId)) return false;
+  const r = await c.db.request().input('b', sql.UniqueIdentifier, batchId).input('me', sql.NVarChar(254), c.caller.email)
+    .input('m', sql.NVarChar(64), c.meta.modelCode).input('e', sql.NVarChar(64), c.meta.code)
+    .query<{ n: number; foreign: number }>(`SELECT COUNT(*) AS n, COUNT(CASE WHEN requestedBy <> @me OR modelCode <> @m OR entityCode <> @e THEN 1 END) AS [foreign]
+            FROM mdm.ChangeRequest WHERE batchId = @b`);
+  return r.recordset[0].n > 0 && r.recordset[0].foreign === 0;
+}
+
 const isRow = (r: unknown): r is ImportRow => r !== null && typeof r === 'object' && typeof (r as ImportRow).code === 'string'
   && (r as ImportRow).values !== null && typeof (r as ImportRow).values === 'object' && !Array.isArray((r as ImportRow).values);
 
+/** The call-level row checks of both Functions, before any row runs: a malformed row fails the whole call. */
+function rowsError(rows: unknown): Result<never> | null {
+  if (!Array.isArray(rows) || rows.length > 500) return fail([fe('rows', 'invalid', 'At most 500 rows per call')]);
+  return rows.every(isRow) ? null : fail([fe('rows', 'invalid', 'Every row needs a code')]);
+}
+
 udf.func('previewImport', async (input: In<'previewImport'>, ctx: SqlContext): Promise<Result<ImportPreviewRow[]>> => {
   const rows = input.rows;
-  if (!Array.isArray(rows) || rows.length > 500) return fail([fe('rows', 'invalid', 'At most 500 rows per call')]);
-  // Checked before any row: a malformed row fails the whole call.
-  if (!rows.every(isRow)) return fail([fe('rows', 'invalid', 'Every row needs a code')]);
+  const bad = rowsError(rows);
+  if (bad) return bad;
   const c = await importContext(ctx, input.modelCode, input.entityCode);
   if ('ok' in c) return c;
   const results: ImportPreviewRow[] = [];
@@ -167,9 +231,34 @@ udf.func('previewImport', async (input: In<'previewImport'>, ctx: SqlContext): P
   return ok(results);
 }, []);
 
-// Task 2 implements the commit; registered now so the contract compiles.
-// The parameter must be named `input` (contract); both are unused until then.
 udf.func('importMembers', async (input: In<'importMembers'>, ctx: SqlContext): Promise<Result<ImportResult>> => {
-  void input; void ctx;
-  return fail([fe(null, 'invalid', 'Not implemented')]);
+  const rows = input.rows;
+  const bad = rowsError(rows);
+  if (bad) return bad;
+  const c = await importContext(ctx, input.modelCode, input.entityCode);
+  if ('ok' in c) return c;
+  const approval = c.meta.editMode === 'approval';
+  if (approval && input.batchId !== undefined && !(await batchOk(c, input.batchId))) return fail([fe('batchId', 'invalid', 'Unknown batch')]);
+  const batchId = input.batchId ?? randomUUID();
+  const results: ImportResultRow[] = [];
+  for (const row of rows) {
+    const code = row.code;
+    try {
+      results.push(await commitRow(c, row, batchId));
+    } catch (e) {
+      if (e instanceof Refusal) {
+        results.push({ code, ok: false, errors: e.errors });
+        continue;
+      }
+      // Missing and out-of-scope rows get the same answer: no existence oracle.
+      if (e instanceof Error && e.message.startsWith('Forbidden:')) {
+        results.push({ code, ok: false, errors: [fe(null, 'invalid', 'You cannot change this member')] });
+        continue;
+      }
+      // Earlier rows are committed, so throwing would hide their results; report this row and go on.
+      console.error(`importMembers ${c.meta.modelCode}.${c.meta.code}.${code}:`, e);
+      results.push({ code, ok: false, errors: [fe(null, 'invalid', 'Could not be saved, try again')] });
+    }
+  }
+  return ok({ batchId: approval ? batchId : null, rows: results });
 }, []);

@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from 'vitest';
-import type { FieldError, ImportPreviewRow, ImportRow, MemberValue, Result } from '@rayfin-app/shared';
+import type { FieldError, ImportCommitRow, ImportPreviewRow, ImportResult, ImportRow, MemberValue, Result } from '@rayfin-app/shared';
 import { signInAs, type TestClient } from './client.js';
 import { grant, uniqueCode } from './db.js';
 import { sqlAdmin } from './sql.js';
@@ -10,6 +10,7 @@ let steward: TestClient;
 let stewardNoTax: TestClient;
 let reader: TestClient;
 let requestor: TestClient;
+let approver: TestClient;
 
 const attr = (x: Record<string, unknown>) => ({
   name: String(x.code), mandatory: false, defaultValue: null, displayWidth: null, description: null, reference: null, ...x,
@@ -23,6 +24,14 @@ async function previewRows(c: TestClient, rows: ImportRow[], entityCode = 'Custo
   if (!r.ok) throw new Error(errorsOf(r).join());
   return r.value;
 }
+const commit = (c: TestClient, rows: ImportCommitRow[], entityCode = 'Customer', batchId?: string) =>
+  c.functions.importMembers.invoke({ input: { modelCode: m, entityCode, rows, batchId } });
+async function commitRows(c: TestClient, rows: ImportCommitRow[], entityCode = 'Customer', batchId?: string): Promise<ImportResult> {
+  const r = await commit(c, rows, entityCode, batchId);
+  if (!r.ok) throw new Error(errorsOf(r).join());
+  return r.value;
+}
+const resultErrors = (r: ImportResult['rows'][number]) => (r.ok ? [] : r.errors.map((e) => `${e.field}:${e.code}`));
 const rowErrors = (r: ImportPreviewRow) => (r.action === 'error' ? r.errors.map((e) => `${e.field}:${e.code}`) : []);
 const member = (code: string, entityCode = 'Customer') => steward.functions.getMember.invoke({ input: key(code, entityCode) });
 async function create(c: TestClient, code: string, values: Record<string, MemberValue>, entityCode = 'Customer') {
@@ -76,6 +85,7 @@ beforeAll(async () => {
   stewardNoTax = await signInAs('steward.notax@example.com');
   reader = await signInAs('reader@example.com');
   requestor = await signInAs('requestor.emea@example.com');
+  approver = await signInAs('approver.emea@example.com');
 
   await create(steward, 'E1', { region: 'EMEA', city: 'X' });
   await edit(steward, 'E1', 1, { city: 'Bonn' });
@@ -84,7 +94,7 @@ beforeAll(async () => {
   await create(steward, 'E4', { region: 'EMEA', taxId: 'T4' });
   await edit(admin, 'E4', 1, { rating: 'GOLD' });
   await create(admin, 'A1', { region: 'APAC' });
-  for (const code of ['S1', 'S2']) await create(admin, code, { region: 'EMEA', city: 'Lyon' }, 'Supplier');
+  for (const code of ['S1', 'S2', 'S3', 'S4', 'S5']) await create(admin, code, { region: 'EMEA', city: 'Lyon' }, 'Supplier');
   expect((await admin.functions.setEditMode.invoke({ input: { modelCode: m, entityCode: 'Supplier', editMode: 'approval' } })).ok).toBe(true);
 });
 
@@ -196,6 +206,112 @@ describe('approval entity', () => {
     const [row] = await previewRows(requestor, [{ code: 'S9', values: { region: 'EMEA' } }], 'Supplier');
     expect(rowErrors(row)).toEqual(['code:duplicate']);
     expect(row.action === 'error' && row.errors[0].message).toContain('already requested');
+  });
+});
+
+describe('importMembers, direct entity', () => {
+  test('mixed: an update and a create land with channel import; the bad row is reported', async () => {
+    const e2 = (await member('E2'))!;
+    const r = await commitRows(steward, [
+      { code: 'E2', expectedVersion: e2.version, values: { city: 'Hamburg' } },
+      { code: 'NEW4', name: 'New four', expectedVersion: null, values: { region: 'EMEA', city: 'Bonn' } },
+      { code: 'BAD2', expectedVersion: null, values: { region: 'EMEA', limit: 'abc' } },
+    ]);
+    expect(r.batchId).toBeNull();
+    expect(r.rows.slice(0, 2)).toEqual([{ code: 'E2', ok: true, action: 'updated' }, { code: 'NEW4', ok: true, action: 'created' }]);
+    expect(resultErrors(r.rows[2])).toEqual(['limit:type']);
+    expect((await member('E2'))!).toMatchObject({ version: e2.version + 1, values: { city: 'Hamburg' } });
+    expect((await member('NEW4'))!).toMatchObject({ name: 'New four', values: { city: 'Bonn' } });
+    expect(await member('BAD2')).toBeNull();
+    for (const code of ['E2', 'NEW4']) {
+      const [last] = await steward.functions.getMemberHistory.invoke({ input: key(code) });
+      expect(last.channel).toBe('import');
+    }
+  });
+
+  test('an edit after the preview is a conflict and is kept', async () => {
+    const [row] = await previewRows(steward, [{ code: 'E1', values: { city: 'Essen' } }]);
+    const v = row.action === 'update' ? row.baseVersion! : -1;
+    await edit(steward, 'E1', v, { city: 'Mainz' });
+    const r = await commitRows(steward, [{ code: 'E1', expectedVersion: v, values: { city: 'Essen' } }]);
+    expect(r.rows.map(resultErrors)).toEqual([['null:conflict']]);
+    expect((await member('E1'))!.values.city).toBe('Mainz');
+  });
+
+  test('a create raced by another create is a duplicate', async () => {
+    const [row] = await previewRows(steward, [{ code: 'NEW5', values: { region: 'EMEA' } }]);
+    expect(row.action).toBe('create');
+    await create(steward, 'NEW5', { region: 'EMEA' });
+    const r = await commitRows(steward, [{ code: 'NEW5', expectedVersion: null, values: { region: 'EMEA', city: 'Ulm' } }]);
+    expect(r.rows.map(resultErrors)).toEqual([['code:duplicate']]);
+  });
+
+  test('an unchanged row sent anyway is ok and writes nothing; read-only equal columns pass', async () => {
+    const e4 = (await member('E4'))!;
+    const r = await commitRows(steward, [{ code: 'E4', version: e4.version, expectedVersion: e4.version, values: { rating: 'GOLD', taxId: 'T4' } }]);
+    expect(r.rows).toEqual([{ code: 'E4', ok: true, action: 'updated' }]);
+    expect((await member('E4'))!.version).toBe(e4.version);
+  });
+
+  test('blank values, file version and validation as in the preview', async () => {
+    const e2 = (await member('E2'))!;
+    const r = await commitRows(steward, [
+      { code: 'E2', expectedVersion: e2.version, values: { city: '' } },
+      { code: 'E2', version: 1, expectedVersion: e2.version, values: { city: 'Kiel' } },
+      { code: 'A1', expectedVersion: 1, values: { city: 'Kiel' } },
+    ]);
+    expect(r.rows.map(resultErrors)).toEqual([['city:invalid'], ['null:conflict'], ['null:invalid']]);
+    expect(!r.rows[2].ok && r.rows[2].errors[0].message).toBe('You cannot change this member');
+    expect((await member('E2'))!.version).toBe(e2.version);
+    const capped = await commit(steward, Array.from({ length: 501 }, (_, i) => ({ code: `N${i}`, expectedVersion: null, values: {} })));
+    expect(!capped.ok && capped.errors[0].message).toBe('At most 500 rows per call');
+    const malformed = await commit(steward, [{ code: 1 } as never]);
+    expect(!malformed.ok && malformed.errors[0].message).toBe('Every row needs a code');
+    await expect(commit(reader, [{ code: 'E1', expectedVersion: 1, values: { city: 'Köln' } }])).rejects.toThrow(/Forbidden/);
+  });
+});
+
+describe('importMembers, approval entity', () => {
+  const requests = async (batchId: string) => (await (await sqlAdmin()).request().input('b', batchId)
+    .query<{ memberCode: string; channel: string; state: string }>('SELECT memberCode, channel, state FROM mdm.ChangeRequest WHERE batchId = @b ORDER BY memberCode')).recordset;
+
+  test('two calls share one batch of import requests; members are unchanged until approved', async () => {
+    const first = await commitRows(requestor, [
+      { code: 'S3', expectedVersion: 1, values: { city: 'Paris', region: 'EMEA' } },
+      { code: 'S30', expectedVersion: null, values: { region: 'EMEA', city: 'Nice' } },
+    ], 'Supplier');
+    expect(first.rows).toEqual([{ code: 'S3', ok: true, action: 'requested' }, { code: 'S30', ok: true, action: 'requested' }]);
+    const batchId = first.batchId!;
+    expect(batchId).toMatch(/^[0-9a-f-]{36}$/i);
+    const second = await commitRows(requestor, [
+      { code: 'S4', expectedVersion: 1, values: { city: 'Lille' } },
+      { code: 'S31', expectedVersion: null, values: { region: 'EMEA' } },
+    ], 'Supplier', batchId);
+    expect(second.batchId).toBe(batchId);
+    expect(second.rows.every((r) => r.ok)).toBe(true);
+    expect(await requests(batchId)).toEqual(['S3', 'S30', 'S31', 'S4'].map((memberCode) => ({ memberCode, channel: 'import', state: 'pending' })));
+    expect((await member('S3', 'Supplier'))!).toMatchObject({ version: 1, values: { city: 'Lyon' } });
+    expect(await member('S30', 'Supplier')).toBeNull();
+
+    const p = await approver.functions.listChangeRequests.invoke({ input: { modelCode: m, view: 'toDecide', batchId } });
+    const s3 = p.rows.find((r) => r.code === 'S3')!;
+    const d = await approver.functions.decideChangeRequest.invoke({ input: { id: s3.id, expectedRevision: s3.revision, decision: 'approve' } });
+    expect(errorsOf(d)).toEqual([]);
+    const [last] = await steward.functions.getMemberHistory.invoke({ input: key('S3', 'Supplier') });
+    expect(last).toMatchObject({ version: 2, channel: 'import', values: { city: 'Paris' } });
+  });
+
+  test('a batchId that is not the caller\'s in this entity is refused and nothing is inserted', async () => {
+    const g = await admin.functions.submitChangeRequests.invoke({ input: { modelCode: m, entityCode: 'Supplier', rows: [{ code: 'S5', expectedVersion: 1, values: { city: 'Metz' } }] } });
+    const foreign = g.ok && g.value[0].ok ? g.value[0].request.batchId! : '';
+    expect(foreign).toBeTruthy();
+    const before = await requestCount();
+    for (const batchId of [foreign, '00000000-0000-0000-0000-000000000000', 'nope']) {
+      const r = await commit(requestor, [{ code: 'S32', expectedVersion: null, values: { region: 'EMEA' } }], 'Supplier', batchId);
+      expect(errorsOf(r)).toEqual(['batchId:invalid']);
+      expect(!r.ok && r.errors[0].message).toBe('Unknown batch');
+    }
+    expect(await requestCount()).toBe(before);
   });
 });
 
