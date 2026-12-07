@@ -8,7 +8,7 @@ export const MIGRATIONS: Migration[] = [
   {
     version: 1,
     batches: [
-      `CREATE SCHEMA mdm`,
+      `CREATE SCHEMA mdm AUTHORIZATION dbo`,
       `CREATE TABLE mdm.SchemaVersion (
          version int NOT NULL PRIMARY KEY,
          appliedAt datetime2(3) NOT NULL DEFAULT SYSUTCDATETIME())`,
