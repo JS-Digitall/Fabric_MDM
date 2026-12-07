@@ -316,3 +316,44 @@ Behaviour (spec "UI" section): rail item "Security" shown when any `canAdmin` is
 - [ ] **Step 2:** Run the app (`run` skill / `docs/dev-setup.md`), sign in as a global admin, a model admin and a reader; check: grant with scope, field rule hides a column for the reader, masked cell in grid and detail, My access, change log entries. Screenshot each for the PR.
 - [ ] **Step 3:** Add a "Deployed grants (phase 5)" note to `docs/dev-setup.md`: run `migrate --app-user <app identity name>` as the owner.
 - [ ] **Step 4: Commit** `docs: phase 2 shipped`
+
+---
+
+## Follow-ups (deferred review findings, triaged "can wait" by the final review)
+
+- T2: readEverywhere compares group counts — conservative (same group with differing roles → not filterable); safe, UI may under-offer filters.
+- T2: authz.test attr fixture cast `as never` — use Partial<AttributeDto>.
+- T1: app-grants CONTROL filter covers every non-mdm user schema — restrict to schemas named in mdm.Model (phase 5 relevance).
+- T1: per-table grants need applyAppGrants rerun for new mdm tables (covered by setup + db:migrate).
+- T1: APP_USER parsing assumes SQL auth (tests only).
+- T3: history drops values of deleted attributes (behaviour change beyond brief, harmless).
+- T3: loadRules adds one query per member call; no cache.
+- T3: create `required` message uses bestAccess (row scope unknown) — wording only.
+- T4: owners >1000 chars reports "At most 20 owners" — needs own message.
+- T4: getCatalog loadRules per entity (N+1, concurrent) — one grouped query later.
+- T4: addAttribute created-sensitive writes no fieldAccess log entry (auditor may want it).
+- T4: updateAttribute TOCTOU (meta read before tx) — lock row in tx.
+- T4: setOwners entityCode undefined → "does not exist" instead of validation error.
+- T4: Assignment.id optional → `a.id!`.
+- T5: missing tests — update narrowing model→entity and m→n; entity admin granting on its model; sensitive-attribute override.
+- T5: deadlock victim surfaces as raw SQL error; inTx rollback on aborted tx may mask it.
+- T5: cross-model move logged under new model only.
+- T5: entity admins can't read any log (UI must handle).
+- T5: lockRow existence oracle (invalid vs Forbidden), GUID ids.
+- T5: last-admin test deletes shared global admin rows — add comment re fileParallelism:false.
+- T5: scopes accepted on global grants (unruled extension; harmless).
+- T6: popover doesn't follow trigger on scroll/resize or clamp at viewport edges.
+- T6: jsdom stubs on HTMLDialogElement.prototype not restored (harmless, file isolation).
+- T6: Popover finds trigger via document.querySelector instead of a ref.
+- T7: revision table lists never-readable masked fields on every version row (noise).
+- T7: disabled Sensitive checkbox on scope attr gives no reason.
+- T7: ROLE_LABEL map local in MyAccess.
+- T7: create form shows access 'none' fields as blank read-only inputs — could hide.
+- T8: field access cells snap back until reload (no pending state) — likely noticed on slow Functions.
+- T8: setErrors([]) on each save can clear another cell's error; messages don't name the cell.
+- T8: edit dialog for model-wide/global grant silently keeps scopes — show read-only.
+- T8: change log "Load more" failure replaces loaded entries.
+- T8: owners textarea not re-synced to normalized server value.
+- T8: treeLink/treeLabel duplicate AppShell rail classes.
+- Fix wave: plain `db:migrate` without the admin connection fails on permissions instead of a clear message.
+- Fix wave: CatalogDesigner shows "—" as default to an administrator whose own field override is `none`.
