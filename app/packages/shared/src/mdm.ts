@@ -244,4 +244,9 @@ export type MdmFunctionsSchema = {
   /** Dry run of up to 500 import rows through the normal save checks; nothing is written. */
   previewImport: { input: { input: EntityRef & { rows: ImportRow[] } }; output: Result<ImportPreviewRow[]> };
   importMembers: { input: { input: EntityRef & { rows: ImportCommitRow[]; batchId?: string } }; output: Result<ImportResult> };
+  /** Administrators; creates when `id` is absent, else replaces the rule. At most 10 rules per entity. */
+  saveDuplicateRule: { input: { input: EntityRef & { id?: string; name: string; fields: DuplicateRuleField[] } }; output: Result<DuplicateRuleDto> };
+  deleteDuplicateRule: { input: { input: EntityRef & { id: string } }; output: Result<null> };
+  /** Possible duplicates of a new or edited member among those the caller can read (best 20). `code`: the member itself, excluded. */
+  findDuplicates: { input: { input: EntityRef & { code?: string; name?: string | null; values: Record<string, MemberValue> } }; output: DuplicateResult };
 } & ChangeRequestFunctionsSchema;

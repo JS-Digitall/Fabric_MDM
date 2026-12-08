@@ -48,7 +48,11 @@ export function valueKey(type: DataType, method: MatchMethod, v: unknown): strin
   if (type === 'text' && method !== 'exact') return normalize(s) || null;
   switch (type) {
     case 'decimal': return decimalKey(s);
-    case 'date': return s.endsWith('T00:00:00.000Z') ? s.slice(0, 10) : s;
+    case 'date': {
+      const t = Date.parse(s);
+      const iso = Number.isNaN(t) ? s : new Date(t).toISOString();
+      return iso.endsWith('T00:00:00.000Z') ? iso.slice(0, 10) : iso;
+    }
     default: return s.toLowerCase(); // the DB collation ignores case, so "exact" does too
   }
 }
