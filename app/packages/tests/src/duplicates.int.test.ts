@@ -168,3 +168,21 @@ describe('duplicate rule Functions', () => {
     expect((await find(admin, 'Hooli')).matches).toEqual([]);
   });
 });
+
+describe('import preview duplicates', () => {
+  test('import preview flags rows that match existing members', async () => {
+    await setRules(['Same name', [{ field: 'name', method: 'normalized' }]]);
+    const r = await admin.functions.previewImport.invoke({ input: { modelCode: m, entityCode: 'Customer', rows: [
+      { code: 'N1', name: 'ACME trading GmbH.', values: { region: 'R1' } },
+      { code: 'N2', name: 'Other', values: { region: 'R1' } },
+      { code: 'C1', values: { city: 'Munich' } },
+    ] } });
+    if (!r.ok) throw new Error(errorsOf(r).join());
+    const [n1, n2, c1] = r.value;
+    expect(n1).toMatchObject({ code: 'N1', action: 'create', duplicates: ['C1'] });
+    expect(n2.action).toBe('create');
+    expect(n2).not.toHaveProperty('duplicates');
+    expect(c1.action).toBe('update');
+    expect(c1).not.toHaveProperty('duplicates');
+  });
+});

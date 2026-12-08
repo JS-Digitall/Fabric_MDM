@@ -174,7 +174,7 @@ export interface ImportRow { code: string; name?: string; version?: number; valu
 /** `field` is `'name'` or an attribute code; `from` is null for creates and for values the caller can't read. */
 export interface ImportChange { field: string; from: MemberValue; to: MemberValue }
 export type ImportPreviewRow =
-  | { code: string; action: 'create' | 'update' | 'unchanged'; baseVersion: number | null; changes: ImportChange[] }
+  | { code: string; action: 'create' | 'update' | 'unchanged'; baseVersion: number | null; changes: ImportChange[]; duplicates?: string[] }
   | { code: string; action: 'error'; errors: FieldError[] };
 /** `expectedVersion` null means create. */
 export type ImportCommitRow = ImportRow & { expectedVersion: number | null };

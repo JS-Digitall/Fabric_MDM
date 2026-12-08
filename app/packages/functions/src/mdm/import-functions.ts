@@ -13,12 +13,15 @@ import { propose, submitOne } from './change-request-functions.js';
 import {
   checkCreate, checkUpdate, context, editMember, fail, fe, inTx, insertMember, maskMember, ok, readRow, Refusal, scopeOf, toMember, writeUpdate, type Ctx,
 } from './member-core.js';
-import { decimalKey } from './duplicates.js';
+import { decimalKey, matchDuplicates, type Candidate } from './duplicates.js';
+import { keyTypes, loadPool, visibleRules } from './duplicate-functions.js';
 import { coerce } from './validate.js';
 
 type In<K extends keyof MdmFunctionsSchema> = MdmFunctionsSchema[K]['input']['input'];
 
 const udf = new UserDataFunctions();
+/** Possible duplicates named per preview row. */
+const MAX_FLAGGED = 5;
 
 /** Direct entities need `write`, approval entities `submit`; read is checked first so no access means Forbidden. */
 export async function importContext(ctx: SqlContext, modelCode: string, entityCode: string): Promise<Ctx | Result<never>> {
@@ -113,6 +116,11 @@ function changesOf(given: { name?: unknown; values: Record<string, unknown> }, f
  * equal values, then checkUpdate/checkCreate (direct) or propose plus the open-request check (approval).
  */
 export async function checkRow(tx: sql.Transaction, c: Ctx, row: ImportRow): Promise<ImportPreviewRow> {
+  return (await classify(tx, c, row)).row;
+}
+
+/** checkRow plus, for create/update rows, the member as it would be after the save (for the duplicate check). */
+async function classify(tx: sql.Transaction, c: Ctx, row: ImportRow): Promise<{ row: ImportPreviewRow; candidate?: Candidate }> {
   const { meta, policy } = c;
   const approval = meta.editMode === 'approval';
   try {
@@ -128,10 +136,13 @@ export async function checkRow(tx: sql.Transaction, c: Ctx, row: ImportRow): Pro
       } else {
         to = await checkCreate(tx, c, row, true);
       }
-      return { code: row.code, action: 'create', baseVersion: null, changes: changesOf(given, null, to) };
+      return {
+        row: { code: row.code, action: 'create', baseVersion: null, changes: changesOf(given, null, to) },
+        candidate: { code: row.code, name: to.name ?? null, values: (to.values ?? {}) as Record<string, MemberValue> },
+      };
     }
     const { stored, left } = staged(c, raw, row);
-    if (isEmpty(left)) return { code: row.code, action: 'unchanged', baseVersion: stored.version, changes: [] };
+    if (isEmpty(left)) return { row: { code: row.code, action: 'unchanged', baseVersion: stored.version, changes: [] } };
     let to: { name?: string | null; values?: Record<string, unknown> };
     if (approval) {
       const p = await propose(tx, c, 'update', stored.code, stored.version, left as Proposed);
@@ -140,11 +151,18 @@ export async function checkRow(tx: sql.Transaction, c: Ctx, row: ImportRow): Pro
     } else {
       to = (await checkUpdate(tx, c, stored.code, stored.version, left.values, editMember(left), true)).next;
     }
-    return { code: row.code, action: 'update', baseVersion: stored.version, changes: changesOf(left, maskMember(meta, policy, stored), to) };
+    return {
+      row: { code: row.code, action: 'update', baseVersion: stored.version, changes: changesOf(left, maskMember(meta, policy, stored), to) },
+      candidate: {
+        code: stored.code,
+        name: to.name !== undefined ? to.name : stored.name,
+        values: { ...stored.values, ...(to.values ?? {}) } as Record<string, MemberValue>,
+      },
+    };
   } catch (e) {
-    if (e instanceof Refusal) return { code: row.code, action: 'error', errors: e.errors };
+    if (e instanceof Refusal) return { row: { code: row.code, action: 'error', errors: e.errors } };
     // Missing and out-of-scope rows get the same answer: no existence oracle.
-    if (e instanceof Error && e.message.startsWith('Forbidden:')) return { code: row.code, action: 'error', errors: [fe(null, 'invalid', 'You cannot change this member')] };
+    if (e instanceof Error && e.message.startsWith('Forbidden:')) return { row: { code: row.code, action: 'error', errors: [fe(null, 'invalid', 'You cannot change this member')] } };
     throw e;
   }
 }
@@ -214,16 +232,37 @@ udf.func('previewImport', async (input: In<'previewImport'>, ctx: SqlContext): P
   const c = await importContext(ctx, input.modelCode, input.entityCode);
   if ('ok' in c) return c;
   const results: ImportPreviewRow[] = [];
+  const candidates = new Map<ImportPreviewRow, Candidate>();
   for (const row of rows) {
     try {
-      results.push(await dryRun(c.db, (tx) => checkRow(tx, c, row)));
+      const r = await dryRun(c.db, (tx) => classify(tx, c, row));
+      results.push(r.row);
+      if (r.candidate) candidates.set(r.row, r.candidate);
     } catch (e) {
       console.error(`previewImport ${c.meta.modelCode}.${c.meta.code}.${row.code}:`, e);
       results.push({ code: row.code, action: 'error', errors: [fe(null, 'invalid', 'Could not be checked, try again')] });
     }
   }
+  await flagDuplicates(c, candidates);
   return ok(results);
 }, []);
+
+/** Marks create/update rows with up to MAX_FLAGGED codes of possible duplicates; one pool read for the whole file. */
+async function flagDuplicates(c: Ctx, candidates: Map<ImportPreviewRow, Candidate>): Promise<void> {
+  const rules = visibleRules(c);
+  if (!rules.length || !candidates.size) return;
+  try {
+    const pool = (await loadPool(c, rules, null)).rows;
+    const types = keyTypes(c.meta);
+    for (const [row, candidate] of candidates) {
+      const found = matchDuplicates(rules, types, candidate, pool);
+      if (found.length && row.action !== 'error') row.duplicates = found.slice(0, MAX_FLAGGED).map((x) => x.code);
+    }
+  } catch (e) {
+    // Flags are advice: the preview stands without them.
+    console.error(`previewImport duplicates ${c.meta.modelCode}.${c.meta.code}:`, e);
+  }
+}
 
 udf.func('importMembers', async (input: In<'importMembers'>, ctx: SqlContext): Promise<Result<ImportResult>> => {
   const rows = input.rows;
