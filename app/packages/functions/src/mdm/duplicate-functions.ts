@@ -20,6 +20,8 @@ export const MAX_MATCHES = 20;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NAME_FIELD = SYSTEM_FIELDS.find((f) => f.code === 'name')!;
 const CODE_FIELD = SYSTEM_FIELDS.find((f) => f.code === 'code')!;
+// Space, tab, LF, CR and no-break space.
+const WS = `NCHAR(32) + NCHAR(9) + NCHAR(10) + NCHAR(13) + NCHAR(160)`;
 const unknownRule = () => fail<never>([fe(null, 'invalid', 'Unknown rule')]);
 const sameId = (a: string, b: unknown) => a.toLowerCase() === String(b).toLowerCase();
 
@@ -60,9 +62,9 @@ export async function loadPool(c: Ctx, rules: DuplicateRuleDto[], prefilter: Can
     const anyRule = rules.map((r) => r.fields.filter((f) => f.method === 'exact').map((f) => {
       const def = defs.get(f.field)!;
       const v = f.field === 'name' ? prefilter.name : prefilter.values[f.field];
-      // Text compares trimmed; the DB collation ignores case like valueKey does.
+      // Text compares trimmed of the same whitespace JS trim() drops most often; the DB collation ignores case like valueKey does.
       return def.type === 'text'
-        ? `LTRIM(RTRIM(${ident(f.field)})) = ${bag.add({ ...def, length: null }, String(v).trim())}`
+        ? `TRIM(${WS} FROM ${ident(f.field)}) = ${bag.add({ ...def, length: null }, String(v).trim())}`
         : `${ident(f.field)} = ${bag.add(def, v)}`;
     }).join(' AND '));
     where.push(`((${anyRule.join(') OR (')}))`);

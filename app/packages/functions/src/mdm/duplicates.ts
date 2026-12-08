@@ -17,14 +17,35 @@ export function normalize(s: string): string {
   return s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
 
-function levenshtein(a: string, b: string): number {
-  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+// Reused rows of the distance table (the matcher is synchronous).
+let rowA = new Int32Array(64);
+let rowB = new Int32Array(64);
+
+/** Edit distance, or `max + 1` as soon as it must exceed `max` (only cells within `max` of the diagonal are computed). */
+function levenshtein(a: string, b: string, max = Infinity): number {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  if (!Number.isFinite(max)) max = Math.max(a.length, b.length);
+  const big = max + 1;
+  if (rowA.length <= b.length) { rowA = new Int32Array(b.length + 1); rowB = new Int32Array(b.length + 1); }
+  let prev = rowA;
+  let cur = rowB;
+  for (let j = 0; j <= b.length; j++) prev[j] = j <= max ? j : big;
   for (let i = 1; i <= a.length; i++) {
-    const cur = [i];
-    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-    prev = cur;
+    const lo = Math.max(1, i - max);
+    const hi = Math.min(b.length, i + max);
+    if (lo > 1) cur[lo - 1] = big;
+    if (hi < b.length) cur[hi + 1] = big;
+    cur[0] = i <= max ? i : big;
+    let best = cur[0];
+    for (let j = lo; j <= hi; j++) {
+      const v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a.charCodeAt(i - 1) === b.charCodeAt(j - 1) ? 0 : 1));
+      cur[j] = v > big ? big : v;
+      if (v < best) best = v;
+    }
+    if (best > max) return big;
+    [prev, cur] = [cur, prev];
   }
-  return prev[b.length];
+  return Math.min(prev[b.length], big);
 }
 
 /** 1 − edit distance / longer length. */
@@ -64,8 +85,24 @@ function fieldScore(f: DuplicateRuleDto['fields'][number], a: string, b: string)
   if (f.method !== 'fuzzy') return a === b ? 1 : null;
   if (a === b) return 1;
   if (a.length > MAX_FUZZY_LENGTH || b.length > MAX_FUZZY_LENGTH) return null;
-  const s = similarity(a, b);
-  return s >= (f.threshold ?? DEFAULT_THRESHOLD) ? s : null;
+  const threshold = f.threshold ?? DEFAULT_THRESHOLD;
+  const n = Math.max(a.length, b.length);
+  // The most edits that can still reach the threshold; the small epsilon keeps 0.85 × 20 from rounding down.
+  const max = Math.floor((1 - threshold) * n + 1e-9);
+  const d = levenshtein(a, b, max);
+  if (d > max) return null;
+  const s = 1 - d / n;
+  return s >= threshold ? s : null;
+}
+
+// Pool rows are keyed once per field and method, however many candidates the import preview matches against them.
+const poolKeys = new WeakMap<PoolRow, Map<string, string | null>>();
+function poolKey(row: PoolRow, type: DataType, f: DuplicateRuleDto['fields'][number]): string | null {
+  let keys = poolKeys.get(row);
+  if (!keys) poolKeys.set(row, (keys = new Map()));
+  const id = `${f.field}\u0000${f.method}`;
+  if (!keys.has(id)) keys.set(id, valueKey(type, f.method, fieldValue(row, f.field)));
+  return keys.get(id)!;
 }
 
 /**
@@ -86,7 +123,7 @@ export function matchDuplicates(rules: DuplicateRuleDto[], types: Record<string,
       let ruleScore = 1;
       for (let i = 0; i < r.fields.length && ruleScore > 0; i++) {
         const f = r.fields[i];
-        const k = valueKey(types[f.field] ?? 'text', f.method, fieldValue(row, f.field));
+        const k = poolKey(row, types[f.field] ?? 'text', f);
         const s = k === null ? null : fieldScore(f, keys[i]!, k);
         ruleScore = s === null ? 0 : Math.min(ruleScore, s);
       }

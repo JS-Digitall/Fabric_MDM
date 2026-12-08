@@ -167,6 +167,17 @@ describe('duplicate rule Functions', () => {
     expect((await find(admin, 'Hooli', { city: '  ' })).matches).toEqual([]);
     expect((await find(admin, 'Hooli')).matches).toEqual([]);
   });
+
+  test('stored value with a non-breaking space still matches exact', async () => {
+    await setRules(['City', [{ field: 'city', method: 'exact' }]]);
+    const db = await sqlAdmin();
+    await db.request().query(`UPDATE [${m}].[Customer] SET city = N'Austin' + NCHAR(160) WHERE code = 'C3'`);
+    try {
+      expect(codes((await find(admin, null, { city: 'austin' })).matches)).toEqual(['C3']);
+    } finally {
+      await db.request().query(`UPDATE [${m}].[Customer] SET city = N'Austin' WHERE code = 'C3'`);
+    }
+  });
 });
 
 describe('import preview duplicates', () => {
@@ -184,5 +195,17 @@ describe('import preview duplicates', () => {
     expect(n2).not.toHaveProperty('duplicates');
     expect(c1.action).toBe('update');
     expect(c1).not.toHaveProperty('duplicates');
+  });
+
+  test('import preview checks the read scope, not only the write scope', async () => {
+    await setRules(['Same name', [{ field: 'name', method: 'normalized' }]]);
+    await grant('wide@example.com', 'readonly', { model: m });
+    await grant('wide@example.com', 'steward', { model: m, scope1: 'R1' });
+    const wide = await signInAs('wide@example.com');
+    const r = await wide.functions.previewImport.invoke({ input: { modelCode: m, entityCode: 'Customer', rows: [
+      { code: 'N3', name: 'INITECH', values: { region: 'R1' } },
+    ] } });
+    if (!r.ok) throw new Error(errorsOf(r).join());
+    expect(r.value[0]).toMatchObject({ code: 'N3', action: 'create', duplicates: ['C3'] });
   });
 });

@@ -110,3 +110,24 @@ describe('ruleErrors', () => {
     expect(errs({ name: 'R', fields: [{ field: 'name', method: 'bogus' }] })).toEqual(['fields.0:Unknown method']);
   });
 });
+
+describe('matchDuplicates performance', () => {
+  test('one fuzzy rule: 20 candidates against 50,000 members within 3 s', () => {
+    const rules: DuplicateRuleDto[] = [{ id: 'r', name: 'Similar', fields: [{ field: 'name', method: 'fuzzy', threshold: 0.85 }] }];
+    const word = (i: number) => `Company ${(i * 7919).toString(36)} Holding ${(i * 104729).toString(36)} GmbH`;
+    const pool: PoolRow[] = Array.from({ length: 50_000 }, (_, i) => ({ code: `M${i}`, name: word(i), status: 'active', values: {} }));
+    const start = performance.now();
+    for (let i = 0; i < 20; i++) matchDuplicates(rules, { name: 'text' }, { name: word(i * 2_500), values: {} }, pool);
+    expect(performance.now() - start).toBeLessThan(3_000);
+  });
+});
+
+describe('fuzzy threshold boundary', () => {
+  test('3 edits in 20 characters is exactly 85% and matches at 0.85, not at 0.86', () => {
+    const pool: PoolRow[] = [{ code: 'A', name: 'abcdefghijklmnopqrst', status: 'active', values: {} }];
+    const rule = (threshold: number): DuplicateRuleDto[] => [{ id: 'r', name: 'S', fields: [{ field: 'name', method: 'fuzzy', threshold }] }];
+    const candidate = { name: 'abcdefghijklmnopqXYZ', values: {} };
+    expect(matchDuplicates(rule(0.85), { name: 'text' }, candidate, pool).map((x) => x.score)).toEqual([0.85]);
+    expect(matchDuplicates(rule(0.86), { name: 'text' }, candidate, pool)).toEqual([]);
+  });
+});

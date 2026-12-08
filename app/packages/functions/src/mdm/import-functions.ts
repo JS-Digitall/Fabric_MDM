@@ -22,12 +22,17 @@ type In<K extends keyof MdmFunctionsSchema> = MdmFunctionsSchema[K]['input']['in
 const udf = new UserDataFunctions();
 /** Possible duplicates named per preview row. */
 const MAX_FLAGGED = 5;
+/** Time the import preview spends on duplicate flags per call. */
+const FLAG_BUDGET_MS = 60_000;
 
-/** Direct entities need `write`, approval entities `submit`; read is checked first so no access means Forbidden. */
-export async function importContext(ctx: SqlContext, modelCode: string, entityCode: string): Promise<Ctx | Result<never>> {
+/**
+ * Direct entities need `write`, approval entities `submit`; read is checked first so no access means Forbidden.
+ * `readScope` stays for the duplicate check, which looks wherever the caller can read.
+ */
+export async function importContext(ctx: SqlContext, modelCode: string, entityCode: string): Promise<(Ctx & { readScope: Ctx['scope'] }) | Result<never>> {
   const c = await context(ctx, modelCode, entityCode, 'read');
   const op = c.meta.editMode === 'approval' ? 'submit' : 'write';
-  return { ...c, scope: requireScope(c.caller, c.meta.modelCode, c.meta.code, op, c.meta.scopeAttrs) };
+  return { ...c, readScope: c.scope, scope: requireScope(c.caller, c.meta.modelCode, c.meta.code, op, c.meta.scopeAttrs) };
 }
 
 /** Whether a file value equals the stored canonical value once both are read as the attribute's type. */
@@ -243,7 +248,7 @@ udf.func('previewImport', async (input: In<'previewImport'>, ctx: SqlContext): P
       results.push({ code: row.code, action: 'error', errors: [fe(null, 'invalid', 'Could not be checked, try again')] });
     }
   }
-  await flagDuplicates(c, candidates);
+  await flagDuplicates({ ...c, scope: c.readScope }, candidates);
   return ok(results);
 }, []);
 
@@ -254,7 +259,10 @@ async function flagDuplicates(c: Ctx, candidates: Map<ImportPreviewRow, Candidat
   try {
     const pool = (await loadPool(c, rules, null)).rows;
     const types = keyTypes(c.meta);
+    const deadline = Date.now() + FLAG_BUDGET_MS;
     for (const [row, candidate] of candidates) {
+      // Flags are advice: past the budget the remaining rows go unflagged rather than failing the preview.
+      if (Date.now() > deadline) break;
       const found = matchDuplicates(rules, types, candidate, pool);
       if (found.length && row.action !== 'error') row.duplicates = found.slice(0, MAX_FLAGGED).map((x) => x.code);
     }
