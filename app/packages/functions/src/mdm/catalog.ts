@@ -36,6 +36,14 @@ const ENTITY_SELECT = `
          e.scopeAttr1, e.scopeAttr2, e.scopeAttr3, e.owners
   FROM mdm.Entity e JOIN mdm.Model m ON m.id = e.modelId`;
 
+interface RuleRow { entityId: string; id: string; name: string; fields: string }
+const RULE_SELECT = 'SELECT entityId, id, name, fields FROM mdm.DuplicateRule';
+
+/** A mdm.DuplicateRule row; `fields` is the stored JSON DuplicateRuleField[]. */
+export const parseRule = (r: { id: string; name: string; fields: string }): DuplicateRuleDto =>
+  ({ id: String(r.id), name: r.name, fields: JSON.parse(r.fields) as DuplicateRuleDto['fields'] });
+const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
+
 /** mdm.Model/Entity.owners: normalized emails joined with ';'. */
 export const parseOwners = (s: string | null): string[] => (s ? s.split(';') : []);
 
@@ -52,7 +60,7 @@ export function toField(a: AttributeDto): FieldDef {
   return { code: a.code, type: a.dataType, length: a.length, precision: a.precision, scale: a.scale, mandatory: a.mandatory, reference: a.reference };
 }
 
-function toMeta(e: EntityRow, attrs: AttributeDto[], rules: DuplicateRuleDto[] = []): EntityMeta {
+function toMeta(e: EntityRow, attrs: AttributeDto[], rules: DuplicateRuleDto[]): EntityMeta {
   const sorted = [...attrs].sort((a, b) => a.displayOrder - b.displayOrder || a.code.localeCompare(b.code));
   return {
     id: e.id, modelCode: e.modelCode, code: e.code, name: e.name, description: e.description, isReference: e.isReference,
@@ -69,7 +77,8 @@ export async function loadEntity(db: sql.ConnectionPool | sql.Transaction, model
   const row = e.recordset[0];
   if (!row) return null;
   const a = await rq().input('id', sql.UniqueIdentifier, row.id).query<AttrRow>(`${ATTR_SELECT} WHERE a.entityId = @id`);
-  return toMeta(row, a.recordset.map(toAttributeDto));
+  const r = await rq().input('id', sql.UniqueIdentifier, row.id).query<RuleRow>(`${RULE_SELECT} WHERE entityId = @id`);
+  return toMeta(row, a.recordset.map(toAttributeDto), r.recordset.map(parseRule).sort(byName));
 }
 
 /** Explicit field-access overrides for one entity, from mdm.AttributePermission. */
@@ -92,9 +101,11 @@ export async function loadAll(db: sql.ConnectionPool): Promise<CatalogModel[]> {
   const attrs = (await db.request().query<AttrRow>(ATTR_SELECT)).recordset;
   const byEntity = new Map<string, AttributeDto[]>();
   for (const a of attrs) byEntity.set(a.entityId, [...(byEntity.get(a.entityId) ?? []), toAttributeDto(a)]);
+  const rules = new Map<string, DuplicateRuleDto[]>();
+  for (const r of (await db.request().query<RuleRow>(RULE_SELECT)).recordset) rules.set(String(r.entityId), [...(rules.get(String(r.entityId)) ?? []), parseRule(r)]);
   return models.map((m) => ({
     ...m,
     owners: parseOwners(m.owners),
-    entities: entities.filter((e) => e.modelCode === m.code).map((e) => toMeta(e, byEntity.get(e.id) ?? [])),
+    entities: entities.filter((e) => e.modelCode === m.code).map((e) => toMeta(e, byEntity.get(e.id) ?? [], (rules.get(String(e.id)) ?? []).sort(byName))),
   }));
 }
