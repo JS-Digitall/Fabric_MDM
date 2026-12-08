@@ -23,7 +23,7 @@ Administrators design models, entities and attributes at runtime, in the app. St
 
 ## Status
 
-Phases 0 to 3 and 4a (import and export) are done. They run locally on **rayfin-local** and **SQL Server**. Nothing is deployed to Fabric yet; that is phase 5.
+Phases 0 to 3, 4a (import and export) and 4b (duplicate rules) are done. They run locally on **rayfin-local** and **SQL Server**. Nothing is deployed to Fabric yet; that is phase 5.
 
 | Phase | Scope | Done |
 |---|---|---|
@@ -31,7 +31,7 @@ Phases 0 to 3 and 4a (import and export) are done. They run locally on **rayfin-
 | 1. Metadata and members | Designer for models, entities and attributes; members with lifecycle, search and history | ✅ |
 | 2. Security | Roles, entity, attribute and row scope, sensitive fields, audit log | ✅ |
 | 3. Stewardship | Grid bulk edit, change requests with approval, history and rollback | ✅ |
-| 4. Data in and out | Import wizard, export (4a, done); duplicate rules (4b, next), documented API | 4a ✅ |
+| 4. Data in and out | Import wizard, export (4a, done); duplicate rules (4b, done); documented API (4c, next) | 4a ✅ 4b ✅ |
 | 5. Fabric dev workspace | First real deploy, publication to the Lakehouse, separate environments | |
 | 6. Operations and open-source readiness | Retention, monitoring, configuration sync, docs, licence, sample config | |
 
@@ -150,6 +150,12 @@ Every save writes a new version. The *Revisions* list shows who changed what, wh
 - On an approval entity every row becomes a change request, all in one inbox batch, at most 500 rows per file. Direct entities take up to 10,000 rows.
 - **Export** writes the current filter and sort to CSV or Excel, with a *Version* column. On import, a row edited since the export fails with a conflict instead of overwriting.
 - CSV must be UTF-8 (in Excel: *CSV UTF-8*) and use a dot for decimals. Imports show in history under the channel `import`.
+
+### Duplicate rules
+Administrators set up to 10 rules per entity in the catalog designer. A rule combines up to 5 fields (name or attributes), each compared *Exact*, *Ignore case and punctuation* or *Similar* (with a similarity threshold, 85% by default). A member matches when every field of any rule matches.
+
+- While a member is entered or edited, the form lists *Possible duplicates* with links. The import preview flags matching rows.
+- Duplicates are flagged, never blocked. Only members the user can read are compared, retired members are left out, and a rule on a field the user cannot read is skipped. At most 50,000 members are checked per entity.
 
 ### Security
 - Five roles: administrator, steward, requestor, approver and reader (`readonly`).
