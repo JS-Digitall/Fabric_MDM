@@ -167,7 +167,7 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
     }));
     try {
       for (const part of chunk(rows, BATCH)) {
-        const input = { modelCode, entityCode, rows: part };
+        const input = { modelCode, entityCode, channel: 'grid' as const, rows: part };
         const res: Result<(BatchRowResult | BatchSubmitResult)[]> = approval ? await mdm('submitChangeRequests', input) : await mdm('updateMembers', input);
         if (editScope.current !== scope) return;
         if (!res.ok) { setSaveError(`Changes could not be saved: ${res.errors.map((x) => x.message).join(' ')}`); return; }
