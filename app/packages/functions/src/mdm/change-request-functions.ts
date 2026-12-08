@@ -25,7 +25,7 @@ const udf = new UserDataFunctions();
 const KINDS = new Set<unknown>(['create', 'update', 'status']);
 
 /** The direct-save checks without the member write; returns what the request stores. */
-async function propose(tx: sql.Transaction, c: Ctx, kind: ChangeKind, code: unknown, baseVersion: unknown, given: ProposedChange): Promise<Proposal> {
+export async function propose(tx: sql.Transaction, c: Ctx, kind: ChangeKind, code: unknown, baseVersion: unknown, given: ProposedChange): Promise<Proposal> {
   // Only the fields the requester gave; validated values are canonical (reference codes as stored). Replay re-adds defaults.
   const givenValues = (from: Record<string, unknown>) => Object.fromEntries(Object.keys(given.values ?? {}).map((k) => [k, from[k] as MemberValue]));
   if (kind === 'create') {
@@ -53,7 +53,7 @@ async function propose(tx: sql.Transaction, c: Ctx, kind: ChangeKind, code: unkn
 }
 
 /** Check and insert in one transaction; UPDLOCK in checkUpdate plus UX_ChangeRequest_open make racing submits deterministic. */
-async function submitOne(
+export async function submitOne(
   c: Ctx, kind: ChangeKind, code: unknown, baseVersion: unknown, given: ProposedChange, channel: Channel, batchId: string | null,
   restoredFrom: number | null = null,
 ): Promise<Result<ChangeRequestSummary>> {

@@ -136,4 +136,11 @@ export const MIGRATIONS: Migration[] = [
       `ALTER TABLE mdm.ChangeRequest ADD CONSTRAINT CK_ChangeRequest_channel CHECK (channel IN ('ui','grid','api','rollback'))`,
     ],
   },
+  {
+    version: 5,
+    batches: [
+      `ALTER TABLE mdm.ChangeRequest DROP CONSTRAINT CK_ChangeRequest_channel`,
+      `ALTER TABLE mdm.ChangeRequest ADD CONSTRAINT CK_ChangeRequest_channel CHECK (channel IN ('ui','grid','import','api','rollback'))`,
+    ],
+  },
 ];

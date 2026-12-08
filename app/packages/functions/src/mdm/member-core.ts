@@ -12,7 +12,7 @@ import { loadEntity, loadRules, toField, type EntityMeta } from './catalog.js';
 import { canSeeRequest } from './change-requests.js';
 import { TRANSITIONS, validateValues } from './validate.js';
 
-export type Channel = 'ui' | 'grid' | 'api' | 'rollback';
+export type Channel = 'ui' | 'grid' | 'import' | 'api' | 'rollback';
 
 const NO_SCOPE: ScopeAttrs = [null, null, null];
 const MEMBER_CODE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;

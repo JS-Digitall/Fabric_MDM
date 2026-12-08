@@ -4,13 +4,15 @@ import { cn } from '@/lib/utils';
  * Lifecycle stages in their fixed order. The lifecycle is not a line, so the strip shows what is
  * possible: done, current, reachable next, or out of reach. It is read-only; moves stay buttons.
  */
-export function StageStrip({ stages, current, done, reachable, className }: {
+export function StageStrip({ stages, current, done, reachable, className, label = 'Lifecycle' }: {
   stages: { id: string; label: string }[]; current: string; done: string[]; reachable: string[]; className?: string;
+  /** Names the list; steps of a wizard use the same strip. */
+  label?: string;
 }) {
   const names = stages.filter((s) => reachable.includes(s.id)).map((s) => s.label);
   return (
     <div className={className}>
-      <ol aria-label="Lifecycle" className="flex gap-1">
+      <ol aria-label={label} className="flex gap-1">
         {stages.map((s) => {
           const state = s.id === current ? 'current' : reachable.includes(s.id) ? 'reachable' : done.includes(s.id) ? 'done' : 'out';
           return (

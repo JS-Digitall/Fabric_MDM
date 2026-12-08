@@ -85,6 +85,39 @@ describe('MemberList', () => {
     expect(screen.queryByRole('link', { name: /new member/i })).toBeNull();
   });
 
+  it('offers Import to writers or submitters only', async () => {
+    const { unmount } = renderList();
+    expect(await screen.findByRole('button', { name: 'Import' })).toBeEnabled();
+    unmount();
+    const { unmount: unmount2 } = render(<MemberList catalog={catalogFixture(false)} modelCode="crm" entityCode="Customer" />);
+    await screen.findByText('C1');
+    expect(screen.queryByRole('button', { name: 'Import' })).toBeNull();
+    unmount2();
+    const approval = catalogFixture(false);
+    Object.assign(approval.models[0].entities[1], { editMode: 'approval', canSubmit: true });
+    render(<MemberList catalog={approval} modelCode="crm" entityCode="Customer" />);
+    expect(await screen.findByRole('button', { name: 'Import' })).toBeEnabled();
+  });
+
+  it('reloads the page after rows were imported', async () => {
+    HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+    HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) { this.removeAttribute('open'); };
+    const list = { rows: [memberFixture('C1')], nextCursor: null };
+    mdmMock.mockImplementation((async (name: string) => (name === 'previewImport'
+      ? { ok: true, value: [{ code: 'C9', action: 'create', baseVersion: null, changes: [] }] }
+      : name === 'importMembers' ? { ok: true, value: { batchId: null, rows: [{ code: 'C9', ok: true, action: 'created' }] } }
+      : list)) as never);
+    renderList();
+    fireEvent.click(await screen.findByRole('button', { name: 'Import' }));
+    fireEvent.change(screen.getByLabelText(/choose or drop/i), { target: { files: [new File(['Code\nC9\n'], 'a.csv')] } });
+    await screen.findByText('a.csv');
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 1 row' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(mdmMock.mock.calls.filter((c) => c[0] === 'queryMembers')).toHaveLength(2));
+  });
+
   it('shows status as dot plus word and greys retired rows', async () => {
     mdmMock.mockResolvedValue({ rows: [memberFixture('C1'), memberFixture('C3', { status: 'retired' })], nextCursor: null });
     renderList();
