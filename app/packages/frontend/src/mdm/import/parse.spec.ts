@@ -21,6 +21,13 @@ describe('parseFile', () => {
     const s = await parseFile(csv('a,b\n\n1,2\n  ,\n3,4\n'));
     expect(s.rows).toEqual([['1', '2'], ['3', '4']]);
   });
+  it('reads a Windows-1252 CSV', async () => {
+    // ß and ö are single bytes in Windows-1252, the same as their Latin-1 code points
+    const s = await parseFile(new File([Uint8Array.from('Straße;Köln\r\nx;y\r\n', (c) => c.charCodeAt(0))], 'a.csv'));
+    expect(s.headers).toEqual(['Straße', 'Köln']);
+    expect(s.rows).toEqual([['x', 'y']]);
+    expect(s.warning).toBeNull();
+  });
   it('warns on replacement characters', async () => {
     const s = await parseFile(csv('a\nStra�e\n'));
     expect(s.warning).toBe('Save the file as CSV UTF-8 and try again');

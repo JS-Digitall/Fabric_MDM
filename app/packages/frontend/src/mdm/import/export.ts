@@ -31,7 +31,9 @@ export async function fetchAll(query: Omit<MemberQuery, 'pageSize' | 'after'>, o
 
 export function toCsv(entity: EntityDto, rows: MemberRow[]): Blob {
   const cols = exportColumns(entity);
-  const text = Papa.unparse({ fields: cols.map((c) => c.header), data: rows.map((m) => cols.map((c) => c.get(m))) });
+  const text = Papa.unparse({ fields: cols.map((c) => c.header), data: rows.map((m) => cols.map((c) => c.get(m))) },
+    // stops Excel running cells as formulas; a plain negative number stays as it is
+    { escapeFormulae: /^(?:[=+@\t\r]|-(?!\d+(\.\d+)?$))/ });
   return new Blob(['﻿' + text], { type: 'text/csv;charset=utf-8' });
 }
 
@@ -39,6 +41,8 @@ export function toXlsx(entity: EntityDto, rows: MemberRow[]): Promise<Blob> {
   const cols = exportColumns(entity);
   const cell = (t: ExportColumn['type'], v: MemberValue) => {
     if (v === null || v === '') return null;
+    // Excel numbers hold about 15 significant digits, so longer decimals go out as text
+    if (t === 'decimal' && String(v).replace(/\D/g, '').length > 15) return { value: String(v), type: String };
     if (t === 'version' || t === 'int' || t === 'decimal') return { value: Number(v), type: Number };
     if (typeof v === 'boolean') return { value: v, type: Boolean };
     if (t === 'date') return { value: new Date(String(v)), type: Date, format: String(v).length > 10 ? 'yyyy-mm-dd hh:mm:ss' : 'yyyy-mm-dd' };

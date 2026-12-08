@@ -35,7 +35,41 @@ describe('toCsv', () => {
   });
 });
 
+describe('formula escaping', () => {
+  const e = { attributes: [a('city', 'City', 'text', 1), a('amount', 'Amount', 'decimal', 2)] } as unknown as EntityDto;
+  const ms = [{ ...member('A', 1, { city: '=1+1', amount: '-5' }), name: '-2+3' }, member('B', 1, { city: '@x', amount: '-1.5' })];
+  it('quotes formula-like text but not negative numbers', async () => {
+    const text = await toCsv(e, ms).text();
+    expect(text).toContain(`A,"'-2+3",active,1,"'=1+1",-5`);
+    expect(text).toContain(`B,N B,active,1,"'@x",-1.5`);
+  });
+  it('imports the escaped cells back as the original', async () => {
+    const sheet = await parseFile(new File([toCsv(e, ms)], 'x.csv'));
+    const { rows: out } = toImportRows(sheet, autoMap(sheet.headers, e), e);
+    expect(out.map((r) => r.row)).toEqual([
+      { code: 'A', name: '-2+3', version: 1, values: { city: '=1+1', amount: '-5' } },
+      { code: 'B', name: 'N B', version: 1, values: { city: '@x', amount: '-1.5' } },
+    ]);
+  });
+});
+
+describe('Status attribute', () => {
+  const e = { attributes: [a('st', 'Status', 'text', 1)] } as unknown as EntityDto;
+  it('round-trips when the steward maps the attribute column by hand', async () => {
+    const sheet = await parseFile(new File([toCsv(e, [member('A', 2, { st: 'gold' })])], 'x.csv'));
+    const targets = autoMap(sheet.headers, e);
+    expect(targets.slice(2)).toEqual([{ kind: 'ignore' }, { kind: 'version' }, { kind: 'ignore' }]);
+    targets[4] = { kind: 'attr', code: 'st' };
+    expect(toImportRows(sheet, targets, e).rows[0].row).toEqual({ code: 'A', name: 'N A', version: 2, values: { st: 'gold' } });
+  });
+});
+
 describe('toXlsx', () => {
+  it('keeps decimals past 15 digits as text', async () => {
+    const e = { attributes: [a('amount', 'Amount', 'decimal', 1)] } as unknown as EntityDto;
+    const s = await parseFile(new File([await toXlsx(e, [member('A', 1, { amount: '1234567890123456.78' }), member('B', 1, { amount: '-123456789012345' })])], 'x.xlsx'));
+    expect(s.rows.map((r) => r[4])).toEqual(['1234567890123456.78', -123456789012345]);
+  });
   it('round-trips numbers and dates', async () => {
     const sheet = await parseFile(new File([await toXlsx(entity, rows)], 'x.xlsx'));
     expect(sheet.rows[0][5]).toBeInstanceOf(Date);
@@ -60,6 +94,6 @@ describe('exportFileName', () => {
     expect(exportFileName('crm', 'Customer', 'csv', new Date(2026, 11, 8, 23, 30))).toBe('crm_Customer_2026-12-08.csv');
   });
   it('uses model, entity and date', () => {
-    expect(exportFileName('crm', 'Customer', 'csv', new Date('2026-12-08'))).toBe('crm_Customer_2026-12-08.csv');
+    expect(exportFileName('crm', 'Customer', 'csv', new Date(2026, 11, 8))).toBe('crm_Customer_2026-12-08.csv');
   });
 });

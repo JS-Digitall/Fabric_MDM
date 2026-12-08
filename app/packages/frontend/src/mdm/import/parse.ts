@@ -10,7 +10,13 @@ export async function parseFile(file: File): Promise<Sheet> {
   const name = file.name.toLowerCase();
   let all: Cell[][];
   if (name.endsWith('.csv')) {
-    const raw = await file.text();
+    const bytes = await file.arrayBuffer();
+    let raw: string;
+    try {
+      raw = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+      raw = new TextDecoder('windows-1252').decode(bytes); // German Excel's default "CSV (Trennzeichen-getrennt)"
+    }
     const text = raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
     // shortcut: Papa guesses the delimiter from , ; tab | only, upgrade if other delimiters show up
     const delimiter = Papa.parse<string[]>(text, { skipEmptyLines: 'greedy' }).meta.delimiter;

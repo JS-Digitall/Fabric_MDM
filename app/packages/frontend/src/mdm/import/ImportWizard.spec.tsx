@@ -164,6 +164,17 @@ describe('ImportWizard', () => {
     expect(calls('importMembers')).toHaveLength(1);
   });
 
+  it('says the rest may be in when an import call fails', async () => {
+    let n = 0;
+    server(createAll, (rows) => { if (n++) throw new Error('timeout'); return okAll()(rows); });
+    open(customer());
+    await upload(manyRows(600));
+    next(); next();
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 600 rows' }));
+    expect(await screen.findByText('Stopped after 500 of 600 rows; the rest may not have been imported. Import the file again — rows already in show as No change')).toBeVisible();
+    expect(screen.getByText('Import stopped: timeout')).toBeVisible();
+  });
+
   it('re-opens when the browser closes the dialog during an import', async () => {
     let release!: (v: Result<ImportResult>) => void;
     server(createAll, () => new Promise((r) => { release = r; }));

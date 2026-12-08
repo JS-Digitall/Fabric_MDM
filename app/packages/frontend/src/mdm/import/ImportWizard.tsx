@@ -14,7 +14,7 @@ const STAGES = [{ id: 'file', label: 'File' }, { id: 'map', label: 'Map columns'
 type Step = 'file' | 'map' | 'preview' | 'done';
 type Action = 'create' | 'update' | 'unchanged' | 'error';
 type Checked = { line: number; code: string; row?: ImportRow; action: Action; baseVersion: number | null; changes: ImportChange[]; errors: FieldError[] };
-type Outcome = { created: number; updated: number; requested: number; failures: Map<number, string>; sent: number; total: number; error: string | null };
+type Outcome = { created: number; updated: number; requested: number; failures: Map<number, string>; sent: number; total: number; error: string | null; failedCall?: boolean };
 type Progress = { verb: 'Checking' | 'Importing'; n: number; total: number };
 
 const ACTION_LABEL: Record<Action, string> = { create: 'Create', update: 'Update', unchanged: 'No change', error: 'Error' };
@@ -131,6 +131,7 @@ function Wizard({ modelCode, entity, onClose }: { modelCode: string; entity: Ent
         o.sent += part.length;
       } catch (e) {
         o.error = `Import stopped: ${message(e)}`;
+        o.failedCall = true; // the server may have committed part of this chunk
         break;
       }
       if (!alive.current || stop.current) break;
@@ -262,7 +263,9 @@ function Wizard({ modelCode, entity, onClose }: { modelCode: string; entity: Ent
           </p>
           {outcome.error && <Notice tone="danger">{outcome.error}</Notice>}
           {outcome.sent < outcome.total && (
-            <Notice tone="warning">{`Stopped after ${formatInt(outcome.sent)} of ${formatInt(outcome.total)} rows; the rest were not imported`}</Notice>
+            <Notice tone="warning">{`Stopped after ${formatInt(outcome.sent)} of ${formatInt(outcome.total)} rows; ${outcome.failedCall
+              ? 'the rest may not have been imported. Import the file again — rows already in show as No change'
+              : 'the rest were not imported'}`}</Notice>
           )}
           {approval && (
             <p><a href={formatRoute({ view: 'requests', tab: 'mine' })} className="font-semibold text-brand-foreground underline-offset-2 hover:underline">Open the inbox</a></p>

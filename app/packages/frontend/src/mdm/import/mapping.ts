@@ -18,6 +18,8 @@ export function autoMap(headers: string[], entity: EntityDto): Target[] {
     if (n === 'code') hits.push({ kind: 'code' });
     if (n === 'name') hits.push({ kind: 'name' });
     if (n === 'version') hits.push({ kind: 'version' });
+    // the system Status column is never a target, but an attribute named Status must not swallow it
+    if (n === 'status') hits.push({ kind: 'ignore' });
     for (const a of writable) if (norm(a.code) === n || norm(a.name) === n) hits.push({ kind: 'attr', code: a.code });
     const uniq = [...new Map(hits.map((t) => [key(t), t])).values()];
     if (uniq.length !== 1 || taken.has(key(uniq[0]))) return { kind: 'ignore' };
@@ -52,7 +54,8 @@ export function toImportRows(sheet: Sheet, targets: Target[], entity: EntityDto)
     const errors: FieldError[] = [];
     targets.forEach((t, c) => {
       const raw = cells[c] ?? null;
-      const cell = typeof raw === 'string' ? raw.trim() : raw;
+      // drop the quote the export puts before formula-like text
+      const cell = typeof raw === 'string' ? raw.trim().replace(/^'(?=[=+\-@])/, '') : raw;
       if (t.kind === 'ignore' || cell === null || cell === '') return;
       if (t.kind === 'version') {
         const v = typeof cell === 'number' ? cell : /^\d+$/.test(String(cell)) ? Number(cell) : NaN;
@@ -73,12 +76,14 @@ export function toImportRows(sheet: Sheet, targets: Target[], entity: EntityDto)
   });
 
   const counts = new Map<string, number>();
-  for (const p of parsed) if (p.row.code) counts.set(p.row.code, (counts.get(p.row.code) ?? 0) + 1);
+  // the database compares codes case-insensitively
+  const ci = (c: string) => c.toLowerCase();
+  for (const p of parsed) if (p.row.code) counts.set(ci(p.row.code), (counts.get(ci(p.row.code)) ?? 0) + 1);
   const rows: { line: number; row: ImportRow }[] = [];
   const errors: { line: number; code: string; errors: FieldError[] }[] = [];
   for (const p of parsed) {
     if (!p.row.code) p.errors.push(fe('code', 'required', 'Code is empty'));
-    else if ((counts.get(p.row.code) ?? 0) > 1) p.errors.push(fe('code', 'duplicate', 'Appears more than once in the file'));
+    else if ((counts.get(ci(p.row.code)) ?? 0) > 1) p.errors.push(fe('code', 'duplicate', 'Appears more than once in the file'));
     if (p.errors.length) errors.push({ line: p.line, code: p.row.code, errors: p.errors });
     else rows.push({ line: p.line, row: p.row });
   }

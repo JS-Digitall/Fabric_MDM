@@ -12,6 +12,10 @@ describe('autoMap', () => {
     expect(autoMap(['code', 'NAME', 'City', 'Status', 'Version', 'Unknown'], entity)).toEqual([
       { kind: 'code' }, { kind: 'name' }, { kind: 'attr', code: 'city' }, { kind: 'ignore' }, { kind: 'version' }, { kind: 'ignore' }]);
   });
+  it('leaves Status unmapped when an attribute is also named Status', () => {
+    const e = { attributes: [a('st', 'Status', 'text')] } as unknown as EntityDto;
+    expect(autoMap(['Code', 'Status', 'Status', 'st'], e)).toEqual([{ kind: 'code' }, { kind: 'ignore' }, { kind: 'ignore' }, { kind: 'attr', code: 'st' }]);
+  });
   it('ignores read-only attributes', () => {
     expect(autoMap(['Locked', 'ro'], entity)).toEqual([{ kind: 'ignore' }, { kind: 'ignore' }]);
   });
@@ -54,6 +58,15 @@ describe('toImportRows', () => {
     expect(r.rows.map((x) => x.row.code)).toEqual(['B', 'C']);
     expect(r.errors.map((e) => e.line)).toEqual([2, 4, 6]);
     expect(r.errors[0].errors[0]).toEqual({ field: 'code', code: 'duplicate', message: 'Appears more than once in the file' });
+  });
+  it('flags codes that differ only in case', () => {
+    const r = toImportRows(sheet([['a1', ''], ['A1', '']]), t, entity);
+    expect(r.rows).toEqual([]);
+    expect(r.errors.map((e) => e.errors[0].message)).toEqual(['Appears more than once in the file', 'Appears more than once in the file']);
+  });
+  it("strips the formula-escape quote, but only before = + - @", () => {
+    const r = toImportRows(sheet([["'=1+1", "'-2+3", "'x"]]), [{ kind: 'code' }, { kind: 'attr', code: 'city' }, { kind: 'attr', code: 'zip' }], entity);
+    expect(r.rows[0].row).toEqual({ code: '=1+1', values: { city: '-2+3', zip: "'x" } });
   });
   it('flags an empty code', () => {
     const r = toImportRows(sheet([[' ', 'x']]), t, entity);
