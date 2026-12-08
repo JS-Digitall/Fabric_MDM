@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { axe } from 'vitest-axe';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChangeRequestDetail, HistoryEntry, MemberRow, MemberValue, Result } from '@rayfin-app/shared';
 import { mdm } from '@/lib/mdm';
 import { catalogFixture, memberFixture, requestFixture } from './fixtures';
@@ -539,6 +539,55 @@ describe('MemberDetail', () => {
       expect(screen.getByLabelText('Code')).toHaveAttribute('readonly');
       fireEvent.click(screen.getByRole('button', { name: 'Update request' }));
       await waitFor(() => expect(mdmMock).toHaveBeenCalledWith('updateChangeRequest', expect.objectContaining({ id: 'r7', expectedRevision: 3, name: 'Proposed name' })));
+    });
+  });
+
+  describe('possible duplicates', () => {
+    const ruleCatalog = () => {
+      const c = catalogFixture();
+      c.models[0].entities[1].duplicateRules = [{ id: 'r1', name: 'Same name', fields: [{ field: 'name', method: 'fuzzy', threshold: 0.85 }] }];
+      return c;
+    };
+    function serveDup(found: () => Promise<unknown>) {
+      mdmMock.mockImplementation((async (name: string) => {
+        switch (name) {
+          case 'getMember': return memberFixture('C1');
+          case 'getMemberHistory': return [];
+          case 'queryMembers': return { rows: [], nextCursor: null };
+          case 'findDuplicates': return found();
+          default: return { ok: true, value: memberFixture('C1', { version: 2 }) };
+        }
+      }) as never);
+    }
+    const dupCalls = () => mdmMock.mock.calls.filter((c) => c[0] === 'findDuplicates').map((c) => c[1]);
+    beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+    afterEach(() => vi.useRealTimers());
+
+    it('checks the member being edited, without listing itself, and shows matches under the fields', async () => {
+      serveDup(async () => ({ matches: [{ code: 'C9', name: 'Name C1', status: 'active', score: 1, rules: ['Same name'] }], truncated: false }));
+      const { container } = render(<MemberDetail catalog={ruleCatalog()} modelCode="crm" entityCode="Customer" code="C1" />);
+      await screen.findByLabelText('Revenue');
+      await act(() => vi.advanceTimersByTimeAsync(500));
+      expect(dupCalls()[0]).toEqual(expect.objectContaining({ modelCode: 'crm', entityCode: 'Customer', code: 'C1', name: 'Name C1' }));
+      expect(await screen.findByRole('link', { name: 'C9 · Name C1 · 100%' })).toBeVisible();
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Other' } });
+      await act(() => vi.advanceTimersByTimeAsync(500));
+      expect(dupCalls().at(-1)).toEqual(expect.objectContaining({ code: 'C1', name: 'Other' }));
+      vi.useRealTimers();
+      expect(await axe(container)).toHaveNoViolations();
+    });
+
+    it('a failed check shows nothing and Save still works', async () => {
+      serveDup(() => Promise.reject(new Error('boom')));
+      render(<MemberDetail catalog={ruleCatalog()} modelCode="crm" entityCode="Customer" />);
+      fireEvent.change(await screen.findByLabelText('Code'), { target: { value: 'N1' } });
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Acme' } });
+      await act(() => vi.advanceTimersByTimeAsync(500));
+      expect(dupCalls()).toHaveLength(1);
+      expect(dupCalls()[0]).not.toHaveProperty('code');
+      expect(screen.queryByText('Possible duplicates')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Create member' }));
+      await waitFor(() => expect(mdmMock).toHaveBeenCalledWith('createMember', expect.objectContaining({ code: 'N1', name: 'Acme' })));
     });
   });
 });

@@ -115,7 +115,7 @@ udf.func('updateMembers', async (input: In<'updateMembers'>, ctx: SqlContext): P
   for (const row of rows) {
     const code = row.code;
     try {
-      const r = await directUpdate(c, code, row.expectedVersion, 'grid', row.values ?? {}, editMember(row));
+      const r = await directUpdate(c, code, row.expectedVersion, input.channel === 'grid' ? 'grid' : 'api', row.values ?? {}, editMember(row));
       results.push(r.ok ? { code, ok: true, member: r.value } : { code, ok: false, errors: r.errors });
     } catch (e) {
       // Missing and out-of-scope rows get the same answer: no existence oracle.

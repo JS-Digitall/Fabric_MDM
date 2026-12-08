@@ -83,6 +83,7 @@ Schema `mdm` holds the system tables, created by our versioned migration scripts
 - Security: `mdm.RoleAssignment` (userEmail, role ∈ administrator|steward|requestor|approver|readonly, model/entity or null = all, scope1..3 or null = all. All scopes set on one assignment apply together, and several assignments add up). `mdm.AttributePermission` (attribute, role, access ∈ none|read|write).
 - Workflow: `mdm.ChangeRequest`, `mdm.ChangeRequestItem` (proposed values as JSON), `mdm.Comment`. Evidence files go in Rayfin storage (B-17).
 - History: `mdm.MemberHistory` (entity, memberCode, version, values JSON snapshot, changedBy, changedAt, channel ∈ ui|grid|import|api|rollback, changeRequest). This one table serves B-13, B-14 and B-16.
+- Duplicate rules: `mdm.DuplicateRule` (entity, name, fields JSON of field + method + threshold; B-11, phase 4b).
 - Releases & ops: `mdm.Release`, `mdm.ImportJob`, `mdm.PublishJob`, `mdm.RetentionPolicy`, `mdm.SyncPackage`.
 
 **Each model is its own SQL schema, and each entity is a real table** (`[<model>].[<entity>]`, as the B-01/B-02 analogy asks), created and altered by DDL that Functions generate from metadata:
@@ -130,7 +131,7 @@ Schema `mdm` holds the system tables, created by our versioned migration scripts
 | B-18 | Retention | 🟡 | Needs a scheduled trigger. Rayfin has no scheduler → Fabric pipeline/notebook calling a Function on deploy. Manual locally |
 | B-19 | Entra ID SSO | 🟢 | Fabric SSO when deployed. Locally simulated users |
 | B-20..23 | RBAC, entity, attribute, row security | 🟢 | Functions are the only path to the DB (app identity). Row scope: up to 3 dimensions. Proven in spike S1b |
-| B-24/25 | Read/write APIs | 🟡 | Function REST endpoints. External callers need Entra tokens and Fabric item permission |
+| B-24/25 | Read/write APIs | 🟡 | Function REST endpoints. External callers need a delegated user Entra token (`Item.Execute.All`; no service principals) and Fabric item permission. Documented in `docs/api.md` (phase 4c) |
 | B-26 | Publish to Lakehouse/Warehouse | 🟢 | Fabric SQL DB → OneLake mirroring + published views. Real Fabric only |
 | B-27 | Availability & recovery | 🟡 | Mostly Fabric platform. We deliver a documented RPO/RTO + export-based backup |
 | B-28 | Observability | 🟡 | Function logs (30 days), our own audit/job tables. No Application Insights hookup documented |
@@ -158,7 +159,7 @@ Results and carry-overs: [2026-12-06-phase0-findings.md](2026-12-06-phase0-findi
 | 1. Metadata & members | B-01..07, B-16 (audit via history), B-29 baseline | Admin builds a "Customer" entity in the UI. Steward creates, searches and retires members. All on rayfin-local |
 | 2. Security | B-19..23, B-15 | Automated tests prove each role, entity, attribute and row-scope rule server-side |
 | 3. Stewardship | B-08, B-12..14, B-17 | Grid bulk edit → change request → approve → history → rollback |
-| 4. Data in/out | B-09..11, B-24/25, B-32 | Import wizard, export, duplicate rules, documented API |
+| 4. Data in/out | B-09..11, B-24/25, B-32 | Import wizard, export, duplicate rules, documented API. 4a (import/export), 4b (duplicate rules) and 4c (API, `docs/api.md`) shipped |
 | 5. Fabric dev workspace | First real deploy (`rayfin up --workspace dev`), B-26 publication, B-30 | Same test suite green on Fabric. Publication tables visible in the Lakehouse |
 | 6. Operations & OSS readiness | B-18, B-27, B-28, B-31, docs, licence, sample config | A second "client" can be configured from docs alone |
 

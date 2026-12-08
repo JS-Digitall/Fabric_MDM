@@ -1,0 +1,367 @@
+# Fabric MDM API
+
+A guide for developers who connect another system to Fabric MDM: read master data out, write changes back.
+
+## 1. What the API is
+
+The API is the set of Fabric User Data Functions the app itself calls. There is no separate API service. An outside system calls the same Functions as the app, under the same rules:
+
+- role, entity and row scope;
+- field access, including sensitive fields;
+- validation;
+- approval;
+- history.
+
+Anything the API returns, the same person could see in the app. Anything it refuses, the app refuses too.
+
+The README explains the domain words: model, entity, attribute, member, change request (see *Words used in this README* in the [README](../README.md)).
+
+## 2. Access
+
+An integration signs in as a **user**, not as an application.
+
+1. **App registration.** Register an app in Microsoft Entra ID. Give it the delegated Fabric permission `Item.Execute.All`.
+2. **Integration account.** Create one user account for each integration, for example `mdm-erp-sync@contoso.com`. The platform accepts only delegated user tokens, issued in the tenant of the Fabric item. App-only (service principal) tokens are rejected.
+3. **Fabric permission.** Give the account *Execute* on the Fabric item.
+4. **MDM role.** Give the account a role in the app (*Security* screen), with row scope, exactly as you would for a person:
+   - `readonly` to read.
+   - `steward` to write directly.
+   - `requestor` to submit change requests.
+   - `approver` to decide change requests.
+5. **Sensitive fields.** These stay hidden until the account's role is given field access.
+
+## 3. Connect
+
+The Rayfin TypeScript SDK is the supported client. It runs in Node.js 20 or later.
+
+```bash
+npm install @microsoft/rayfin-client @microsoft/rayfin-functions @microsoft/rayfin-auth @microsoft/rayfin-auth-provider-fabric
+```
+
+The backend URL and the publishable key are in the deployed item's `rayfin.config.json` (`apiUrl`, `publishableKey`). The backend URL is the absolute HTTPS workload URL, including the capacity, workspace and item path.
+
+```ts
+import { browserSession } from '@microsoft/rayfin-auth';
+import { signInWithEntraToken } from '@microsoft/rayfin-auth-provider-fabric';
+import { RayfinClient } from '@microsoft/rayfin-client';
+import { functionsService } from '@microsoft/rayfin-functions';
+import type { MdmFunctionsSchema } from './mdm-types'; // see below
+
+const client = RayfinClient.create({
+  baseUrl: process.env.MDM_BACKEND_URL!,
+  publishableKey: process.env.MDM_PUBLISHABLE_KEY!,
+  auth: browserSession({ storage: false }), // memory only; works in Node.js
+  services: { functions: functionsService<MdmFunctionsSchema>() },
+});
+
+// A delegated Entra access token for the integration account,
+// with scope https://api.fabric.microsoft.com/Item.Execute.All (for example via MSAL).
+await signInWithEntraToken(client.auth, { entraToken });
+
+const catalog = await client.functions.getCatalog.invoke({ input: {} });
+// ...
+client.auth.destroy(); // stop background token refresh when the job ends
+```
+
+The token exchange happens once. After that the SDK refreshes the session itself.
+
+**Types.** `MdmFunctionsSchema` and the types below are in `app/packages/shared/src/mdm.ts` of this repository. Copy that file, or declare only the Functions you use. The schema maps each Function name to `{ input: { input: ... }; output: ... }`.
+
+## 4. Call model
+
+Every Function takes one argument, `{ input: { ... } }`, and returns a promise.
+
+```ts
+const res = await client.functions.updateMember.invoke({ input: { modelCode, entityCode, code, expectedVersion, values } });
+```
+
+**Writes return a `Result`.** A Result is never thrown:
+
+```ts
+type Result<T> = { ok: true; value: T } | { ok: false; errors: FieldError[] };
+interface FieldError { field: string | null; code: FieldErrorCode; message: string }
+```
+
+`field` is the attribute code, `name`, `status`, `code`, or `null` when the error is about the whole member. The `message` is plain English and can be shown to a person.
+
+| Code | Meaning |
+|---|---|
+| `required` | A mandatory value is missing |
+| `type` | The value has the wrong type for the attribute |
+| `tooLong` | Text is longer than the attribute allows |
+| `precision` | A decimal has too many digits |
+| `range` | A number or date is out of range |
+| `reference` | A reference points to a member that does not exist or is not active |
+| `conflict` | Someone else changed the member since you read it (`expectedVersion` is stale) |
+| `transition` | The status change is not allowed (for example any change to a *retired* member) |
+| `duplicate` | A member with this code already exists, or is already requested |
+| `invalid` | The input is not valid, or you cannot change this member (missing, or out of your row scope) |
+| `notSupported` | The operation is not supported for this entity or attribute |
+| `forbiddenField` | Your role may not write this field |
+| `lastAdmin` | The change would remove the last administrator |
+| `approvalRequired` | The entity needs approval: submit a change request instead |
+| `pending` | The member already has an open change request |
+
+**Refusals are thrown.** These include no role on the entity, an unknown model or entity, a filter on a field you cannot read, and an invalid identifier. They arrive as a `FunctionsError` from `@microsoft/rayfin-functions`, with a message. Catch it and log it. Do not retry these refusals: the same input fails again. Other thrown errors (an unexpected server error, a timeout) may be temporary.
+
+**Values.**
+- Member values are `string | number | boolean | null`.
+- Decimals and dates travel as **strings**, so no precision is lost: `"1234.50"`, `"2026-12-08"`.
+- References hold the referenced member's `code`.
+
+**Statuses:**
+- `draft`
+- `active`
+- `inactive`
+- `blocked`
+- `retired`
+
+## 5. Reading
+
+**Discover the shape.** `getCatalog` returns every model and entity the account can see, with each entity's attributes. It also returns what the caller may do on each entity:
+
+| Field | Meaning |
+|---|---|
+| `editMode` | `direct` or `approval` |
+| `canWrite` | The account can write members directly |
+| `canSubmit` | The account can submit change requests |
+| `canApprove` | The account can decide change requests |
+| `filterable` | Per attribute: the attribute can be used in filters and sorts |
+
+Read the catalog at the start of each run, not once at build time, because administrators change the model in the app.
+
+**Page through members** with `queryMembers`:
+
+```ts
+{ modelCode, entityCode, search?, filters: Filter[], orderBy: OrderBy[], pageSize, after? }
+// → { rows: MemberRow[], nextCursor: string | null }
+```
+
+- `pageSize` is clamped to 1–500.
+- Pass the previous `nextCursor` as `after`. It is `null` on the last page.
+- Paging is keyset based: the cursor holds the last row's sort values plus `id`. With the default order (`id`) or a sort on a field that does not change during the run, it never skips or repeats a member while other people edit. When you sort on a field that can change (`name`, `modifiedAt`, an attribute), a member edited mid-run can come back on a later page or, if it moves before the cursor, be missed until the next run. Make your downstream upsert idempotent.
+- Filter operators: `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `contains`, `startsWith`, `in` (at most 500 values) and `isNull` (`value: false` means "is not null").
+- `search` matches `code` or `name`.
+- Besides attributes, you can filter and sort on the system fields `code`, `name`, `status`, `version`, `modifiedBy` and `modifiedAt`.
+
+**A `MemberRow`** has these fields:
+
+| Field | Meaning |
+|---|---|
+| `id` | The member's id |
+| `code` | The member's code |
+| `name` | The member's name |
+| `status` | The lifecycle status |
+| `version` | Starts at 1 and goes up on every change |
+| `modifiedBy` | Who last changed the member |
+| `modifiedAt` | When the member was last changed |
+| `values` | Attribute code → value |
+| `masked` | Attribute codes left out of `values` because the account may not read them |
+| `pending` | Present when the member has an open change request |
+
+A value that is not in `values` and is listed in `masked` is hidden, not empty.
+
+**Changes since the last run.** Keep the highest `modifiedAt` you have read, the "watermark". Next time, query with `{ field: 'modifiedAt', op: 'ge', value: watermark minus a few minutes }` and order by `modifiedAt`. The overlap catches writes that committed late or share a timestamp, so make your downstream upsert idempotent (compare `version`). Status changes count as changes, so retired members show up too.
+
+Some changes do not touch `modifiedAt`, so the watermark does not see them. Run a full read (no watermark) when:
+
+- the catalog shows a new attribute (adding one with a default fills existing members without changing them);
+- the account's role, row scope or field access changed (members or values it could not see before are not "changed").
+
+**One member and its history.**
+- `getMember` returns one member by `code`, or `null`.
+- `getMemberHistory` returns every version, newest first. Each version records who changed it, when, and through which `channel`: `ui`, `grid`, `import`, `api` or `rollback`.
+
+## 6. Writing back
+
+**Optimistic concurrency.** Every update carries `expectedVersion`, the `version` you read. If someone changed the member in the meantime, the write fails with `conflict` ("Someone else changed this member"). Read the member again, re-apply your change, and retry once. If it fails again, report it. Do not overwrite blindly.
+
+**Direct or approval.** Check the entity's `editMode` in the catalog.
+
+- **`direct`.** Write members directly:
+  - `createMember` creates a member.
+  - `updateMember` changes values and name.
+  - `setMemberStatus` changes the lifecycle status.
+  - `updateMembers` writes up to 500 rows.
+- **`approval`.** A direct write returns `approvalRequired`. Submit instead:
+  - `submitChangeRequest` with `kind`: `create`, `update` or `status`.
+  - `submitChangeRequests` for up to 500 update rows.
+
+  Then follow the request with `getChangeRequest`, or with `listChangeRequests` (`view: 'mine'`), until its `state` is `approved`, `rejected` or `withdrawn`. A member with an open request refuses another one with `pending`.
+
+**Batches.**
+- `updateMembers` and `submitChangeRequests` take at most 500 rows of `{ code, expectedVersion, name?, values? }`.
+- Each row is saved on its own. The result has one entry per input row, in input order: `{ code, ok: true, member | request }` or `{ code, ok: false, errors }`.
+- A batch can partly succeed. Check every row.
+- The outer `Result` is `ok: false` only when the whole batch is refused, for example when it has more than 500 rows.
+
+**Possible duplicates.** Call `findDuplicates` with the new member's `name` and `values` before you create it. It returns `{ matches, truncated }`: the best 20 similar members the account can read, scored by the entity's duplicate rules. Duplicates are flagged, never blocked. Your integration decides whether to create, skip or report.
+
+**Channel.**
+- Writes through the API are recorded in history as channel `api`.
+- You do not need to pass `channel`. Only the app's own grid sends `channel: 'grid'`, and its forms send `ui`.
+- `importMembers` always records `import`.
+
+## 7. Function reference
+
+"Who" is the role the account needs on the entity, within its row scope. Functions marked *app administration* configure the app. They are listed so you recognise them, but integrations should not call them.
+
+### Catalog
+
+| Function | Who | What |
+|---|---|---|
+| `getCatalog` | Any role | Models, entities, attributes, duplicate rules, and what the caller may do |
+| `createModel` | Administrator (*app administration*) | Create a model |
+| `createEntity` | Administrator (*app administration*) | Create an entity |
+| `addAttribute` | Administrator (*app administration*) | Add an attribute |
+| `updateAttribute` | Administrator (*app administration*) | Rename, reorder, describe or mark an attribute sensitive |
+| `setScopeAttrs` | Administrator (*app administration*) | Choose the row-scope attributes |
+| `setEditMode` | Administrator (*app administration*) | Switch between direct and approval |
+
+### Members
+
+| Function | Who | What |
+|---|---|---|
+| `queryMembers` | Any role | Filter, sort and page members |
+| `getMember` | Any role | One member by code |
+| `getMemberHistory` | Any role | Every version of a member |
+| `createMember` | Steward (direct entities) | Create one member |
+| `updateMember` | Steward (direct entities) | Change one member's name and values |
+| `updateMembers` | Steward (direct entities) | Change up to 500 members, per-row results |
+| `setMemberStatus` | Steward (direct entities) | Change one member's status |
+
+### Change requests
+
+| Function | Who | What |
+|---|---|---|
+| `submitChangeRequest` | Requestor or steward (approval entities) | Propose a create, update or status change |
+| `submitChangeRequests` | Requestor or steward (approval entities) | Propose updates to up to 500 members |
+| `updateChangeRequest` | The requester, while pending | Edit your open request (`expectedRevision`) |
+| `withdrawChangeRequest` | The requester, while pending | Withdraw your open request |
+| `listChangeRequests` | Any role | `view: 'mine'` or `'toDecide'`; `pageSize` up to 200 (default 50); returns `{ rows, nextCursor, total }` |
+| `getChangeRequest` | Requester, approvers in scope, administrators | One request with the current and proposed values, and comments |
+| `addChangeRequestComment` | Same as `getChangeRequest` | Add a comment |
+| `decideChangeRequest` | Approver in scope, not the requester | Approve or reject one request |
+| `decideChangeRequests` | Approver in scope, not the requester | Approve or reject several requests, per-item results |
+| `rollbackMember` | Steward | Restore an earlier version. This applies directly, or becomes a change request on approval entities: `{ applied }` or `{ request }` |
+
+### Import
+
+| Function | Who | What |
+|---|---|---|
+| `previewImport` | Steward or requestor | Dry run of up to 500 rows; nothing is written |
+| `importMembers` | Steward or requestor | Create and update up to 500 rows (channel `import`); on approval entities this creates change requests |
+
+For a system-to-system sync, prefer `updateMembers` or `submitChangeRequests`. The import Functions serve the app's file import.
+
+### Duplicates
+
+| Function | Who | What |
+|---|---|---|
+| `findDuplicates` | Any role | Possible duplicates of a new or edited member |
+| `saveDuplicateRule` | Administrator (*app administration*) | Create or replace a duplicate rule (at most 10 per entity) |
+| `deleteDuplicateRule` | Administrator (*app administration*) | Delete a duplicate rule |
+
+### Security
+
+All of these are *app administration*. A model administrator can change only their own model.
+
+| Function | What |
+|---|---|
+| `listAccess` | List role grants |
+| `grantAccess` | Grant a role |
+| `updateAccess` | Change a grant |
+| `revokeAccess` | Remove a grant |
+| `listScopeValues` | Values of a scope dimension, for choosing a grant's row scope |
+| `getFieldAccess` | Field access rules of an entity |
+| `setFieldAccess` | Set a role's access to a field |
+| `getSecurityLog` | The audit log of security changes |
+| `setOwners` | Set the owners of a model or entity |
+
+## 8. Limits
+
+| Limit | Value |
+|---|---|
+| Rows per batch (`updateMembers`, `submitChangeRequests`, `previewImport`, `importMembers`) | 500 |
+| `queryMembers` page size | 1–500 |
+| Values in an `in` filter | 500 |
+| Requests per `decideChangeRequests` | 500 |
+| `listChangeRequests` page size | up to 200, default 50 |
+| `findDuplicates` matches | best 20 |
+| Time per call | 250 seconds |
+
+Retry these:
+
+- `conflict`, after reading the member again;
+- a batch row with `invalid` and the message "Could not be saved, try again" (a passing database error);
+- `pending`, once the open change request is decided;
+- network and timeout errors.
+
+Other row errors, such as `required` or `forbiddenField`, fail the same way every time until the data or the account's access changes.
+
+## 9. Raw HTTP (informative)
+
+The SDK sends each call as follows:
+
+```
+POST {apiUrl}/functions/{name}/invoke
+X-Publishable-Key: <publishable key>
+Authorization: Bearer <Rayfin access token>
+x-ms-workload-resource-moniker: <item moniker>   (on Fabric)
+Content-Type: application/json
+
+{ "input": { ... } }
+```
+
+The response is an SDK envelope with `status`, `output` and `errors`. Today `output` is sometimes JSON-encoded twice. This envelope is not stable, so use the SDK. If you must use another language, treat this section as a description of today's behaviour, not a contract.
+
+## 10. Worked examples
+
+### Nightly read sync
+
+```ts
+const fns = client.functions;
+let after: string | undefined;
+const since = await loadWatermark(); // null on the first run; minus a few minutes of overlap
+let watermark = since;
+do {
+  const page = await fns.queryMembers.invoke({ input: {
+    modelCode: 'Vendors', entityCode: 'Supplier',
+    filters: since ? [{ field: 'modifiedAt', op: 'ge', value: since }] : [],
+    orderBy: [{ field: 'modifiedAt', dir: 'asc' }],
+    pageSize: 500, after,
+  } });
+  for (const m of page.rows) {
+    await upsertDownstream(m.code, m.version, m.status, m.values); // idempotent; m.masked: fields this account cannot read
+    watermark = m.modifiedAt;
+  }
+  after = page.nextCursor ?? undefined;
+} while (after);
+await saveWatermark(watermark);
+```
+
+### Write-back
+
+```ts
+const ref = { modelCode: 'Vendors', entityCode: 'Supplier' };
+const entity = (await fns.getCatalog.invoke({ input: {} }))
+  .models.find((m) => m.code === ref.modelCode)!.entities.find((e) => e.code === ref.entityCode)!;
+
+// Read the current versions of the members you want to change.
+const current = await fns.queryMembers.invoke({ input: {
+  ...ref, filters: [{ field: 'code', op: 'in', value: changes.map((c) => c.code) }], orderBy: [], pageSize: 500,
+} });
+const version = new Map(current.rows.map((m) => [m.code, m.version]));
+const rows = changes.map((c) => ({ code: c.code, expectedVersion: version.get(c.code)!, values: c.values }));
+
+const res = entity.editMode === 'approval'
+  ? await fns.submitChangeRequests.invoke({ input: { ...ref, rows } })
+  : await fns.updateMembers.invoke({ input: { ...ref, rows } });
+
+if (!res.ok) throw new Error(res.errors.map((e) => e.message).join('; ')); // whole batch refused
+for (const row of res.value) {
+  if (row.ok) continue;
+  if (row.errors.some((e) => e.code === 'conflict' || e.code === 'pending' || e.message === 'Could not be saved, try again')) retryLater(row.code);
+  else report(row.code, row.errors);
+}
+```

@@ -67,7 +67,20 @@ export interface EntityDto {
   canSubmit: boolean;
   canApprove: boolean;
   owners: string[];
+  /** Possible-duplicate rules (B-11): a member matching any rule is flagged, never blocked. */
+  duplicateRules: DuplicateRuleDto[];
 }
+
+/** exact: same value (text ignoring case and outer spaces); normalized: also ignoring accents, punctuation and spacing; fuzzy: similar text. */
+export type MatchMethod = 'exact' | 'normalized' | 'fuzzy';
+/** `field` is `name` or an attribute code; `threshold` (fuzzy only) is the minimum similarity, 0.5..1. */
+export interface DuplicateRuleField { field: string; method: MatchMethod; threshold?: number }
+/** All fields must match for the rule to match. */
+export interface DuplicateRuleDto { id: string; name: string; fields: DuplicateRuleField[] }
+/** `score`: 1 for exact/normalized, the similarity for fuzzy (the weakest field of the best rule). `rules`: names of every matching rule. */
+export interface DuplicateMatch { code: string; name: string | null; status: MemberStatus; score: number; rules: string[] }
+/** `truncated`: the entity was larger than the scan cap and only part of it was checked. */
+export interface DuplicateResult { matches: DuplicateMatch[]; truncated: boolean }
 
 export interface ModelDto {
   code: string;
@@ -161,7 +174,7 @@ export interface ImportRow { code: string; name?: string; version?: number; valu
 /** `field` is `'name'` or an attribute code; `from` is null for creates and for values the caller can't read. */
 export interface ImportChange { field: string; from: MemberValue; to: MemberValue }
 export type ImportPreviewRow =
-  | { code: string; action: 'create' | 'update' | 'unchanged'; baseVersion: number | null; changes: ImportChange[] }
+  | { code: string; action: 'create' | 'update' | 'unchanged'; baseVersion: number | null; changes: ImportChange[]; duplicates?: string[] }
   | { code: string; action: 'error'; errors: FieldError[] };
 /** `expectedVersion` null means create. */
 export type ImportCommitRow = ImportRow & { expectedVersion: number | null };
@@ -171,7 +184,7 @@ export interface ImportResult { batchId: string | null; rows: ImportResultRow[] 
 /** The change request Functions; part of MdmFunctionsSchema. */
 export type ChangeRequestFunctionsSchema = {
   submitChangeRequest: { input: { input: MemberKey & { kind: ChangeKind; baseVersion?: number; name?: string | null; values?: Record<string, MemberValue>; status?: MemberStatus; channel?: 'ui' | 'api' } }; output: Result<ChangeRequestSummary> };
-  submitChangeRequests: { input: { input: EntityRef & { rows: BatchRowInput[] } }; output: Result<BatchSubmitResult[]> };
+  submitChangeRequests: { input: { input: EntityRef & { rows: BatchRowInput[]; channel?: 'grid' | 'api' } }; output: Result<BatchSubmitResult[]> };
   updateChangeRequest: { input: { input: { id: string; expectedRevision: number } & ProposedChange }; output: Result<ChangeRequestSummary> };
   withdrawChangeRequest: { input: { input: { id: string; expectedRevision: number } }; output: Result<ChangeRequestSummary> };
   decideChangeRequest: { input: { input: { id: string; expectedRevision: number; decision: 'approve' | 'reject'; comment?: string } }; output: Result<ChangeRequestSummary> };
@@ -216,8 +229,8 @@ export type MdmFunctionsSchema = {
     input: { input: MemberKey & { expectedVersion: number; status: MemberStatus; channel?: 'ui' | 'api' } };
     output: Result<MemberRow>;
   };
-  /** Grid save: at most 500 rows, each saved on its own; history channel is always `grid`. */
-  updateMembers: { input: { input: EntityRef & { rows: BatchRowInput[] } }; output: Result<BatchRowResult[]> };
+  /** Batch save: at most 500 rows, each saved on its own; history channel `grid` when the caller says so, else `api`. */
+  updateMembers: { input: { input: EntityRef & { rows: BatchRowInput[]; channel?: 'grid' | 'api' } }; output: Result<BatchRowResult[]> };
   getMemberHistory: { input: { input: MemberKey }; output: HistoryEntry[] };
   listAccess: { input: { input: { modelCode: string | null; entityCode: string | null } }; output: AccessGrant[] };
   grantAccess: { input: { input: GrantInput }; output: Result<AccessGrant> };
@@ -231,4 +244,9 @@ export type MdmFunctionsSchema = {
   /** Dry run of up to 500 import rows through the normal save checks; nothing is written. */
   previewImport: { input: { input: EntityRef & { rows: ImportRow[] } }; output: Result<ImportPreviewRow[]> };
   importMembers: { input: { input: EntityRef & { rows: ImportCommitRow[]; batchId?: string } }; output: Result<ImportResult> };
+  /** Administrators; creates when `id` is absent, else replaces the rule. At most 10 rules per entity. */
+  saveDuplicateRule: { input: { input: EntityRef & { id?: string; name: string; fields: DuplicateRuleField[] } }; output: Result<DuplicateRuleDto> };
+  deleteDuplicateRule: { input: { input: EntityRef & { id: string } }; output: Result<null> };
+  /** Possible duplicates of a new or edited member among those the caller can read (best 20). `code`: the member itself, excluded. */
+  findDuplicates: { input: { input: EntityRef & { code?: string; name?: string | null; values: Record<string, MemberValue> } }; output: DuplicateResult };
 } & ChangeRequestFunctionsSchema;

@@ -143,4 +143,18 @@ export const MIGRATIONS: Migration[] = [
       `ALTER TABLE mdm.ChangeRequest ADD CONSTRAINT CK_ChangeRequest_channel CHECK (channel IN ('ui','grid','import','api','rollback'))`,
     ],
   },
+  {
+    version: 6,
+    batches: [
+      `CREATE TABLE mdm.DuplicateRule (
+         id uniqueidentifier NOT NULL DEFAULT NEWSEQUENTIALID() PRIMARY KEY,
+         entityId uniqueidentifier NOT NULL REFERENCES mdm.Entity(id),
+         name nvarchar(200) NOT NULL,
+         fields nvarchar(4000) NOT NULL,
+         updatedBy nvarchar(254) NOT NULL,
+         updatedAt datetime2(3) NOT NULL DEFAULT SYSUTCDATETIME(),
+         CONSTRAINT UQ_DuplicateRule_entity_name UNIQUE (entityId, name))`,
+      `CREATE INDEX IX_DuplicateRule_entity ON mdm.DuplicateRule (entityId)`,
+    ],
+  },
 ];

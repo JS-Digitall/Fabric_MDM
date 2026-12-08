@@ -191,7 +191,7 @@ describe('MemberList', () => {
       expect(cell('C1', 'segment')).toHaveClass('is-changed');
       fireEvent.click(screen.getByRole('button', { name: 'Save all' }));
       await waitFor(() => expect(updateCalls()).toHaveLength(1));
-      expect(updateCalls()[0][1]).toEqual({ modelCode: 'crm', entityCode: 'Customer', rows: [{ code: 'C1', expectedVersion: 1, values: { segment: 'ENT' } }] });
+      expect(updateCalls()[0][1]).toEqual({ modelCode: 'crm', entityCode: 'Customer', channel: 'grid', rows: [{ code: 'C1', expectedVersion: 1, values: { segment: 'ENT' } }] });
       await waitFor(() => expect(screen.queryByText('1 row changed')).toBeNull());
       expect(cell('C1', 'segment')).toHaveTextContent('ENT');
       expect(cell('C1', 'segment')).not.toHaveClass('is-changed');
@@ -299,7 +299,7 @@ describe('MemberList', () => {
       expect(cell('C1', 'status')).toHaveTextContent('Active');
       fireEvent.click(screen.getByRole('button', { name: 'Save all' }));
       await waitFor(() => expect(updateCalls()).toHaveLength(1));
-      expect(updateCalls()[0][1]).toEqual({ modelCode: 'crm', entityCode: 'Customer', rows: [
+      expect(updateCalls()[0][1]).toEqual({ modelCode: 'crm', entityCode: 'Customer', channel: 'grid', rows: [
         { code: 'C1', expectedVersion: 1, name: 'N1', values: { segment: 'SMB' } }, // masked region not written
         { code: 'C2', expectedVersion: 1, name: 'N2', values: { segment: 'ENT' } },
       ] });
@@ -339,7 +339,7 @@ describe('MemberList', () => {
         expect(screen.queryByRole('button', { name: 'Save all' })).toBeNull();
         fireEvent.click(screen.getByRole('button', { name: 'Submit 1 for approval' }));
         await waitFor(() => expect(submitCalls()).toHaveLength(1));
-        expect(submitCalls()[0][1]).toEqual({ modelCode: 'crm', entityCode: 'Customer', rows: [{ code: 'C1', expectedVersion: 1, values: { segment: 'ENT' } }] });
+        expect(submitCalls()[0][1]).toEqual({ modelCode: 'crm', entityCode: 'Customer', channel: 'grid', rows: [{ code: 'C1', expectedVersion: 1, values: { segment: 'ENT' } }] });
         expect(updateCalls()).toHaveLength(0);
         await waitFor(() => expect(screen.queryByText('1 row changed')).toBeNull());
         await waitFor(() => expect(cell('C1', 'code')).toHaveTextContent('pending'));
