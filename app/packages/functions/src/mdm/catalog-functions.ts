@@ -68,7 +68,7 @@ async function entityDto(db: sql.ConnectionPool, meta: EntityMeta, caller: Calle
   const { modelCode, code, scopeAttrs } = meta;
   return {
     code, name: meta.name, description: meta.description, isReference: meta.isReference, editMode: meta.editMode,
-    scopeAttrs,
+    scopeAttrs, duplicateRules: meta.duplicateRules,
     attributes: withAccess(meta, caller, await loadRules(db, modelCode, code)),
     canAdmin: scopeFor(caller, modelCode, code, 'admin', scopeAttrs) !== null,
     canWrite: scopeFor(caller, modelCode, code, 'write', scopeAttrs) !== null,

@@ -13,6 +13,7 @@ import { propose, submitOne } from './change-request-functions.js';
 import {
   checkCreate, checkUpdate, context, editMember, fail, fe, inTx, insertMember, maskMember, ok, readRow, Refusal, scopeOf, toMember, writeUpdate, type Ctx,
 } from './member-core.js';
+import { decimalKey } from './duplicates.js';
 import { coerce } from './validate.js';
 
 type In<K extends keyof MdmFunctionsSchema> = MdmFunctionsSchema[K]['input']['input'];
@@ -24,13 +25,6 @@ export async function importContext(ctx: SqlContext, modelCode: string, entityCo
   const c = await context(ctx, modelCode, entityCode, 'read');
   const op = c.meta.editMode === 'approval' ? 'submit' : 'write';
   return { ...c, scope: requireScope(c.caller, c.meta.modelCode, c.meta.code, op, c.meta.scopeAttrs) };
-}
-
-/** Decimal text without sign of zero, leading or trailing zeros: '12.50' and '12.5' compare equal. */
-function decimalKey(s: string): string {
-  const [int, frac = ''] = s.replace(/^-/, '').split('.');
-  const mag = (int.replace(/^0+/, '') || '0') + (frac.replace(/0+$/, '') ? `.${frac.replace(/0+$/, '')}` : '');
-  return s.startsWith('-') && mag !== '0' ? `-${mag}` : mag;
 }
 
 /** Whether a file value equals the stored canonical value once both are read as the attribute's type. */

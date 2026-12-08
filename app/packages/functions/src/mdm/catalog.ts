@@ -1,6 +1,6 @@
 // Loads model/entity/attribute metadata from the mdm schema.
 import sql from 'mssql';
-import type { AttributeDto, DataType, EntityDto, ScopeAttrs } from '@rayfin-app/shared';
+import type { AttributeDto, DataType, DuplicateRuleDto, EntityDto, ScopeAttrs } from '@rayfin-app/shared';
 import type { AttributeRule } from './authz.js';
 import { SYSTEM_FIELDS, type FieldDef } from '../query.js';
 
@@ -52,12 +52,12 @@ export function toField(a: AttributeDto): FieldDef {
   return { code: a.code, type: a.dataType, length: a.length, precision: a.precision, scale: a.scale, mandatory: a.mandatory, reference: a.reference };
 }
 
-function toMeta(e: EntityRow, attrs: AttributeDto[]): EntityMeta {
+function toMeta(e: EntityRow, attrs: AttributeDto[], rules: DuplicateRuleDto[] = []): EntityMeta {
   const sorted = [...attrs].sort((a, b) => a.displayOrder - b.displayOrder || a.code.localeCompare(b.code));
   return {
     id: e.id, modelCode: e.modelCode, code: e.code, name: e.name, description: e.description, isReference: e.isReference,
     editMode: e.editMode, scopeAttrs: [e.scopeAttr1, e.scopeAttr2, e.scopeAttr3] as ScopeAttrs,
-    attributes: sorted, owners: parseOwners(e.owners), fields: [...SYSTEM_FIELDS, ...sorted.map(toField)],
+    attributes: sorted, owners: parseOwners(e.owners), fields: [...SYSTEM_FIELDS, ...sorted.map(toField)], duplicateRules: rules,
   };
 }
 

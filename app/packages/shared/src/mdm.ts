@@ -67,7 +67,20 @@ export interface EntityDto {
   canSubmit: boolean;
   canApprove: boolean;
   owners: string[];
+  /** Possible-duplicate rules (B-11): a member matching any rule is flagged, never blocked. */
+  duplicateRules: DuplicateRuleDto[];
 }
+
+/** exact: same value (text ignoring case and outer spaces); normalized: also ignoring accents, punctuation and spacing; fuzzy: similar text. */
+export type MatchMethod = 'exact' | 'normalized' | 'fuzzy';
+/** `field` is `name` or an attribute code; `threshold` (fuzzy only) is the minimum similarity, 0.5..1. */
+export interface DuplicateRuleField { field: string; method: MatchMethod; threshold?: number }
+/** All fields must match for the rule to match. */
+export interface DuplicateRuleDto { id: string; name: string; fields: DuplicateRuleField[] }
+/** `score`: 1 for exact/normalized, the similarity for fuzzy (the weakest field of the best rule). `rules`: names of every matching rule. */
+export interface DuplicateMatch { code: string; name: string | null; status: MemberStatus; score: number; rules: string[] }
+/** `truncated`: the entity was larger than the scan cap and only part of it was checked. */
+export interface DuplicateResult { matches: DuplicateMatch[]; truncated: boolean }
 
 export interface ModelDto {
   code: string;
