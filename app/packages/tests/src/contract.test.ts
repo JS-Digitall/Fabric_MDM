@@ -32,3 +32,20 @@ test('there is no delete function', () => {
   const config = new Set(['deleteDuplicateRule']);
   expect(meta.functions.filter((f) => /delete|remove|purge/i.test(f.functionName) && !config.has(f.functionName))).toEqual([]);
 });
+
+// docs/api.md is the developer guide for outside callers (B-24/25, B-32); it must not drift from the contract.
+const apiGuide = () => readFileSync(fileURLToPath(new URL('../../../../docs/api.md', import.meta.url)), 'utf8');
+
+test('every function is documented in docs/api.md', () => {
+  const doc = apiGuide();
+  for (const name of MDM_FUNCTION_NAMES) expect(doc, name).toContain(`\`${name}\``);
+});
+
+test('every field error code is documented in docs/api.md', () => {
+  const shared = readFileSync(fileURLToPath(new URL('../../shared/src/mdm.ts', import.meta.url)), 'utf8');
+  const union = /interface FieldError \{[\s\S]*?code:([^;]+);/.exec(shared)![1];
+  const codes = [...union.matchAll(/'(\w+)'/g)].map((x) => x[1]);
+  expect(codes.length).toBeGreaterThan(10);
+  const doc = apiGuide();
+  for (const code of codes) expect(doc, code).toContain(`\`${code}\``);
+});

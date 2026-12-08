@@ -229,7 +229,7 @@ export type MdmFunctionsSchema = {
     input: { input: MemberKey & { expectedVersion: number; status: MemberStatus; channel?: 'ui' | 'api' } };
     output: Result<MemberRow>;
   };
-  /** Grid save: at most 500 rows, each saved on its own; history channel is always `grid`. */
+  /** Batch save: at most 500 rows, each saved on its own; history channel `grid` when the caller says so, else `api`. */
   updateMembers: { input: { input: EntityRef & { rows: BatchRowInput[]; channel?: 'grid' | 'api' } }; output: Result<BatchRowResult[]> };
   getMemberHistory: { input: { input: MemberKey }; output: HistoryEntry[] };
   listAccess: { input: { input: { modelCode: string | null; entityCode: string | null } }; output: AccessGrant[] };

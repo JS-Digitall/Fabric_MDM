@@ -157,6 +157,15 @@ Administrators set up to 10 rules per entity in the catalog designer. A rule com
 - While a member is entered or edited, the form lists *Possible duplicates* with links. The import preview flags matching rows.
 - Duplicates are flagged, never blocked. Only members the user can read are compared, retired members are left out, and a rule on a field the user cannot read is skipped. At most 50,000 members are checked per entity.
 
+### API
+Other systems read and write master data through the same Functions the app uses, under the same roles, row scope, field access, approval and history. There is no separate API service.
+
+- Sign in with a delegated Entra token of a dedicated integration account (`Item.Execute.All`). Service principals are not supported.
+- Read with `queryMembers` (paged, with a `modifiedAt` watermark for changes since the last run). Write back with `updateMembers`, or `submitChangeRequests` on approval entities, up to 500 rows per call with per-row results.
+- Writes show in history under the channel `api`.
+
+See the [API guide](docs/api.md) for setup, the TypeScript client, every Function, limits and worked examples.
+
 ### Security
 - Five roles: administrator, steward, requestor, approver and reader (`readonly`).
 - Grants per model or entity, limited by row scope.

@@ -105,6 +105,6 @@ Audience: a developer at a client integrating a downstream system. Plain languag
 1. **TypeScript SDK is the supported client.** Other languages use raw HTTP at their own risk until Rayfin stabilises the envelope.
 2. **Integrations use a dedicated user account** (delegated token), not a service principal. This is a platform limit. That account counts as a licensed Fabric user.
 3. **Omitted channel on batch writes means `api`.** This changes the default from `grid`; the grid UI now opts in explicitly.
-4. **No "changed since" read.** Downstream incremental sync polls `queryMembers` (sorted by a field) or reads the semantic model or OneLake. Add a delta endpoint if a client asks.
+4. **No separate "changed since" endpoint.** `queryMembers` already filters and sorts on the system field `modifiedAt`, so incremental sync keeps a watermark (pinned by `api.int.test.ts`). Hard deletes do not exist; retirements show up as changes.
 5. **No outbound notifications.** Webhooks and events are out of scope.
 6. **The Entra exchange is verified only on a deployed item.** Local tests use password sign-in.
