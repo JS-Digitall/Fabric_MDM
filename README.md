@@ -4,7 +4,7 @@
 
 <br>
 
-![Status](https://img.shields.io/badge/status-phase%204a%20of%206-11706a)
+![Status](https://img.shields.io/badge/status-phase%204%20of%206-11706a)
 ![Node](https://img.shields.io/badge/node-%E2%89%A5%2022.13-339933)
 ![Runs on](https://img.shields.io/badge/runs%20on-Rayfin%20%2F%20Fabric%20Apps%20(preview)-5f6670)
 
@@ -23,7 +23,7 @@ Administrators design models, entities and attributes at runtime, in the app. St
 
 ## Status
 
-Phases 0 to 3, 4a (import and export) and 4b (duplicate rules) are done. They run locally on **rayfin-local** and **SQL Server**. Nothing is deployed to Fabric yet; that is phase 5.
+Phases 0 to 4 are done, including import and export, duplicate rules and the [API](docs/api.md). They run locally on **rayfin-local** and **SQL Server**. Nothing is deployed to Fabric yet; that is phase 5.
 
 | Phase | Scope | Done |
 |---|---|---|
@@ -31,7 +31,7 @@ Phases 0 to 3, 4a (import and export) and 4b (duplicate rules) are done. They ru
 | 1. Metadata and members | Designer for models, entities and attributes; members with lifecycle, search and history | ✅ |
 | 2. Security | Roles, entity, attribute and row scope, sensitive fields, audit log | ✅ |
 | 3. Stewardship | Grid bulk edit, change requests with approval, history and rollback | ✅ |
-| 4. Data in and out | Import wizard, export (4a, done); duplicate rules (4b, done); documented API (4c, next) | 4a ✅ 4b ✅ |
+| 4. Data in and out | Import wizard, export (4a, done); duplicate rules (4b, done); documented API (4c, done) | ✅ |
 | 5. Fabric dev workspace | First real deploy, publication to the Lakehouse, separate environments | |
 | 6. Operations and open-source readiness | Retention, monitoring, configuration sync, docs, licence, sample config | |
 

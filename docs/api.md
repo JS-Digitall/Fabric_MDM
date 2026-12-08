@@ -161,7 +161,7 @@ Read the catalog at the start of each run, not once at build time, because admin
 
 A value that is not in `values` and is listed in `masked` is hidden, not empty.
 
-**Changes since the last run.** Keep the highest `modifiedAt` you have read, the "watermark". Next time, query with `{ field: 'modifiedAt', op: 'gt', value: watermark }` and order by `modifiedAt`. Status changes count as changes, so retired members show up too.
+**Changes since the last run.** Keep the highest `modifiedAt` you have read, the "watermark". Next time, query with `{ field: 'modifiedAt', op: 'ge', value: watermark minus a few minutes }` and order by `modifiedAt`. The overlap catches writes that committed late or share a timestamp, so make your downstream upsert idempotent (compare `version`). Status changes count as changes, so retired members show up too.
 
 **One member and its history.**
 - `getMember` returns one member by `code`, or `null`.
@@ -310,16 +310,17 @@ The response is an SDK envelope with `status`, `output` and `errors`. Today `out
 ```ts
 const fns = client.functions;
 let after: string | undefined;
-let watermark = await loadWatermark(); // null on the first run
+const since = await loadWatermark(); // null on the first run; minus a few minutes of overlap
+let watermark = since;
 do {
   const page = await fns.queryMembers.invoke({ input: {
     modelCode: 'Vendors', entityCode: 'Supplier',
-    filters: watermark ? [{ field: 'modifiedAt', op: 'gt', value: watermark }] : [],
+    filters: since ? [{ field: 'modifiedAt', op: 'ge', value: since }] : [],
     orderBy: [{ field: 'modifiedAt', dir: 'asc' }],
     pageSize: 500, after,
   } });
   for (const m of page.rows) {
-    await upsertDownstream(m.code, m.status, m.values); // m.masked: fields this account cannot read
+    await upsertDownstream(m.code, m.version, m.status, m.values); // idempotent; m.masked: fields this account cannot read
     watermark = m.modifiedAt;
   }
   after = page.nextCursor ?? undefined;
