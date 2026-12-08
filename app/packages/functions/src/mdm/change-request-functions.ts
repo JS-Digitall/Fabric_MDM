@@ -121,7 +121,7 @@ udf.func('submitChangeRequests', async (input: In<'submitChangeRequests'>, ctx: 
   for (const row of rows) {
     const code = row.code;
     try {
-      const r = await submitOne(c, 'update', code, row.expectedVersion, { name: row.name, values: row.values }, 'grid', batchId);
+      const r = await submitOne(c, 'update', code, row.expectedVersion, { name: row.name, values: row.values }, input.channel === 'grid' ? 'grid' : 'api', batchId);
       results.push(r.ok ? { code, ok: true, request: r.value } : { code, ok: false, errors: r.errors });
     } catch (e) {
       // Missing and out-of-scope rows get the same answer: no existence oracle.

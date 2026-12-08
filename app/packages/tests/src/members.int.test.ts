@@ -184,9 +184,18 @@ describe('updateMembers', () => {
     expect(await steward.functions.getMember.invoke({ input: key('B2') })).toMatchObject({ version: 1 });
   });
 
-  test('history records channel grid', async () => {
-    const h = await steward.functions.getMemberHistory.invoke({ input: key('B1') });
-    expect(h[0]).toMatchObject({ version: 2, channel: 'grid' });
+  test('history records channel api unless the caller says grid', async () => {
+    await create(steward, 'B5', { region: 'EMEA' });
+    await create(steward, 'B6', { region: 'EMEA' });
+    const send = (code: string, expectedVersion: number, channel?: string) =>
+      steward.functions.updateMembers.invoke({ input: { modelCode: m, entityCode: 'Customer', rows: [{ code, expectedVersion, values: { segment: `V${expectedVersion}` } }], channel: channel as never } });
+    expect((await send('B5', 1)).ok).toBe(true);
+    expect((await send('B6', 1, 'grid')).ok).toBe(true);
+    expect((await send('B5', 2, 'ui')).ok).toBe(true);
+    const latest = async (code: string) => (await steward.functions.getMemberHistory.invoke({ input: key(code) }))[0];
+    expect(await latest('B6')).toMatchObject({ version: 2, channel: 'grid' });
+    const b5 = await steward.functions.getMemberHistory.invoke({ input: key('B5') });
+    expect(b5.slice(0, 2)).toMatchObject([{ version: 3, channel: 'api' }, { version: 2, channel: 'api' }]);
   });
 
   test('stale version is a row conflict', async () => {

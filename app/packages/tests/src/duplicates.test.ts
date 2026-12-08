@@ -112,13 +112,13 @@ describe('ruleErrors', () => {
 });
 
 describe('matchDuplicates performance', () => {
-  test('one fuzzy rule: 20 candidates against 50,000 members within 3 s', () => {
+  test('one fuzzy rule: 20 candidates against 50,000 members within 6 s', () => {
     const rules: DuplicateRuleDto[] = [{ id: 'r', name: 'Similar', fields: [{ field: 'name', method: 'fuzzy', threshold: 0.85 }] }];
     const word = (i: number) => `Company ${(i * 7919).toString(36)} Holding ${(i * 104729).toString(36)} GmbH`;
     const pool: PoolRow[] = Array.from({ length: 50_000 }, (_, i) => ({ code: `M${i}`, name: word(i), status: 'active', values: {} }));
     const start = performance.now();
     for (let i = 0; i < 20; i++) matchDuplicates(rules, { name: 'text' }, { name: word(i * 2_500), values: {} }, pool);
-    expect(performance.now() - start).toBeLessThan(3_000);
+    expect(performance.now() - start).toBeLessThan(6_000) // ~1.5 s alone; headroom for the parallel full suite, still catches the old 11 s;
   });
 });
 

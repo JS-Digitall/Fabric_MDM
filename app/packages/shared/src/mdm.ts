@@ -184,7 +184,7 @@ export interface ImportResult { batchId: string | null; rows: ImportResultRow[] 
 /** The change request Functions; part of MdmFunctionsSchema. */
 export type ChangeRequestFunctionsSchema = {
   submitChangeRequest: { input: { input: MemberKey & { kind: ChangeKind; baseVersion?: number; name?: string | null; values?: Record<string, MemberValue>; status?: MemberStatus; channel?: 'ui' | 'api' } }; output: Result<ChangeRequestSummary> };
-  submitChangeRequests: { input: { input: EntityRef & { rows: BatchRowInput[] } }; output: Result<BatchSubmitResult[]> };
+  submitChangeRequests: { input: { input: EntityRef & { rows: BatchRowInput[]; channel?: 'grid' | 'api' } }; output: Result<BatchSubmitResult[]> };
   updateChangeRequest: { input: { input: { id: string; expectedRevision: number } & ProposedChange }; output: Result<ChangeRequestSummary> };
   withdrawChangeRequest: { input: { input: { id: string; expectedRevision: number } }; output: Result<ChangeRequestSummary> };
   decideChangeRequest: { input: { input: { id: string; expectedRevision: number; decision: 'approve' | 'reject'; comment?: string } }; output: Result<ChangeRequestSummary> };
@@ -230,7 +230,7 @@ export type MdmFunctionsSchema = {
     output: Result<MemberRow>;
   };
   /** Grid save: at most 500 rows, each saved on its own; history channel is always `grid`. */
-  updateMembers: { input: { input: EntityRef & { rows: BatchRowInput[] } }; output: Result<BatchRowResult[]> };
+  updateMembers: { input: { input: EntityRef & { rows: BatchRowInput[]; channel?: 'grid' | 'api' } }; output: Result<BatchRowResult[]> };
   getMemberHistory: { input: { input: MemberKey }; output: HistoryEntry[] };
   listAccess: { input: { input: { modelCode: string | null; entityCode: string | null } }; output: AccessGrant[] };
   grantAccess: { input: { input: GrantInput }; output: Result<AccessGrant> };

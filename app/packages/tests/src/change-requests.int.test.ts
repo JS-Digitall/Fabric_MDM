@@ -189,9 +189,16 @@ describe('submit', () => {
     const [b1, b2, b3] = r.value;
     expect(b2).toMatchObject({ code: 'B2', ok: false, errors: [expect.objectContaining({ field: 'segment', code: 'tooLong' })] });
     if (!b1.ok || !b3.ok) throw new Error('expected B1 and B3 to be submitted');
-    expect(b1.request).toMatchObject({ code: 'B1', channel: 'grid', kind: 'update' });
+    expect(b1.request).toMatchObject({ code: 'B1', channel: 'api', kind: 'update' });
     expect(b1.request.batchId).toBeTruthy();
     expect(b3.request.batchId).toBe(b1.request.batchId);
+  });
+
+  test('submitChangeRequests records channel grid only when the caller says so', async () => {
+    const r = await requestor.functions.submitChangeRequests.invoke({ input: { modelCode: m, entityCode: 'Customer', channel: 'grid', rows: [
+      { code: 'B2', expectedVersion: 1, values: { segment: 'Y' } },
+    ] } });
+    expect(r.ok && r.value[0]).toMatchObject({ code: 'B2', ok: true, request: { channel: 'grid' } });
   });
 
   test('a direct entity takes no change requests', async () => {
