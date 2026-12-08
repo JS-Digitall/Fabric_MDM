@@ -102,7 +102,7 @@ interface FieldError { field: string | null; code: FieldErrorCode; message: stri
 | `approvalRequired` | The entity needs approval: submit a change request instead |
 | `pending` | The member already has an open change request |
 
-**Refusals are thrown.** These include no role on the entity, an unknown model or entity, a filter on a field you cannot read, and an invalid identifier. They arrive as a `FunctionsError` from `@microsoft/rayfin-functions`, with a message. Catch it, log it, and do not retry: the same input fails again.
+**Refusals are thrown.** These include no role on the entity, an unknown model or entity, a filter on a field you cannot read, and an invalid identifier. They arrive as a `FunctionsError` from `@microsoft/rayfin-functions`, with a message. Catch it and log it. Do not retry these refusals: the same input fails again. Other thrown errors (an unexpected server error, a timeout) may be temporary.
 
 **Values.**
 - Member values are `string | number | boolean | null`.
@@ -139,7 +139,7 @@ Read the catalog at the start of each run, not once at build time, because admin
 
 - `pageSize` is clamped to 1–500.
 - Pass the previous `nextCursor` as `after`. It is `null` on the last page.
-- Paging is keyset based: it is stable while other people edit, and it never skips or repeats a member.
+- Paging is keyset based: the cursor holds the last row's sort values plus `id`. With the default order (`id`) or a sort on a field that does not change during the run, it never skips or repeats a member while other people edit. When you sort on a field that can change (`name`, `modifiedAt`, an attribute), a member edited mid-run can come back on a later page or, if it moves before the cursor, be missed until the next run. Make your downstream upsert idempotent.
 - Filter operators: `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `contains`, `startsWith`, `in` (at most 500 values) and `isNull` (`value: false` means "is not null").
 - `search` matches `code` or `name`.
 - Besides attributes, you can filter and sort on the system fields `code`, `name`, `status`, `version`, `modifiedBy` and `modifiedAt`.
@@ -162,6 +162,11 @@ Read the catalog at the start of each run, not once at build time, because admin
 A value that is not in `values` and is listed in `masked` is hidden, not empty.
 
 **Changes since the last run.** Keep the highest `modifiedAt` you have read, the "watermark". Next time, query with `{ field: 'modifiedAt', op: 'ge', value: watermark minus a few minutes }` and order by `modifiedAt`. The overlap catches writes that committed late or share a timestamp, so make your downstream upsert idempotent (compare `version`). Status changes count as changes, so retired members show up too.
+
+Some changes do not touch `modifiedAt`, so the watermark does not see them. Run a full read (no watermark) when:
+
+- the catalog shows a new attribute (adding one with a default fills existing members without changing them);
+- the account's role, row scope or field access changed (members or values it could not see before are not "changed").
 
 **One member and its history.**
 - `getMember` returns one member by `code`, or `null`.
@@ -285,7 +290,14 @@ All of these are *app administration*. A model administrator can change only the
 | `findDuplicates` matches | best 20 |
 | Time per call | 250 seconds |
 
-Retry only on `conflict` (after re-reading) and on network or timeout errors. A row error such as `required` or `forbiddenField` fails the same way every time.
+Retry these:
+
+- `conflict`, after reading the member again;
+- a batch row with `invalid` and the message "Could not be saved, try again" (a passing database error);
+- `pending`, once the open change request is decided;
+- network and timeout errors.
+
+Other row errors, such as `required` or `forbiddenField`, fail the same way every time until the data or the account's access changes.
 
 ## 9. Raw HTTP (informative)
 
@@ -349,7 +361,7 @@ const res = entity.editMode === 'approval'
 if (!res.ok) throw new Error(res.errors.map((e) => e.message).join('; ')); // whole batch refused
 for (const row of res.value) {
   if (row.ok) continue;
-  if (row.errors.some((e) => e.code === 'conflict')) retryLater(row.code); // changed by someone else
+  if (row.errors.some((e) => e.code === 'conflict' || e.code === 'pending' || e.message === 'Could not be saved, try again')) retryLater(row.code);
   else report(row.code, row.errors);
 }
 ```
