@@ -6,6 +6,7 @@ import {
   Notice, RevisionTable, StageStrip, StatusBadge, TitleBlock,
 } from '@/ui';
 import { show, useAction, writableValues } from './form';
+import { DuplicateNotice } from './DuplicateNotice';
 import { MOVE_LABEL, STATUS_LABEL, TRANSITIONS } from './lifecycle';
 import { formatRoute } from './route';
 import { ValueInput, type RefOption } from './valueInput';
@@ -335,6 +336,9 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
             );
           })}
         </div>
+        {entity.duplicateRules.length > 0 && (
+          <DuplicateNotice modelCode={modelCode} entityCode={entityCode} code={member?.code} name={form.name} values={form.values} rules={entity.duplicateRules} />
+        )}
         {!inPreview && failure}
         {!readOnly && (
           <div className="flex flex-wrap items-center gap-2">

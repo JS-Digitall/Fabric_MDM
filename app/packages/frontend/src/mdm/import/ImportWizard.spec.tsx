@@ -203,4 +203,17 @@ describe('ImportWizard', () => {
     expect(within(screen.getByRole('dialog')).getAllByRole('combobox')).toHaveLength(2);
     expect(await axe(container)).toHaveNoViolations();
   });
+
+  it('flags possible duplicates in the preview without holding them back', async () => {
+    server((r) => (r.code === 'C1' ? { ...createAll(r), duplicates: ['A1', 'B2'] }
+      : r.code === 'C2' ? { code: 'C2', action: 'update', baseVersion: 1, changes: [], duplicates: ['C9'] } : createAll(r)), okAll());
+    const { container } = open(customer());
+    await upload('Code,Name\nC1,A\nC2,B\nC3,C\n');
+    next(); next();
+    expect(await screen.findByText('2 create · 1 update · 0 no change · 0 errors · 2 possible duplicates')).toBeVisible();
+    expect(screen.getByText('Possible duplicate of A1, B2')).toBeVisible();
+    expect(screen.getByText('Possible duplicate of C9')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Import 3 rows' })).toBeEnabled();
+    expect(await axe(container)).toHaveNoViolations();
+  });
 });

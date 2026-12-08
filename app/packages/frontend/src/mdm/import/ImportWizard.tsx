@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { CircleAlert } from 'lucide-react';
+import { CircleAlert, TriangleAlert } from 'lucide-react';
 import type { EntityDto, FieldError, ImportChange, ImportRow } from '@rayfin-app/shared';
 import { mdm } from '@/lib/mdm';
 import { cn } from '@/lib/utils';
@@ -13,7 +13,7 @@ const CHUNK = 500; // previewImport and importMembers refuse more rows per call
 const STAGES = [{ id: 'file', label: 'File' }, { id: 'map', label: 'Map columns' }, { id: 'preview', label: 'Preview' }, { id: 'done', label: 'Done' }];
 type Step = 'file' | 'map' | 'preview' | 'done';
 type Action = 'create' | 'update' | 'unchanged' | 'error';
-type Checked = { line: number; code: string; row?: ImportRow; action: Action; baseVersion: number | null; changes: ImportChange[]; errors: FieldError[] };
+type Checked = { line: number; code: string; row?: ImportRow; action: Action; baseVersion: number | null; changes: ImportChange[]; errors: FieldError[]; duplicates?: string[] };
 type Outcome = { created: number; updated: number; requested: number; failures: Map<number, string>; sent: number; total: number; error: string | null; failedCall?: boolean };
 type Progress = { verb: 'Checking' | 'Importing'; n: number; total: number };
 
@@ -101,7 +101,7 @@ function Wizard({ modelCode, entity, onClose }: { modelCode: string; entity: Ent
           const { line, row } = part[i];
           out.push(r.action === 'error'
             ? { line, code: row.code, row, action: 'error', baseVersion: null, changes: [], errors: r.errors }
-            : { line, code: row.code, row, action: r.action, baseVersion: r.baseVersion, changes: r.changes, errors: [] });
+            : { line, code: row.code, row, action: r.action, baseVersion: r.baseVersion, changes: r.changes, errors: [], duplicates: r.duplicates });
         });
         setProgress((p) => p && { ...p, n: p.n + part.length });
       }
@@ -161,6 +161,7 @@ function Wizard({ modelCode, entity, onClose }: { modelCode: string; entity: Ent
 
   const counts = checked && Object.fromEntries((['create', 'update', 'unchanged', 'error'] as Action[]).map((k) => [k, checked.filter((c) => c.action === k).length])) as Record<Action, number> | null;
   const toSend = counts ? counts.create + counts.update : 0;
+  const duplicates = checked ? checked.filter((c) => c.duplicates?.length).length : 0;
   const stageIndex = STAGES.findIndex((s) => s.id === step);
   const scrollBox = 'max-h-[50vh] overflow-auto border border-border';
 
@@ -235,7 +236,7 @@ function Wizard({ modelCode, entity, onClose }: { modelCode: string; entity: Ent
           {callError && <Notice tone="danger">{callError}</Notice>}
           {checked && counts && <>
             <div className="flex flex-wrap items-center gap-3">
-              <p className="tabular font-semibold">{`${formatInt(counts.create)} create · ${formatInt(counts.update)} update · ${formatInt(counts.unchanged)} no change · ${formatInt(counts.error)} errors`}</p>
+              <p className="tabular font-semibold">{`${formatInt(counts.create)} create · ${formatInt(counts.update)} update · ${formatInt(counts.unchanged)} no change · ${formatInt(counts.error)} errors${duplicates ? ` · ${formatInt(duplicates)} possible duplicates` : ''}`}</p>
               <label className="ml-auto inline-flex items-center gap-2">
                 <input type="checkbox" checked={errorsOnly} onChange={(e) => setErrorsOnly(e.target.checked)} />Show errors only
               </label>
@@ -251,7 +252,8 @@ function Wizard({ modelCode, entity, onClose }: { modelCode: string; entity: Ent
                     : ACTION_LABEL[c.action],
                   details: c.action === 'error'
                     ? <div>{c.errors.map((e, i) => <div key={i}>{describe([e])}</div>)}</div>
-                    : <div>{c.changes.map((ch) => <div key={ch.field}>{`${fieldName(ch.field)}: ${ch.from === null ? '–' : String(ch.from)} → ${String(ch.to)}`}</div>)}</div>,
+                    : <div>{c.changes.map((ch) => <div key={ch.field}>{`${fieldName(ch.field)}: ${ch.from === null ? '–' : String(ch.from)} → ${String(ch.to)}`}</div>)}
+                      {!!c.duplicates?.length && <div className="inline-flex items-center gap-1"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-status-draft" />{`Possible duplicate of ${c.duplicates.join(', ')}`}</div>}</div>,
                 }))} />
             </div>
           </>}

@@ -64,4 +64,13 @@ describe('CatalogDesigner', () => {
     fireEvent.click(within(customer).getByRole('checkbox', { name: 'Changes need approval' }));
     expect(await within(customer).findByText('2 change requests are still open')).toBeVisible();
   });
+
+  it('shows the duplicate rules of an entity to admins', () => {
+    const catalog = catalogFixture();
+    catalog.models[0].entities[1].duplicateRules = [{ id: 'r1', name: 'Same segment', fields: [{ field: 'segment', method: 'exact' }] }];
+    render(<CatalogDesigner catalog={catalog} model="crm" onChanged={vi.fn()} />);
+    const customer = screen.getByRole('region', { name: /customer/i });
+    expect(within(customer).getByRole('heading', { name: 'Duplicate rules' })).toBeVisible();
+    expect(within(customer).getByText('Same segment: Segment (Exact)')).toBeVisible();
+  });
 });
