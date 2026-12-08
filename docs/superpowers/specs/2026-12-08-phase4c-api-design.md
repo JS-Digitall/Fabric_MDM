@@ -50,7 +50,7 @@ Today the single-row writes (`createMember`, `updateMember`, `setMemberStatus`, 
 
 Change:
 - `updateMembers` and `submitChangeRequests` input gain `channel?: 'grid' | 'api'`.
-- Omitted means `api`, the same default as the single-row writes, so an outside caller who knows nothing about channels is recorded honestly. Any other value also means `api` (reuse `channelOf`).
+- Omitted means `api`, the same default as the single-row writes, so an outside caller who knows nothing about channels is recorded honestly. Any other value, including `ui`, also means `api`. Do not reuse `channelOf`, which lets `ui` through.
 - The grid UI (`MemberList.tsx`) now sends `channel: 'grid'` explicitly.
 - `submitChangeRequest` keeps `ui | api`. `importMembers` keeps `import`. `rollbackMember` keeps `rollback`.
 
