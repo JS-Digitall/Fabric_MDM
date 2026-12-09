@@ -2,6 +2,7 @@ import sql from 'mssql';
 import type { RayfinContext, AudienceType } from '@microsoft/fabric-user-data-functions';
 import type { Role } from '@rayfin-app/shared';
 import { needsRefresh, tokenExpiresAt } from './sql-token.js';
+import { prepareDatabase } from './bootstrap.js';
 
 export type SqlContext = RayfinContext<Record<string, never>, AudienceType.Sql>;
 
@@ -10,6 +11,7 @@ const RETIRE_AFTER_MS = 60_000;
 
 let localPool: Promise<sql.ConnectionPool> | undefined;
 let tokenPool: { pool: Promise<sql.ConnectionPool>; expiresAt: number | null } | undefined;
+let prepared: Promise<void> | undefined;
 
 /**
  * A deployment setting: the Rayfin secret of that name, else the environment variable
@@ -40,7 +42,20 @@ export function getPool(ctx: SqlContext): Promise<sql.ConnectionPool> {
   if (!tokenPool || needsRefresh(tokenPool.expiresAt, Date.now())) {
     const old = tokenPool;
     const token = ctx.Tokens.Sql;
-    const pool: Promise<sql.ConnectionPool> = connectWithToken(ctx, token).catch((e) => {
+    const pool: Promise<sql.ConnectionPool> = connectWithToken(ctx, token).then(async (p) => {
+      // Once per process; a failure is retried on the next pool.
+      prepared ??= prepareDatabase(p, setting(ctx, 'MDM_BOOTSTRAP_ADMIN')).then((r) => {
+        console.log(`[mdm] database prepared: migrations ${r.migrated.join(', ') || 'none'}, bootstrap admin ${r.bootstrapped ? 'granted' : 'not needed'}`);
+      }).catch((e) => {
+        prepared = undefined;
+        throw e;
+      });
+      await prepared.catch(async (e: unknown) => {
+        await p.close().catch(() => undefined);
+        throw e;
+      });
+      return p;
+    }).catch((e) => {
       if (tokenPool?.pool === pool) tokenPool = undefined;
       throw e;
     });
