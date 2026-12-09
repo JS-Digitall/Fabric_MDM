@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, test } from 'vitest';
 import type { MemberValue, Result } from '@rayfin-app/shared';
+import { exportConfig, importConfig, type Fns } from '../../../ops/src/runner.js';
 import { fabricEnabled, lakehouseTables, signInFabric, type FabricClient } from './client.js';
 
 // The phase 5 exit check: the core flows through the deployed app, signed in via Entra (single user).
@@ -142,4 +143,19 @@ describe.skipIf(!fabricEnabled)('Fabric dev deployment', () => {
     }
     expect(seen.map((t) => t.toLowerCase())).toContainEqual(expect.stringMatching(new RegExp(`mdm_pub.*${want}$`)));
   }, 12 * 60_000);
+
+  // Phase 6: the ops commands work against the deployment and change nothing when dry.
+  test('a retention dry run deletes nothing', async () => {
+    const run = ok(await c.functions.applyRetention.invoke({ input: { dryRun: true } }));
+    expect(run.dryRun).toBe(true);
+  });
+
+  test('exporting the configuration and importing it back plans nothing', async () => {
+    const fns = c.functions as unknown as Fns;
+    const pkg = await exportConfig(fns, { withReferenceData: true });
+    expect(pkg.models.some((x) => x.code === m)).toBe(true);
+    const r = await importConfig(fns, pkg, { apply: false, allowConflicts: false, withReferenceData: true, log: () => {} });
+    expect(r.plan.steps).toEqual([]);
+    expect(r.plan.conflicts).toEqual([]);
+  });
 });

@@ -60,6 +60,7 @@ async function main(argv: string[]): Promise<void> {
   if (area === 'retention' && cmd === 'set') {
     const [category, days] = rest;
     if (!CATEGORIES.includes(category as RetentionCategory) || !days) throw new Error(`retention set <${CATEGORIES.join('|')}> <days|off>`);
+    if (days !== 'off' && !/^\d+$/.test(days)) throw new Error(`Days must be a whole number or 'off', not '${days}'`);
     const keepDays = days === 'off' ? null : Number(days);
     const r = await (await connect()).setRetention.invoke({ input: { category: category as RetentionCategory, keepDays } });
     if (!r.ok) throw new Error(r.errors.map((e) => e.message).join('; '));
@@ -79,8 +80,9 @@ async function main(argv: string[]): Promise<void> {
   throw new Error(`Unknown command '${[area, cmd].filter(Boolean).join(' ')}'\n\n${USAGE}`);
 }
 
-// The signed-in client keeps a refresh timer alive, so exit explicitly.
-main(process.argv.slice(2)).then(() => process.exit(0), (e: unknown) => {
+// The signed-in client keeps sockets open, so exit explicitly; exiting at once trips a libuv assertion on Windows.
+const exit = (code: number) => setTimeout(() => process.exit(code), 200);
+main(process.argv.slice(2)).then(() => exit(0), (e: unknown) => {
   console.error(e instanceof Error ? e.message : e);
-  process.exit(1);
+  exit(1);
 });
