@@ -82,10 +82,15 @@ describe.skipIf(!fabricEnabled)('Fabric dev deployment', () => {
 
   test('approval mode: no self-approval, withdraw works', async () => {
     ok(await c.functions.setEditMode.invoke({ input: { ...item, editMode: 'approval' } }));
-    const cr = ok(await c.functions.submitChangeRequest.invoke({ input: { ...item, code: 'I2', kind: 'update', baseVersion: 2, values: { qty: 21 } } }));
-    await expect(c.functions.decideChangeRequest.invoke({ input: { id: cr.id, expectedRevision: cr.revision, decision: 'approve' } })).rejects.toThrow(/forbidden/i);
-    expect(ok(await c.functions.withdrawChangeRequest.invoke({ input: { id: cr.id, expectedRevision: cr.revision } })).state).toBe('withdrawn');
-    ok(await c.functions.setEditMode.invoke({ input: { ...item, editMode: 'direct' } }));
+    try {
+      const cr = ok(await c.functions.submitChangeRequest.invoke({ input: { ...item, code: 'I2', kind: 'update', baseVersion: 2, values: { qty: 21 } } }));
+      // Fabric masks thrown function errors as a generic InternalError, so only the rejection is observable;
+      // withdrawing at the same revision proves the self-approval changed nothing.
+      await expect(c.functions.decideChangeRequest.invoke({ input: { id: cr.id, expectedRevision: cr.revision, decision: 'approve' } })).rejects.toThrow();
+      expect(ok(await c.functions.withdrawChangeRequest.invoke({ input: { id: cr.id, expectedRevision: cr.revision } })).state).toBe('withdrawn');
+    } finally {
+      ok(await c.functions.setEditMode.invoke({ input: { ...item, editMode: 'direct' } }));
+    }
   });
 
   test('rollback to version 1', async () => {
