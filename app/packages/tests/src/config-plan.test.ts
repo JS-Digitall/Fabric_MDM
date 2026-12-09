@@ -1,0 +1,146 @@
+import { describe, expect, test } from 'vitest';
+import type { CatalogDto, EntityDto, FieldRule, Role } from '@rayfin-app/shared';
+import { buildPackage, planConfig, validatePackage, type ConfigPackage, type TargetState } from '../../ops/src/config.js';
+
+const pkg = (): ConfigPackage => ({
+  format: 'fabric-mdm-config', version: 1, exportedAt: '2026-12-09T12:00:00.000Z',
+  models: [
+    {
+      code: 'GEO', name: 'Geography', description: null,
+      entities: [{
+        code: 'Country', name: 'Country', description: null, isReference: true, editMode: 'direct', scopeAttrs: [null, null, null],
+        attributes: [{ code: 'iso2', name: 'ISO code', dataType: 'text', length: 2, precision: null, scale: null, mandatory: true, defaultValue: null,
+          displayOrder: 1, displayWidth: null, description: null, reference: null, isSensitive: false }],
+        fieldAccess: [], duplicateRules: [],
+      }],
+    },
+    {
+      code: 'CRM', name: 'Customers', description: 'All customers',
+      entities: [{
+        code: 'Customer', name: 'Customer', description: null, isReference: false, editMode: 'approval', scopeAttrs: ['country', null, null],
+        attributes: [
+          { code: 'country', name: 'Country', dataType: 'reference', length: null, precision: null, scale: null, mandatory: true, defaultValue: null,
+            displayOrder: 1, displayWidth: null, description: null, reference: { modelCode: 'GEO', entityCode: 'Country' }, isSensitive: false },
+          { code: 'creditLimit', name: 'Credit limit', dataType: 'decimal', length: null, precision: 18, scale: 2, mandatory: false, defaultValue: null,
+            displayOrder: 2, displayWidth: 120, description: null, reference: null, isSensitive: true },
+        ],
+        fieldAccess: [{ attributeCode: 'creditLimit', role: 'requestor', access: 'none' }],
+        duplicateRules: [{ name: 'Same name', fields: [{ field: 'name', method: 'normalized' }] }],
+      }],
+    },
+  ],
+});
+
+const empty = (): TargetState => ({ catalog: { caller: { email: 'a@x', canCreateModels: true, assignments: [] }, models: [] }, rules: {} });
+
+/** The target an earlier import of `p` would leave, as getCatalog and getFieldAccess report it. */
+function targetOf(p: ConfigPackage): TargetState {
+  const rules: Record<string, FieldRule[]> = {};
+  const catalog: CatalogDto = {
+    caller: { email: 'a@x', canCreateModels: true, assignments: [] },
+    models: p.models.map((m) => ({
+      code: m.code, name: m.name, description: m.description, canAdmin: true, owners: [],
+      entities: m.entities.map((e): EntityDto => {
+        rules[`${m.code}.${e.code}`] = [
+          ...e.fieldAccess.map((r) => ({ ...r, isDefault: false })),
+          { attributeCode: e.attributes[0].code, role: 'readonly' as Role, access: 'read', isDefault: true },
+        ];
+        return {
+          code: e.code, name: e.name, description: e.description, isReference: e.isReference, editMode: e.editMode, scopeAttrs: e.scopeAttrs,
+          attributes: e.attributes.map((a) => ({ ...a, access: 'write', filterable: true })),
+          canAdmin: true, canWrite: true, canSubmit: true, canApprove: true, owners: [],
+          duplicateRules: e.duplicateRules.map((r, i) => ({ id: `rule-${i}`, ...r })),
+        };
+      }),
+    })),
+  };
+  return { catalog, rules };
+}
+
+const fns = (p: { steps: { fn: string }[] }) => p.steps.map((s) => s.fn);
+
+describe('planConfig (B-31)', () => {
+  test('an empty target gets models, then every entity, then attributes', () => {
+    const plan = planConfig(pkg(), empty());
+    expect(plan.conflicts).toEqual([]);
+    const f = fns(plan);
+    expect(f.slice(0, 4)).toEqual(['createModel', 'createModel', 'createEntity', 'createEntity']);
+    expect(f.lastIndexOf('createEntity')).toBeLessThan(f.indexOf('addAttribute'));
+    expect(plan.steps.filter((s) => s.fn === 'addAttribute').map((s) => (s.input as { attribute: { code: string } }).attribute.code))
+      .toEqual(['iso2', 'country', 'creditLimit']);
+    expect(f.indexOf('setScopeAttrs')).toBeGreaterThan(f.lastIndexOf('addAttribute'));
+    expect(f).toContain('setEditMode');
+    expect(plan.steps.find((s) => s.fn === 'setFieldAccess')?.input).toEqual({ modelCode: 'CRM', entityCode: 'Customer', attributeCode: 'creditLimit', role: 'requestor', access: 'none' });
+    expect(plan.steps.find((s) => s.fn === 'saveDuplicateRule')?.input).toEqual({ modelCode: 'CRM', entityCode: 'Customer', name: 'Same name', fields: [{ field: 'name', method: 'normalized' }] });
+    expect(plan.steps.every((s) => s.why.length > 0)).toBe(true);
+  });
+
+  test('a target equal to the package needs nothing', () => {
+    expect(planConfig(pkg(), targetOf(pkg()))).toEqual({ steps: [], conflicts: [], notes: [] });
+  });
+
+  test('buildPackage round-trips a target', () => {
+    const t = targetOf(pkg());
+    const built = buildPackage(t.catalog, t.rules, undefined, new Date('2026-12-09T12:00:00.000Z'));
+    expect(built).toEqual(pkg());
+    expect(planConfig(built, t).steps).toEqual([]);
+  });
+
+  test('a different length is a conflict, never a step', () => {
+    const t = targetOf(pkg());
+    t.catalog.models[0].entities[0].attributes[0].length = 3;
+    const plan = planConfig(pkg(), t);
+    expect(plan.steps).toEqual([]);
+    expect(plan.conflicts).toEqual([expect.stringContaining('GEO.Country.iso2')]);
+  });
+
+  test('a different display name is updated', () => {
+    const t = targetOf(pkg());
+    t.catalog.models[0].entities[0].attributes[0].name = 'Old name';
+    expect(planConfig(pkg(), t).steps).toEqual([
+      { fn: 'updateAttribute', input: { modelCode: 'GEO', entityCode: 'Country', code: 'iso2', name: 'ISO code' }, why: expect.any(String) },
+    ]);
+  });
+
+  test('a target field rule missing from the package goes back to the default', () => {
+    const t = targetOf(pkg());
+    t.rules['GEO.Country'].push({ attributeCode: 'iso2', role: 'steward', access: 'read', isDefault: false });
+    expect(planConfig(pkg(), t).steps).toEqual([
+      { fn: 'setFieldAccess', input: { modelCode: 'GEO', entityCode: 'Country', attributeCode: 'iso2', role: 'steward', access: null }, why: expect.any(String) },
+    ]);
+  });
+
+  test('a same-named duplicate rule with other fields is replaced by id; extra target rules are kept', () => {
+    const t = targetOf(pkg());
+    const e = t.catalog.models[1].entities[0];
+    e.duplicateRules = [{ id: 'r1', name: 'Same name', fields: [{ field: 'name', method: 'exact' }] }, { id: 'r2', name: 'Local', fields: [{ field: 'name', method: 'fuzzy', threshold: 0.8 }] }];
+    const plan = planConfig(pkg(), t);
+    expect(plan.steps).toEqual([{ fn: 'saveDuplicateRule', input: { modelCode: 'CRM', entityCode: 'Customer', id: 'r1', name: 'Same name', fields: [{ field: 'name', method: 'normalized' }] }, why: expect.any(String) }]);
+    expect(plan.notes).toEqual([expect.stringContaining('Local')]);
+  });
+
+  test('edit mode and scope dimensions are made equal', () => {
+    const t = targetOf(pkg());
+    const e = t.catalog.models[1].entities[0];
+    e.editMode = 'direct';
+    e.scopeAttrs = [null, null, null];
+    expect(fns(planConfig(pkg(), t))).toEqual(['setScopeAttrs', 'setEditMode']);
+  });
+
+  test('extra models, entities and attributes in the target are kept and noted', () => {
+    const t = targetOf(pkg());
+    t.catalog.models[0].entities[0].attributes.push({ ...t.catalog.models[0].entities[0].attributes[0], code: 'iso3' });
+    t.catalog.models.push({ ...t.catalog.models[0], code: 'LOCAL' });
+    const plan = planConfig(pkg(), t);
+    expect(plan.steps).toEqual([]);
+    expect(plan.notes.join('\n')).toMatch(/LOCAL[\s\S]*GEO\.Country\.iso3|GEO\.Country\.iso3[\s\S]*LOCAL/);
+  });
+});
+
+describe('validatePackage', () => {
+  test('refuses another format or version', () => {
+    expect(() => validatePackage({ format: 'x' })).toThrow(/format/);
+    expect(() => validatePackage({ ...pkg(), version: 2 })).toThrow(/version/);
+    expect(validatePackage(JSON.parse(JSON.stringify(pkg())))).toEqual(pkg());
+  });
+});
