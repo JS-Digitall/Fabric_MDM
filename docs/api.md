@@ -38,7 +38,7 @@ The Rayfin TypeScript SDK is the supported client. It runs in Node.js 20 or late
 npm install @microsoft/rayfin-client @microsoft/rayfin-functions @microsoft/rayfin-auth @microsoft/rayfin-auth-provider-fabric
 ```
 
-The backend URL and the publishable key are in the deployed item's `rayfin.config.json` (`apiUrl`, `publishableKey`). The backend URL is the absolute HTTPS workload URL, including the capacity, workspace and item path.
+The backend URL and the publishable key are in the deployed item's `rayfin.config.json` (`apiUrl`, `publishableKey`). The backend URL is the absolute HTTPS workload URL, including the capacity, workspace and item path, for example `https://westeurope.pbidedicated.windows.net/v1/tenants/<tenant>/workspaces/<workspace>/appbackends/<item>/BaaSService/`. `rayfin up` prints it as *Endpoint*.
 
 ```ts
 import { browserSession } from '@microsoft/rayfin-auth';
@@ -63,7 +63,7 @@ const catalog = await client.functions.getCatalog.invoke({ input: {} });
 client.auth.destroy(); // stop background token refresh when the job ends
 ```
 
-The token exchange happens once. After that the SDK refreshes the session itself.
+The token exchange happens once. After that the SDK refreshes the session itself. Verified on a real Fabric deploy on 2026-12-09: the Fabric test suite signs in exactly this way, with a delegated token of the deploying account.
 
 **Types.** `MdmFunctionsSchema` and the types below are in `app/packages/shared/src/mdm.ts` of this repository. Copy that file, or declare only the Functions you use. The schema maps each Function name to `{ input: { input: ... }; output: ... }`.
 
@@ -102,7 +102,9 @@ interface FieldError { field: string | null; code: FieldErrorCode; message: stri
 | `approvalRequired` | The entity needs approval: submit a change request instead |
 | `pending` | The member already has an open change request |
 
-**Refusals are thrown.** These include no role on the entity, an unknown model or entity, a filter on a field you cannot read, and an invalid identifier. They arrive as a `FunctionsError` from `@microsoft/rayfin-functions`, with a message. Catch it and log it. Do not retry these refusals: the same input fails again. Other thrown errors (an unexpected server error, a timeout) may be temporary.
+**Refusals are thrown.** These include no role on the entity, an unknown model or entity, a filter on a field you cannot read, and an invalid identifier. They arrive as a `FunctionsError` from `@microsoft/rayfin-functions`. Catch it and log it. Do not retry these refusals: the same input fails again. Other thrown errors (an unexpected server error, a timeout) may be temporary.
+
+On Fabric every thrown error reaches you as the same generic `InternalError: An internal execution error occured during function execution`, without the reason. A refusal can't be told apart from a server error. Treat repeated failures for the same input as refusals, and ask the app's operators for the reason: it is in the app's telemetry ([deploy.md](deploy.md#seeing-errors)). Results (`ok: false`) are not affected and carry their errors as usual.
 
 **Values.**
 - Member values are `string | number | boolean | null`.
@@ -261,6 +263,15 @@ For a system-to-system sync, prefer `updateMembers` or `submitChangeRequests`. T
 | `findDuplicates` | Any role | Possible duplicates of a new or edited member |
 | `saveDuplicateRule` | Administrator (*app administration*) | Create or replace a duplicate rule (at most 10 per entity) |
 | `deleteDuplicateRule` | Administrator (*app administration*) | Delete a duplicate rule |
+
+### Publication
+
+| Function | Who | What |
+|---|---|---|
+| `publishEntity` | Administrator (*app administration*) | Append a snapshot of the entity's active members as the next numbered release; optional `note` (at most 500 characters). Returns the release |
+| `listReleases` | Any role | The entity's releases, newest first |
+
+A release is written to the table `pub.<model>_<entity>` in the MDM database, one row per active member, keyed by `releaseNumber` and `code`. Sensitive attributes are left out; reference attributes hold the target's code. An attribute added later is a new column, and older releases hold NULL in it. On Fabric the Lakehouse reaches the table through a shortcut (see [deploy.md](deploy.md)). Analytics reads it there instead of calling the API.
 
 ### Security
 

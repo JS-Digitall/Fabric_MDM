@@ -12,6 +12,7 @@ import { mdm } from '@/lib/mdm';
 import { cn } from '@/lib/utils';
 import { ExportButton } from './import/ExportButton';
 import { ImportWizard } from './import/ImportWizard';
+import { ReleasesButton } from './ReleasePanel';
 import { STATUS_LABEL } from './lifecycle';
 import { formatRoute } from './route';
 import { chunk, parseTsv, toCellValue, withEdit, type RowEdits } from './grid-edit';
@@ -334,6 +335,7 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
             {Object.entries(STATUS_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
           {entity && <ExportButton key={`${modelCode}/${entityCode}`} entity={entity} query={currentQuery()} disabled={dirty} />}
+          {entity && <ReleasesButton key={`rel:${modelCode}/${entityCode}`} modelCode={modelCode} entity={entity} disabled={dirty} />}
           {canEdit && <ImportWizard key={entityKey} modelCode={modelCode} entity={entity} disabled={dirty} onImported={() => setImports((n) => n + 1)} />}
           {dirty && (
             <div className="ml-auto flex items-center gap-2">

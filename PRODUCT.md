@@ -36,7 +36,9 @@ Native to Fabric: it is a Fabric App, stores master data in SQL Server in the cu
 - Phase 4a (shipped): import and export of members - export of the filtered grid to CSV or Excel; import wizard with column mapping, server-checked preview and failed-rows download; on approval entities every row becomes a change request in one inbox batch.
 - Phase 4b (shipped): duplicate rules - administrators define up to 10 rules per entity (exact, ignore case and punctuation, or similar names); the member form and the import preview flag possible duplicates among the members the user can read. Nothing is blocked.
 - Phase 4c (shipped): documented API - outside systems read and write through the same Functions as the app, signed in with a delegated Entra token of an integration account; batch writes from outside record channel api; a developer guide in docs/api.md. Phase 4 (data in and out) is complete.
-- Next: Phase 5 (first deploy to a Fabric dev workspace, publication to the Lakehouse).
+- Phase 5a (shipped): first deploy to a Fabric dev workspace - the app migrates its Fabric SQL database itself and bootstraps the first administrator; a Fabric verification suite signs in through the Entra token exchange (B-24/25 verified); one workspace per environment with a repeatable procedure in docs/deploy.md (B-30).
+- Phase 5b (shipped): publication (B-26) - an administrator publishes an entity as a numbered, immutable release (active members only, sensitive attributes left out) into the SQL table `pub.<model>_<entity>`; Fabric mirrors it to OneLake and a schema shortcut shows it in the Lakehouse `mdm_publication` as `mdm_pub.<model>_<entity>`. Releases are listed per entity in the UI.
+- Next: Phase 6 (operations and open-source readiness).
 - Stack: React 19, Vite, Tailwind v4, AG Grid Community, lucide icons, Rayfin SDK.
 - **Rebrandable per client:** the app is open source and reused by other organisations; no hard-coded brand beyond a replaceable accent and logo.
 - **No external CDNs:** fonts and icons ship with the app or come from the system; locked-down tenants block Google Fonts and similar.

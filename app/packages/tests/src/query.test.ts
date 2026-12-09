@@ -114,6 +114,7 @@ describe('columnType (pure)', () => {
   });
   test('reserved schema refused', () => {
     expect(() => schemaIdent('mdm')).toThrow(/reserved/i);
+    expect(() => schemaIdent('PUB')).toThrow(/Reserved/);
     expect(schemaIdent('crm')).toBe('[crm]');
   });
 });

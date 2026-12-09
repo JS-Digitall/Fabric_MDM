@@ -1,0 +1,107 @@
+# Deploying Fabric MDM to Fabric
+
+How to put Fabric MDM into a Fabric workspace, check that it works, and repeat this for another environment (B-30). Local development stays as described in [dev-setup.md](dev-setup.md).
+
+## Environments
+
+One Fabric workspace per environment (dev, test, prod). Each one has its own app item, SQL database, Lakehouse, secrets and first administrator. Nothing is shared between them. Master data moves between environments only by export and import. Configuration promotion is B-31, phase 6.
+
+| Environment | Workspace | App item | App URL |
+|---|---|---|---|
+| dev (demo tenant `8eb1873b-…`) | Fabric Apps `ca0903ad-f7e3-4c44-8efa-634aab116e5d` | `fabric-mdm` `295f581d-d8c2-42d2-bf92-119a530a3d55` | <https://upper-north-5f49b21c21-westeurope.webapp.fabricapps.net> |
+
+`rayfin/.deployments.json` (git-ignored, per developer) records every workspace you have deployed to. `npx rayfin up list` shows them. `npx rayfin up switch <workspace>` selects the active one, and `rayfin secret` and the Fabric test suite use it.
+
+## Before the first deploy
+
+- A Fabric workspace on a capacity. **F2 is too small.** On F2 the secrets endpoint took more than 10 seconds, the Functions host timed out reading secrets and every call failed. Dev runs on a larger capacity.
+- The Rayfin CLI signed in to the workspace's tenant with the account that will own the app (`npx rayfin login status`). That account becomes the app's identity; see [Who the app runs as](#who-the-app-runs-as).
+- `app/packages/functions/host.json`. The template git-ignores it, so a fresh clone has none and `rayfin up` fails without it. Create it with:
+  ```json
+  {
+    "version": "2.0",
+    "logging": {
+      "applicationInsights": { "samplingSettings": { "isEnabled": true, "excludedTypes": "Request" } },
+      "logLevel": { "default": "Information" }
+    },
+    "extensionBundle": { "id": "Microsoft.Azure.Functions.ExtensionBundle.Preview", "version": "[4.49.0, 5.0.0)" },
+    "watchDirectories": ["dist"]
+  }
+  ```
+
+## Deploy an environment
+
+All commands run from `app/`.
+
+1. **Create the Fabric items.** This is safe to rerun. It creates or finds the SQL database `mdm` and the Lakehouse `mdm_publication`, and never deletes or overwrites anything.
+   ```powershell
+   npm run fabric:setup -- --workspace-id <workspace GUID>
+   ```
+   It prints `MDM_SQL_SERVER=…` and `MDM_SQL_DATABASE=…`. You need both values in step 3.
+2. **Deploy the app.** Do a dry run first.
+   ```powershell
+   npx rayfin up --workspace-id <workspace GUID> --item-name fabric-mdm --dry-run
+   npx rayfin up --workspace-id <workspace GUID> --item-name fabric-mdm
+   ```
+   This takes 3 to 5 minutes. It prints the portal link and the app URL. Never add `--force` or `--allow-takeover` without the product owner's agreement: they can drop data or take over another user's app identity.
+3. **Set the secrets** of the active deployment. Each command reads its value from stdin:
+   ```powershell
+   'server FQDN from step 1' | npx rayfin secret set MDM_SQL_SERVER --stdin
+   'database name from step 1' | npx rayfin secret set MDM_SQL_DATABASE --stdin
+   'first.admin@contoso.com' | npx rayfin secret set MDM_BOOTSTRAP_ADMIN --stdin
+   ```
+   The secret names are committed in `rayfin/rayfin.yml` and `secrets.generated.ts`. The values live only in Fabric.
+4. **Deploy again** (step 2) so the Functions pick up the secrets.
+5. **Open the app** at its URL and sign in as the bootstrap admin. On the first call the app migrates the database itself and makes `MDM_BOOTSTRAP_ADMIN` an administrator. That happens only while no administrator exists, so later changes to the setting do nothing.
+6. **Expose publication in the Lakehouse.** This adds the schema shortcut `mdm_publication/Tables/mdm_pub` → `mdm/Tables/pub`. Fabric mirrors the SQL database's `pub` schema to OneLake, and through this shortcut every published table appears in the Lakehouse as `mdm_pub.<model>_<entity>`. Safe to rerun: an existing shortcut is left alone, and other shortcuts are kept.
+   ```powershell
+   npm run fabric:setup -- --workspace-id <workspace GUID> --shortcut
+   ```
+   It edits the Lakehouse definition, not the shortcuts API, because the Rayfin CLI sign-in has no OneLake scopes. Run it after the first deploy, so that migration 7 has created the `pub` schema.
+7. **Verify** with the Fabric suite (see below).
+
+To update an environment later, repeat step 2. Migrations run on the next call.
+
+## Verify a deployment
+
+```powershell
+npx rayfin up switch <workspace>   # if more than one deployment exists
+npm run test:fabric
+```
+
+The suite signs in as the CLI's cached account through the Entra token exchange, the same way an outside system does ([api.md](api.md)). It creates its own model `F<timestamp>` and walks every Function family:
+- catalog and every data type;
+- members, concurrency and history;
+- query paging and batch update;
+- approval, rollback and import;
+- duplicates, grants and the security log;
+- publication: it publishes release 1 of the test entity, then waits up to 10 minutes for `mdm_pub.<model>_Item` to appear in the Lakehouse SQL endpoint. Mirroring usually takes about a minute.
+
+It never resets the database. Models can't be deleted, so each run leaves its test model behind. Use a dev environment for it, not prod. The account needs to be an administrator in that environment.
+
+Last verified 2026-12-09: 13 of 13 green on dev, and `mdm_pub.FMXG4ULDA_Item` is visible in the Lakehouse. The local unit and integration suites (on SQL Server) cover the full role matrix. That needs several users with passwords, so it can't run on Fabric with a single Entra account.
+
+## Who the app runs as
+
+The deployed Functions connect to the SQL database as **the owner of the app item**, the account that ran the first `rayfin up`. That account is `db_owner` through Fabric, but it has no user (database principal) inside the database. As a result:
+- Entity schemas are created with owner `dbo`. Locally they are owned by the app user.
+- The least-privilege grants of phase 2 (`db:migrate --app-user`) do not apply on Fabric. MDM security is enforced in the Functions, as everywhere.
+- Every row's technical owner is that account. Before going to production, plan to deploy prod with a dedicated service account rather than a person's account (phase 6).
+
+## Seeing errors
+
+Fabric hides the message of any error thrown inside a Function. The caller gets a generic `500 InternalError: An internal execution error occured during function execution`. This also applies to "Forbidden" refusals, such as approving your own change request, so the UI shows a generic error for them on Fabric. Validation failures are returned as results, not thrown, and show normally.
+
+The real message is in the app's telemetry, which is enabled in `rayfin.yml`. Keep it enabled: turning it off deletes the telemetry resource. Query it about 2 to 3 minutes after the call:
+
+```powershell
+npx rayfin telemetry query "traces | where severityLevel >= 3 | project timestamp, operation_Name, message | order by timestamp desc | take 20" --timespan PT1H --json
+```
+
+The `error_message` inside `message` is the real error, for example `Forbidden: change request …`.
+
+## Data visibility in OneLake
+
+Fabric SQL databases mirror **every table** to OneLake. The mirror ignores SQL permissions, MDM roles and masking. Anyone with read access to the SQL database item or the workspace can read every column of every entity table there, **including sensitive attributes**.
+
+So give end users **no role on the workspace**. Share the app item with them instead (Execute permission). Workspace roles are for the people who run the environment.

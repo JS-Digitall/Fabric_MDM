@@ -23,7 +23,7 @@ Administrators design models, entities and attributes at runtime, in the app. St
 
 ## Status
 
-Phases 0 to 4 are done, including import and export, duplicate rules and the [API](docs/api.md). They run locally on **rayfin-local** and **SQL Server**. Nothing is deployed to Fabric yet; that is phase 5.
+Phases 0 to 5 are done, including import and export, duplicate rules and the [API](docs/api.md). Development runs locally on **rayfin-local** and **SQL Server**. The app is deployed to a Fabric dev workspace ([deploy.md](docs/deploy.md)), and published releases appear as tables in the Lakehouse.
 
 | Phase | Scope | Done |
 |---|---|---|
@@ -32,7 +32,7 @@ Phases 0 to 4 are done, including import and export, duplicate rules and the [AP
 | 2. Security | Roles, entity, attribute and row scope, sensitive fields, audit log | ✅ |
 | 3. Stewardship | Grid bulk edit, change requests with approval, history and rollback | ✅ |
 | 4. Data in and out | Import wizard, export (4a, done); duplicate rules (4b, done); documented API (4c, done) | ✅ |
-| 5. Fabric dev workspace | First real deploy, publication to the Lakehouse, separate environments | |
+| 5. Fabric dev workspace | First real deploy and separate environments (5a, done); publication to the Lakehouse (5b, done) | ✅ |
 | 6. Operations and open-source readiness | Retention, monitoring, configuration sync, docs, licence, sample config | |
 
 The full roadmap with exit criteria is in the [design, section 8](docs/superpowers/specs/2026-12-06-fabric-mdm-design.md#8-roadmap).
@@ -92,7 +92,7 @@ Everything runs locally. Nothing touches a Fabric workspace. The full guide is [
    The app opens on <http://localhost:5173>. Restart `serve` with another `--sign-in-as user:<email>` to try another role.
 
 > [!WARNING]
-> Do not run `npm run dev`, `npx rayfin dev` or `npx rayfin up`. They provision or deploy a backend **in Fabric**. Locally, always use `rayfin-local serve`.
+> Do not run `npm run dev` or `npx rayfin dev` locally. They provision a backend **in Fabric**. Locally, always use `rayfin-local serve`. To deploy to Fabric with `npx rayfin up`, follow [docs/deploy.md](docs/deploy.md).
 
 ## What's inside
 
@@ -200,8 +200,8 @@ The full design is in [docs/superpowers/specs/2026-12-06-fabric-mdm-design.md](d
 <details>
 <summary><b>Known limits</b></summary>
 
-- Local only until phase 5. It runs on rayfin-local and SQL Server and has not been deployed to Fabric.
-- No attachments on change requests (phase 5).
+- Deployed to a Fabric dev workspace only; no production deployment yet. On Fabric, refusals (for example approving your own change request) show as a generic error; the reason is in the app's telemetry. See [docs/deploy.md](docs/deploy.md).
+- No attachments on change requests.
 - No notifications. Approvers check their inbox.
 - One approval step per request.
 - Rollback works per member only, not per release.

@@ -249,4 +249,11 @@ export type MdmFunctionsSchema = {
   deleteDuplicateRule: { input: { input: EntityRef & { id: string } }; output: Result<null> };
   /** Possible duplicates of a new or edited member among those the caller can read (best 20). `code`: the member itself, excluded. */
   findDuplicates: { input: { input: EntityRef & { code?: string; name?: string | null; values: Record<string, MemberValue> } }; output: DuplicateResult };
+  /** Model or entity administrators; appends a snapshot of the active members to the entity's publication table. */
+  publishEntity: { input: { input: EntityRef & { note?: string } }; output: Result<ReleaseDto> };
+  /** Anyone with a role on the entity; newest first. */
+  listReleases: { input: { input: EntityRef }; output: ReleaseDto[] };
 } & ChangeRequestFunctionsSchema;
+
+/** One published release of an entity. `table` is the publication table, e.g. `pub.CRM_Customer`. */
+export interface ReleaseDto { number: number; publishedBy: string; publishedAt: string; memberCount: number; note: string | null; table: string }

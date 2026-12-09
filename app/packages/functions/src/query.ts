@@ -26,7 +26,8 @@ export const SYSTEM_FIELDS: FieldDef[] = [
   { code: 'modifiedAt', type: 'date', mandatory: true },
 ];
 
-export const RESERVED_ATTRIBUTE_CODES = new Set(SYSTEM_FIELDS.map((f) => f.code.toLowerCase()));
+// releaseNumber/publishedAt are the publication table's own columns (phase 5b).
+export const RESERVED_ATTRIBUTE_CODES = new Set([...SYSTEM_FIELDS.map((f) => f.code.toLowerCase()), 'releasenumber', 'publishedat']);
 
 /** One assignment's row scope; groups are OR'ed, keys inside a group AND'ed. `{}` = unrestricted. */
 export type ScopeGroup = Partial<Record<'scope1' | 'scope2' | 'scope3', string>>;
@@ -43,7 +44,7 @@ export function ident(name: string): string {
 }
 
 // Model codes become SQL schemas; these hold system objects and must never be reachable.
-const RESERVED_SCHEMAS = new Set(['mdm', 'dbo', 'sys', 'guest', 'information_schema']);
+export const RESERVED_SCHEMAS = new Set(['mdm', 'dbo', 'sys', 'guest', 'information_schema', 'pub']);
 
 export function schemaIdent(model: string): string {
   if (typeof model === 'string' && RESERVED_SCHEMAS.has(model.toLowerCase())) throw new Error(`Reserved schema name: ${model}`);
@@ -248,10 +249,15 @@ export async function createEntityTable(tx: sql.Transaction, model: string, enti
   const table = `${schema}.${ident(entity)}`;
   await tx.request().input('s', sql.NVarChar(128), model)
     // Owned by the executing (app) user, so it can create and alter its tables without db_owner.
+    // On Fabric the app runs as the item owner, who is db_owner without a database principal: dbo.
     .query(`IF SCHEMA_ID(@s) IS NULL BEGIN
-              DECLARE @q nvarchar(max) = N'CREATE SCHEMA ${schema} AUTHORIZATION ' + QUOTENAME(USER_NAME());
+              DECLARE @o sysname = CASE WHEN EXISTS (SELECT 1 FROM sys.database_principals WHERE name = USER_NAME())
+                THEN USER_NAME() ELSE N'dbo' END;
+              DECLARE @q nvarchar(max) = N'CREATE SCHEMA ${schema} AUTHORIZATION ' + QUOTENAME(@o);
               EXEC(@q);
-            END`);
+            END`).catch((e: { precedingErrors?: { message: string }[]; message: string }) => {
+      throw new Error([...(e.precedingErrors ?? []).map((p) => p.message), e.message].join(' | '));
+    });
   await tx.request().batch(`CREATE TABLE ${table} (${SYSTEM_COLUMNS_DDL});`);
   await tx.request().batch(`CREATE INDEX [IX_status] ON ${table} ([status]);`);
 }

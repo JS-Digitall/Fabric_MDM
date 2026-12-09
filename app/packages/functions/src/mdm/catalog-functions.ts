@@ -5,7 +5,7 @@ import type {
   AccessGrant, AttributeDto, CatalogDto, DataType, EntityDto, FieldError, MdmFunctionsSchema, ModelDto, Result, ScopeAttrs,
 } from '@rayfin-app/shared';
 import { getPool, loadCaller, type CallerRoles, type SqlContext } from '../db.js';
-import { addColumn, createEntityTable, ident, RESERVED_ATTRIBUTE_CODES, schemaIdent } from '../query.js';
+import { addColumn, createEntityTable, ident, RESERVED_ATTRIBUTE_CODES, RESERVED_SCHEMAS, schemaIdent } from '../query.js';
 import { adminReach, bestAccess, canCreateModels, canManage, callerEmail, fieldPolicy, requireScope, scopeFor, type AttributeRule } from './authz.js';
 import { openRequestCount } from './member-core.js';
 import { loadAll, loadEntity, loadRules, parseOwners, toField, type EntityMeta } from './catalog.js';
@@ -18,7 +18,6 @@ const udf = new UserDataFunctions();
 const IDENT = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 const NO_SCOPE: ScopeAttrs = [null, null, null];
 const DATA_TYPES = new Set<DataType>(['text', 'int', 'decimal', 'date', 'bool', 'reference']);
-const RESERVED_SCHEMAS = new Set(['mdm', 'dbo', 'sys', 'guest', 'information_schema']);
 const EMAIL = /^[^@\s]+@[^@\s]+$/;
 const MAX_OWNERS = 20;
 

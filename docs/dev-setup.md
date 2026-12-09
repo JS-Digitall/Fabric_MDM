@@ -56,8 +56,8 @@ In phase 1 `mdm_app` was db_owner and created the `mdm` schema, so it still owns
 3. Run `npm run db:migrate` from `app/`. It moves the `mdm` schema from `mdm_app` to `dbo`, takes `mdm_app` out of db_owner and applies the grants. Re-running it is harmless. Without `MDM_SQL_ADMIN_CONNECTION` it refuses (`--app-user` needs an owner login).
 4. Restart `serve`.
 
-## Deployed grants (phase 5)
-When deploying, run `migrate --app-user <app identity name>` as the owner so the deployed app identity gets the same least-privilege grants as `mdm_app` locally.
+## Deployed grants
+On Fabric the app connects as the owner of the app item, who has no user inside the database, so `--app-user` grants do not apply there. See [Who the app runs as](deploy.md#who-the-app-runs-as).
 
 ## Tests
 From `app/`:
@@ -67,8 +67,8 @@ From `app/`:
 
 > ⚠️ `npm run test:int` **wipes the MDM database** (`mdm_dev`) and re-migrates it before running, and leaves its test models behind. It refuses to run against anything but `localhost` and a database named `*_dev` or `*_test`. Re-run `db:migrate --grant …` afterwards.
 
-## Never run
-`npx rayfin up`, `npx rayfin dev`, `npm run dev`. These deploy or provision a backend **in Fabric**.
+## Never run locally
+`npx rayfin dev`, `npm run dev`. These provision a backend **in Fabric**. `npx rayfin up` deploys to Fabric: use it only as described in [deploy.md](deploy.md).
 
 ## Known differences from Fabric
 - rayfin-local 0.3.4 implements SDK 1.36/2.0. The scaffold uses 2.1.0, which `doctor` warns about.

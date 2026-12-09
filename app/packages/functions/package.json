@@ -11,8 +11,8 @@
   },
   "dependencies": {
     "@microsoft/fabric-user-data-functions": "2.1.0",
-    "mssql": "^11.0.3",
-    "@rayfin-app/shared": "*"
+    "@rayfin-app/shared": "*",
+    "mssql": "^12.8.4"
   },
   "devDependencies": {
     "@types/mssql": "^12.3.2",

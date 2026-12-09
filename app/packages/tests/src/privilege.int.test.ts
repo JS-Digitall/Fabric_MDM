@@ -38,6 +38,13 @@ describe('least-privilege app login', () => {
     expect(r.recordset[0].owner).toBe(APP_USER);
   });
 
+  test('the app login can create, fill and drop tables in the pub schema', async () => {
+    const app = await sqlApp();
+    const t = `pub.[${uniqueCode('x')}]`;
+    await app.request().batch(`CREATE TABLE ${t} (id int NOT NULL PRIMARY KEY); ALTER TABLE ${t} ADD v int NULL; INSERT INTO ${t} (id) VALUES (1);`);
+    await app.request().batch(`DROP TABLE ${t}`);
+  });
+
   test('the app login can only read mdm.SchemaVersion', async () => {
     const app = await sqlApp();
     await app.request().query(`SELECT TOP 1 version FROM mdm.SchemaVersion`);

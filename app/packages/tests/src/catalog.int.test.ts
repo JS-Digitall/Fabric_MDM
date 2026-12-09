@@ -57,6 +57,7 @@ describe('metadata functions', () => {
 
   test('reserved and invalid codes are field errors', async () => {
     expect(errorsOf(await admin.functions.createModel.invoke({ input: { code: 'mdm', name: 'x' } }))).toEqual(['code:invalid']);
+    expect(errorsOf(await admin.functions.createModel.invoke({ input: { code: 'Pub', name: 'x' } }))).toEqual(['code:invalid']);
     const m = await model();
     expect(errorsOf(await admin.functions.createEntity.invoke({ input: { modelCode: m, code: 'v_x', name: 'x', isReference: false } }))).toEqual(['code:invalid']);
     for (const code of ['status', '9abc']) {

@@ -104,7 +104,7 @@ Schema `mdm` holds the system tables, created by our versioned migration scripts
 
 ### 5.5 Integration
 - Read/write APIs (B-24/25): the Functions' REST endpoints (Entra-secured). No separate API service.
-- Publication (B-26): **Fabric SQL DB mirrors to OneLake automatically**, so entity tables are queryable in Fabric without our own export. A "published" view per release (`[<model>].[v_<entity>_published]`, active members as of the release, from `mdm.MemberHistory`) is what downstream consumers read. Only testable on a Fabric dev workspace.
+- Publication (B-26): **Fabric SQL DB mirrors to OneLake automatically**, so entity tables are queryable in Fabric without our own export. *(Phase 5b, as built:)* publishing a release copies the entity's active members, without sensitive attributes, into the SQL table `[pub].[<model>_<entity>]` keyed by (release number, code); `mdm.Release` lists the releases. Mirroring carries `pub` to OneLake, and the schema shortcut `mdm_pub` shows it in the Lakehouse `mdm_publication`. These are tables, not views: mirroring does not carry views. Verified on a Fabric dev workspace only.
 - Write-back / feedback loop (B-32): inbound changes from downstream go through the same save / change-request Functions (channel = api), never straight into tables.
 
 ## 6. Requirement feasibility
@@ -131,12 +131,12 @@ Schema `mdm` holds the system tables, created by our versioned migration scripts
 | B-18 | Retention | 🟡 | Needs a scheduled trigger. Rayfin has no scheduler → Fabric pipeline/notebook calling a Function on deploy. Manual locally |
 | B-19 | Entra ID SSO | 🟢 | Fabric SSO when deployed. Locally simulated users |
 | B-20..23 | RBAC, entity, attribute, row security | 🟢 | Functions are the only path to the DB (app identity). Row scope: up to 3 dimensions. Proven in spike S1b |
-| B-24/25 | Read/write APIs | 🟡 | Function REST endpoints. External callers need a delegated user Entra token (`Item.Execute.All`; no service principals) and Fabric item permission. Documented in `docs/api.md` (phase 4c) |
-| B-26 | Publish to Lakehouse/Warehouse | 🟢 | Fabric SQL DB → OneLake mirroring + published views. Real Fabric only |
+| B-24/25 | Read/write APIs | 🟢 | Function REST endpoints. External callers need a delegated user Entra token (`Item.Execute.All`; no service principals) and Fabric item permission. Documented in `docs/api.md` (phase 4c). Entra exchange verified on a real Fabric deploy (phase 5a) |
+| B-26 | Publish to Lakehouse/Warehouse | 🟢 | Release tables `pub.<model>_<entity>` in the SQL DB → OneLake mirroring → Lakehouse schema shortcut `mdm_pub`. Verified on Fabric dev (phase 5b) |
 | B-27 | Availability & recovery | 🟡 | Mostly Fabric platform. We deliver a documented RPO/RTO + export-based backup |
 | B-28 | Observability | 🟡 | Function logs (30 days), our own audit/job tables. No Application Insights hookup documented |
 | B-29 | Accessibility | 🟢 | Design discipline, axe checks in tests |
-| B-30 | Environment separation | 🟢 | `rayfin up --workspace dev/prod` |
+| B-30 | Environment separation | 🟢 | One workspace per environment, `rayfin up --workspace-id <id>` each, own SQL DB, Lakehouse and secrets. Procedure in `docs/deploy.md`; dev deployed (phase 5a) |
 | B-31 | Data sync between environments | 🟢 | Confirmed: one-way promotion dev → test → prod of configuration (models, entities, attributes, roles) and optionally reference data, as an export/import package keyed by codes |
 | B-32 | Feedback loop / write-back | 🟢 | Confirmed: outside systems send changes in through the write API. Same validation and approval path as UI edits (channel = api) |
 
@@ -164,7 +164,7 @@ Results and carry-overs: [2026-12-06-phase0-findings.md](2026-12-06-phase0-findi
 | 6. Operations & OSS readiness | B-18, B-27, B-28, B-31, docs, licence, sample config | A second "client" can be configured from docs alone |
 
 ## 8a. Calls made for later phases *(builder calls, revisit in phase 5)*
-- Publication (B-26): Lakehouse Delta tables, one table per entity, named `<model>_<entity>`, columns from attribute codes. A full snapshot per published release, active members only, triggered by publishing a release. Releases are immutable once published.
+- Publication (B-26): Lakehouse Delta tables, one table per entity, named `<model>_<entity>`, columns from attribute codes. A full snapshot per published release, active members only, triggered by publishing a release. Releases are immutable once published. *(Revisited in phase 5b: kept. All releases share one table with a `releaseNumber` column; the tables are SQL tables mirrored to OneLake, not views; they appear in the Lakehouse under the schema `mdm_pub`.)*
 - Hierarchies (B-10, B-24): parent-reference attributes only (recursive parent-child). Ordered, multi-level MDS-style explicit hierarchies stay out of scope until a client asks.
 
 ## 9. Left to the builder
