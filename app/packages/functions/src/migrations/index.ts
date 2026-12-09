@@ -157,4 +157,21 @@ export const MIGRATIONS: Migration[] = [
       `CREATE INDEX IX_DuplicateRule_entity ON mdm.DuplicateRule (entityId)`,
     ],
   },
+  {
+    version: 7,
+    batches: [
+      // Publication snapshots (B-26). Fabric mirrors every table to OneLake; a Lakehouse shortcut exposes pub.
+      `IF SCHEMA_ID('pub') IS NULL EXEC('CREATE SCHEMA pub AUTHORIZATION dbo')`,
+      `CREATE TABLE mdm.Release (
+         id uniqueidentifier NOT NULL DEFAULT NEWSEQUENTIALID() PRIMARY KEY,
+         modelCode nvarchar(64) NOT NULL,
+         entityCode nvarchar(64) NOT NULL,
+         number int NOT NULL,
+         publishedBy nvarchar(254) NOT NULL,
+         publishedAt datetime2(3) NOT NULL DEFAULT SYSUTCDATETIME(),
+         memberCount int NOT NULL,
+         note nvarchar(500) NULL,
+         CONSTRAINT UQ_Release UNIQUE (modelCode, entityCode, number))`,
+    ],
+  },
 ];

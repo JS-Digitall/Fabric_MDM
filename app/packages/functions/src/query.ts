@@ -43,7 +43,7 @@ export function ident(name: string): string {
 }
 
 // Model codes become SQL schemas; these hold system objects and must never be reachable.
-const RESERVED_SCHEMAS = new Set(['mdm', 'dbo', 'sys', 'guest', 'information_schema']);
+export const RESERVED_SCHEMAS = new Set(['mdm', 'dbo', 'sys', 'guest', 'information_schema', 'pub']);
 
 export function schemaIdent(model: string): string {
   if (typeof model === 'string' && RESERVED_SCHEMAS.has(model.toLowerCase())) throw new Error(`Reserved schema name: ${model}`);
