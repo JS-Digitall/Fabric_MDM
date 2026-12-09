@@ -7,5 +7,6 @@
     "tsBuildInfoFile": ".tsbuildinfo"
   },
   "include": ["src/**/*", "vitest.config.ts", "../functions/src/**/*", "../frontend/src/mdm/lifecycle.ts"],
+  "exclude": ["../functions/src/types.ts"],
   "references": [{ "path": "../shared" }]
 }
