@@ -131,12 +131,12 @@ Schema `mdm` holds the system tables, created by our versioned migration scripts
 | B-18 | Retention | 🟡 | Needs a scheduled trigger. Rayfin has no scheduler → Fabric pipeline/notebook calling a Function on deploy. Manual locally |
 | B-19 | Entra ID SSO | 🟢 | Fabric SSO when deployed. Locally simulated users |
 | B-20..23 | RBAC, entity, attribute, row security | 🟢 | Functions are the only path to the DB (app identity). Row scope: up to 3 dimensions. Proven in spike S1b |
-| B-24/25 | Read/write APIs | 🟡 | Function REST endpoints. External callers need a delegated user Entra token (`Item.Execute.All`; no service principals) and Fabric item permission. Documented in `docs/api.md` (phase 4c) |
+| B-24/25 | Read/write APIs | 🟢 | Function REST endpoints. External callers need a delegated user Entra token (`Item.Execute.All`; no service principals) and Fabric item permission. Documented in `docs/api.md` (phase 4c). Entra exchange verified on a real Fabric deploy (phase 5a) |
 | B-26 | Publish to Lakehouse/Warehouse | 🟢 | Fabric SQL DB → OneLake mirroring + published views. Real Fabric only |
 | B-27 | Availability & recovery | 🟡 | Mostly Fabric platform. We deliver a documented RPO/RTO + export-based backup |
 | B-28 | Observability | 🟡 | Function logs (30 days), our own audit/job tables. No Application Insights hookup documented |
 | B-29 | Accessibility | 🟢 | Design discipline, axe checks in tests |
-| B-30 | Environment separation | 🟢 | `rayfin up --workspace dev/prod` |
+| B-30 | Environment separation | 🟢 | One workspace per environment, `rayfin up --workspace-id <id>` each, own SQL DB, Lakehouse and secrets. Procedure in `docs/deploy.md`; dev deployed (phase 5a) |
 | B-31 | Data sync between environments | 🟢 | Confirmed: one-way promotion dev → test → prod of configuration (models, entities, attributes, roles) and optionally reference data, as an export/import package keyed by codes |
 | B-32 | Feedback loop / write-back | 🟢 | Confirmed: outside systems send changes in through the write API. Same validation and approval path as UI edits (channel = api) |
 

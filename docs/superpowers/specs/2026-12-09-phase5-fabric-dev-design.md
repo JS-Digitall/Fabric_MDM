@@ -143,6 +143,11 @@ It never deletes or overwrites items.
 7. **Owner = app identity.** The deploying account owns the app item and therefore every row in the MDM DB. Ops docs (phase 6) cover handing ownership to a service account.
 8. **No production deploy** in this phase.
 
+Findings from the 5a deploy (2026-12-09):
+- **Capacity.** On F2 the Functions host timed out reading secrets (>10 s). The product owner moved the workspace to a larger capacity; after that the deploy was healthy. Documented as a prerequisite in `docs/deploy.md`.
+- **No database principal.** The item owner is `db_owner` but has no user in the database, so entity schemas are owned by `dbo` when `USER_NAME()` is not a principal.
+- **Masked errors.** Fabric returns every thrown Function error as a generic `InternalError`. The reason is only in telemetry (kept enabled). Refusals such as self-approval therefore show as a generic error in the UI on Fabric. Mapping refusals to Results is a candidate for phase 6.
+
 ## Left to the builder
 - Exact UI placement of Publish and the release list within the entity workspace.
 - Polling/timeouts in the setup script and the Fabric suite.
