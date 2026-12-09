@@ -16,6 +16,7 @@ import {
 import { decimalKey, matchDuplicates, type Candidate } from './duplicates.js';
 import { keyTypes, loadPool, visibleRules } from './duplicate-functions.js';
 import { coerce } from './validate.js';
+import { refuse as userError } from './refuse.js';
 
 type In<K extends keyof MdmFunctionsSchema> = MdmFunctionsSchema[K]['input']['input'];
 
@@ -172,7 +173,7 @@ async function classify(tx: sql.Transaction, c: Ctx, row: ImportRow): Promise<{ 
   }
 }
 
-const forbidden = (c: Ctx, code: string) => new Error(`Forbidden: write on ${c.meta.modelCode}.${c.meta.code}.${code}`);
+const forbidden = (c: Ctx, code: string) => userError(`Forbidden: write on ${c.meta.modelCode}.${c.meta.code}.${code}`);
 
 /**
  * Commits one row: blank values first, then (updates) the stored row, file version, equal-value drop and the normal checks.

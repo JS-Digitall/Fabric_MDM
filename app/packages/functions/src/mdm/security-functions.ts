@@ -11,6 +11,7 @@ import { ident, schemaIdent } from '../query.js';
 import { adminReach, callerEmail, canManage, defaultAccess, type AdminReach } from './authz.js';
 import { loadEntity, loadRules, type EntityMeta } from './catalog.js';
 import { writeLog } from './security-log.js';
+import { refuse } from './refuse.js';
 
 type In<K extends keyof MdmFunctionsSchema> = MdmFunctionsSchema[K]['input']['input'];
 
@@ -55,7 +56,7 @@ async function begin(ctx: SqlContext) {
 }
 
 function requireManage(reach: AdminReach, model: string | null, entity: string | null): void {
-  if (!canManage(reach, model, entity)) throw new Error(`Forbidden: admin on ${model === null ? 'everything' : model}${entity === null ? '' : `.${entity}`}`);
+  if (!canManage(reach, model, entity)) throw refuse(`Forbidden: admin on ${model === null ? 'everything' : model}${entity === null ? '' : `.${entity}`}`);
 }
 
 interface Row {
@@ -124,7 +125,7 @@ async function checkGrant(tx: sql.Transaction, input: GrantInput, excludeId: str
 
 /** The assignment `id`, locked, after checking the caller may manage it. */
 async function lockRow(tx: sql.Transaction, reach: AdminReach, id: unknown): Promise<Row> {
-  if (!reach.global && !reach.models.size && !reach.entities.size) throw new Error('Forbidden: not an administrator');
+  if (!reach.global && !reach.models.size && !reach.entities.size) throw refuse('Forbidden: not an administrator');
   if (typeof id !== 'string' || !GUID.test(id)) throw new Refusal([fe('id', 'invalid', 'Assignment does not exist')]);
   const r = await tx.request().input('id', sql.UniqueIdentifier, id)
     .query<Row>(`SELECT ${ROW} FROM mdm.RoleAssignment WITH (UPDLOCK, HOLDLOCK) WHERE id = @id`);
@@ -218,13 +219,13 @@ async function managedEntity(ctx: SqlContext, model: unknown, entity: unknown) {
   const { db, email, reach } = await begin(ctx);
   requireManage(reach, String(model), String(entity));
   const meta = await loadEntity(db, String(model), String(entity));
-  if (!meta) throw new Error(`Unknown entity ${model}.${entity}`);
+  if (!meta) throw refuse(`Unknown entity ${model}.${entity}`);
   return { db, email, meta };
 }
 
 udf.func('listScopeValues', async (input: In<'listScopeValues'>, ctx: SqlContext): Promise<{ code: string; name: string | null }[]> => {
   const { db, meta } = await managedEntity(ctx, input.modelCode, input.entityCode);
-  if (![1, 2, 3].includes(input.dimension)) throw new Error('dimension must be 1, 2 or 3');
+  if (![1, 2, 3].includes(input.dimension)) throw refuse('dimension must be 1, 2 or 3');
   const scopeAttr = meta.scopeAttrs[input.dimension - 1];
   const ref = meta.attributes.find((a) => scopeAttr !== null && a.code.toLowerCase() === scopeAttr.toLowerCase())?.reference;
   if (!ref) return [];

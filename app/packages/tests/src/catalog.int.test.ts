@@ -40,6 +40,12 @@ describe('metadata functions', () => {
     expect(e).toMatchObject({ canAdmin: true, canWrite: true, editMode: 'direct', scopeAttrs: [null, null, null] });
   });
 
+  test('a refused call is a user error, so Fabric keeps its message', async () => {
+    const err = await steward.functions.createModel.invoke({ input: { code: uniqueCode('s'), name: 'x' } }).catch((e: Error) => e);
+    expect((err as Error).message).toMatch(/Forbidden: only a global administrator/);
+    expect((err as Error).message).toMatch(/UserThrown/);
+  });
+
   test('steward cannot create models or attributes', async () => {
     const m = await model();
     await grant('steward@example.com', 'steward', { model: m });

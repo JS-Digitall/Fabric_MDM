@@ -2,6 +2,7 @@
 import type { AttributeDto } from '@rayfin-app/shared';
 import { columnType, ident } from '../query.js';
 import { toField } from './catalog.js';
+import { refuse } from './refuse.js';
 
 const MAX_NAME = 128;
 
@@ -10,7 +11,7 @@ export function publicationTableName(model: string, entity: string): string {
   ident(model);
   ident(entity);
   const name = `${model}_${entity}`;
-  if (name.length > MAX_NAME) throw new Error(`Publication table name too long: ${name}`);
+  if (name.length > MAX_NAME) throw refuse(`Publication table name too long: ${name}`);
   return `[pub].[${name}]`;
 }
 

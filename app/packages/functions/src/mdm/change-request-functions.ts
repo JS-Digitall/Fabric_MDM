@@ -18,6 +18,7 @@ import {
   checkCreate, checkUpdate, context, editMember, fail, fe, inTx, insertMember, loadSnapshot, maskMember, ok, readRow, Refusal, scopeOf, statusChange,
   toMember, writeUpdate, type Channel, type Ctx,
 } from './member-core.js';
+import { refuse } from './refuse.js';
 
 type In<K extends keyof MdmFunctionsSchema> = MdmFunctionsSchema[K]['input']['input'];
 
@@ -76,7 +77,7 @@ async function submitContext(ctx: SqlContext, modelCode: string, entityCode: str
   return c.meta.editMode === 'approval' ? c : fail([fe(null, 'invalid', 'This entity saves directly')]);
 }
 
-const forbidden = (id: unknown) => new Error(`Forbidden: change request ${String(id)}`);
+const forbidden = (id: unknown) => refuse(`Forbidden: change request ${String(id)}`);
 
 /**
  * The caller's own pending request at `expectedRevision`, locked in `tx`. Anything else the caller may not touch
@@ -262,7 +263,7 @@ udf.func('rollbackMember', async (input: In<'rollbackMember'>, ctx: SqlContext):
   const raw = await readRow(() => c.db.request(), meta, code, c.scope);
   const snap = raw && Number.isInteger(toVersion) ? await loadSnapshot(() => c.db.request(), meta, code, toVersion) : null;
   // Missing member, out of scope, unknown or not-older version: one answer, no existence oracle.
-  if (!raw || !snap || toVersion >= Number(raw.version)) throw new Error(`Forbidden: rollback on ${meta.modelCode}.${meta.code}.${code}`);
+  if (!raw || !snap || toVersion >= Number(raw.version)) throw refuse(`Forbidden: rollback on ${meta.modelCode}.${meta.code}.${code}`);
   const live = toMember(meta, raw);
   // Checked before the diff, so the diff is taken against the version checkUpdate will lock.
   if (live.version !== expectedVersion) return fail([fe(null, 'conflict', 'Someone else changed this member')]);
@@ -331,7 +332,7 @@ udf.func('listChangeRequests', async (input: In<'listChangeRequests'>, ctx: SqlC
   const db = await getPool(ctx);
   const caller = await loadCaller(db, callerEmail(ctx));
   const bag = new ParamBag();
-  if (input.view !== 'toDecide' && input.view !== 'mine') throw new Error('Invalid view');
+  if (input.view !== 'toDecide' && input.view !== 'mine') throw refuse('Invalid view');
   const where = input.view === 'toDecide'
     ? [`[state] = 'pending'`, `[requestedBy] <> ${bag.add(NAME, caller.email)}`, await toDecidePredicate(db, caller, bag)]
     : [`[requestedBy] = ${bag.add(NAME, caller.email)}`];
@@ -344,7 +345,7 @@ udf.func('listChangeRequests', async (input: In<'listChangeRequests'>, ctx: SqlC
   if (input.after !== undefined) {
     let at: unknown, after: unknown;
     try { [at, after] = JSON.parse(Buffer.from(String(input.after), 'base64').toString('utf8')) as unknown[]; } catch { /* checked below */ }
-    if (typeof at !== 'string' || Number.isNaN(Date.parse(at)) || typeof after !== 'string' || !GUID.test(after)) throw new Error('Invalid cursor');
+    if (typeof at !== 'string' || Number.isNaN(Date.parse(at)) || typeof after !== 'string' || !GUID.test(after)) throw refuse('Invalid cursor');
     where.push(`([requestedAt] < ${bag.add(AT, new Date(at))} OR ([requestedAt] = ${bag.add(AT, new Date(at))} AND [id] > ${bag.add(ID, after)}))`);
   }
   const size = Number.isInteger(input.pageSize) && input.pageSize! > 0 ? Math.min(input.pageSize!, 200) : 50;
