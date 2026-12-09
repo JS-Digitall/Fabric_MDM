@@ -264,6 +264,15 @@ For a system-to-system sync, prefer `updateMembers` or `submitChangeRequests`. T
 | `saveDuplicateRule` | Administrator (*app administration*) | Create or replace a duplicate rule (at most 10 per entity) |
 | `deleteDuplicateRule` | Administrator (*app administration*) | Delete a duplicate rule |
 
+### Publication
+
+| Function | Who | What |
+|---|---|---|
+| `publishEntity` | Administrator (*app administration*) | Append a snapshot of the entity's active members as the next numbered release; optional `note` (at most 500 characters). Returns the release |
+| `listReleases` | Any role | The entity's releases, newest first |
+
+A release is written to the table `pub.<model>_<entity>` in the MDM database, one row per active member, keyed by `releaseNumber` and `code`. Sensitive attributes are left out; reference attributes hold the target's code. An attribute added later is a new column, and older releases hold NULL in it. On Fabric the Lakehouse reaches the table through a shortcut (see [deploy.md](deploy.md)). Analytics reads it there instead of calling the API.
+
 ### Security
 
 All of these are *app administration*. A model administrator can change only their own model.
