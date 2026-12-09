@@ -21,7 +21,7 @@ It replaces SQL Server Master Data Services (MDS) and keeps the same mental mode
 
 ## Why Fabric MDM
 
-SQL Server Master Data Services has no successor in Microsoft Fabric. Fabric MDM fills that gap. It runs inside your own Fabric tenant, keeps master data in a Fabric SQL database, and publishes it to your Lakehouse, next to the rest of your data.
+For teams moving from SQL Server Master Data Services to Fabric, Fabric MDM takes its place. It runs inside your own Fabric tenant, keeps master data in a Fabric SQL database, and publishes it to your Lakehouse, next to the rest of your data.
 
 Administrators design models, entities and attributes at runtime, in the app. Stewards keep the records clean in a fast grid and a detail form. Changes to sensitive entities go through an approval. Every change is kept in history and can be rolled back. Security is checked on the server for every call.
 
@@ -145,12 +145,12 @@ See the [API guide](docs/api.md) for setup, the TypeScript client, every Functio
 The [new-client guide](docs/new-client.md) takes you from an empty workspace to a working app in seven steps:
 
 1. [Prerequisites](docs/new-client.md#1-prerequisites): the capacity, workspaces and accounts above, and the Rayfin CLI signed in as the owner.
-2. [Deploy the app](docs/new-client.md#2-deploy-the-app): create the SQL database and Lakehouse, deploy with `npx rayfin up`, set three secrets. The first sign-in migrates the database.
+2. [Deploy the app](docs/new-client.md#2-deploy-the-app): create the SQL database and Lakehouse, deploy with `npx rayfin up`, set three secrets. The first sign-in migrates the database and makes the first administrator; then add the Lakehouse shortcut.
 3. [Rebrand](docs/new-client.md#3-rebrand-optional) (optional): app name, logo and accent colour in three files.
 4. [Load the configuration](docs/new-client.md#4-load-the-configuration): start from the sample [Customers model](samples/customer-model.json), or promote one from another environment.
 5. [Grant roles](docs/new-client.md#5-grant-roles) on the Security screen, and share the app item with your users.
 6. [Set a retention policy](docs/new-client.md#6-set-a-retention-policy) for old versions, closed requests and the security log.
-7. [Verify](docs/new-client.md#7-verify) with `npm run test:fabric` and a short checklist.
+7. [Verify](docs/new-client.md#7-verify) on dev or test (never prod: it leaves a test model behind) with `npm run test:fabric` and a short checklist.
 
 > [!IMPORTANT]
 > Give end users **no role on the workspace**. Fabric mirrors every table to OneLake, ignoring MDM security. Share the app item instead. See [Data visibility in OneLake](docs/deploy.md#data-visibility-in-onelake).
@@ -164,6 +164,7 @@ The [new-client guide](docs/new-client.md) takes you from an empty workspace to 
 | Monitoring with telemetry queries | [operations.md → Observability](docs/operations.md#observability-b-28) |
 | Retention of old versions, requests and the security log | [operations.md → Retention](docs/operations.md#retention-b-18) |
 | Promote configuration from dev to test to prod | [new-client.md → Load the configuration](docs/new-client.md#4-load-the-configuration) |
+| Publish entities to the Lakehouse, and who can read them | [Publication](#publication-to-the-lakehouse), [operations.md → Data visibility](docs/operations.md#data-visibility) |
 | Connect other systems | [docs/api.md](docs/api.md) |
 
 The ops CLI (`npm run ops -- …`, from `app/`) covers configuration export and import, and retention.
@@ -198,7 +199,7 @@ The full design is in [the master design](docs/superpowers/specs/2026-12-06-fabr
 
 | You see | What to do |
 |---|---|
-| The app shows nothing after sign-in | Your account has no role. An administrator grants one on the Security screen |
+| The app shows nothing after sign-in | Your account has no role. An administrator grants one on the Security screen. If you are the first administrator, check that the `MDM_BOOTSTRAP_ADMIN` secret matches your sign-in email ([deploy.md](docs/deploy.md#deploy-an-environment)) |
 | *This entity needs approval; submit a change request* | The entity has *Changes need approval* on. Submit the change for approval instead of saving |
 | *Someone else changed this member* | Another user saved first. Reload the member, check their change and edit again |
 | *A change is already pending for this member* | Only one open request per member. Edit or withdraw the open request, or wait for the decision |
