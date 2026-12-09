@@ -1,6 +1,7 @@
 // Runtime DDL from metadata + typed filter -> parameterized, keyset-paged SQL.
 import sql from 'mssql';
 import type { DataType, FilterOp, MemberQuery, OrderBy } from '@rayfin-app/shared';
+import { refuse } from './mdm/refuse.js';
 
 export interface FieldDef {
   code: string;
@@ -39,7 +40,7 @@ const MAX_PAGE = 500;
 const MAX_IN = 500;
 
 export function ident(name: string): string {
-  if (typeof name !== 'string' || !IDENT.test(name)) throw new Error(`Invalid identifier: ${String(name)}`);
+  if (typeof name !== 'string' || !IDENT.test(name)) throw refuse(`Invalid identifier: ${String(name)}`);
   return `[${name}]`;
 }
 
@@ -47,7 +48,7 @@ export function ident(name: string): string {
 export const RESERVED_SCHEMAS = new Set(['mdm', 'dbo', 'sys', 'guest', 'information_schema', 'pub']);
 
 export function schemaIdent(model: string): string {
-  if (typeof model === 'string' && RESERVED_SCHEMAS.has(model.toLowerCase())) throw new Error(`Reserved schema name: ${model}`);
+  if (typeof model === 'string' && RESERVED_SCHEMAS.has(model.toLowerCase())) throw refuse(`Reserved schema name: ${model}`);
   return ident(model);
 }
 
@@ -56,13 +57,13 @@ const isInt = (v: unknown, min: number, max: number): v is number =>
 
 function textLength(f: FieldDef): number | 'max' {
   if (f.length === undefined || f.length === null) return 'max';
-  if (!isInt(f.length, 1, Number.MAX_SAFE_INTEGER)) throw new Error(`Invalid text length for ${f.code}`);
+  if (!isInt(f.length, 1, Number.MAX_SAFE_INTEGER)) throw refuse(`Invalid text length for ${f.code}`);
   return f.length > 4000 ? 'max' : f.length;
 }
 
 function decimalSpec(f: FieldDef): [number, number] {
   const p = f.precision ?? 18, s = f.scale ?? 2;
-  if (!isInt(p, 1, 38) || !isInt(s, 0, p)) throw new Error(`Invalid decimal precision/scale for ${f.code}`);
+  if (!isInt(p, 1, 38) || !isInt(s, 0, p)) throw refuse(`Invalid decimal precision/scale for ${f.code}`);
   return [p, s];
 }
 
@@ -134,10 +135,10 @@ function decodeCursor(after: string, expected: number): (string | number | boole
   try {
     values = JSON.parse(Buffer.from(after, 'base64').toString('utf8'));
   } catch {
-    throw new Error('Invalid cursor');
+    throw refuse('Invalid cursor');
   }
   const primitive = (v: unknown) => v === null || ['string', 'number', 'boolean'].includes(typeof v);
-  if (!Array.isArray(values) || values.length !== expected || !values.every(primitive)) throw new Error('Invalid cursor');
+  if (!Array.isArray(values) || values.length !== expected || !values.every(primitive)) throw refuse('Invalid cursor');
   return values as (string | number | boolean | null)[];
 }
 
@@ -154,8 +155,8 @@ export function buildSelect(
   const allowed = new Set(filterable.map((f) => f.code));
   const field = (code: string): FieldDef => {
     const f = byCode.get(code);
-    if (!f) throw new Error(`Unknown or non-readable field: ${code}`);
-    if (!allowed.has(code)) throw new Error(`Forbidden: field ${code}`);
+    if (!f) throw refuse(`Unknown or non-readable field: ${code}`);
+    if (!allowed.has(code)) throw refuse(`Forbidden: field ${code}`);
     return f;
   };
   const bag = new ParamBag();
@@ -174,20 +175,20 @@ export function buildSelect(
     const col = ident(f.code);
     const op = flt.op;
     if (op === 'contains' || op === 'startsWith') {
-      if (!LIKE_TYPES.has(f.type)) throw new Error(`Operator ${op} is not valid for field ${f.code}`);
+      if (!LIKE_TYPES.has(f.type)) throw refuse(`Operator ${op} is not valid for field ${f.code}`);
       const pattern = `${op === 'contains' ? '%' : ''}${likeEscape(String(flt.value))}%`;
       where.push(`${col} LIKE ${bag.add({ ...f, type: 'text', length: null }, pattern)} ESCAPE '\\'`);
     } else if (op === 'isNull') {
       where.push(`${col} IS ${flt.value === false ? 'NOT ' : ''}NULL`);
     } else if (op === 'in') {
       const vs = Array.isArray(flt.value) ? flt.value : [];
-      if (vs.length > MAX_IN) throw new Error(`Too many values in 'in' filter (max ${MAX_IN})`);
+      if (vs.length > MAX_IN) throw refuse(`Too many values in 'in' filter (max ${MAX_IN})`);
       where.push(vs.length ? `${col} IN (${vs.map((v) => bag.add(f, v)).join(', ')})` : '1 = 0');
     } else if (typeof op === 'string' && Object.hasOwn(COMPARE, op)) {
       if (flt.value === null && (op === 'eq' || op === 'ne')) where.push(`${col} IS ${op === 'ne' ? 'NOT ' : ''}NULL`);
       else where.push(`${col} ${COMPARE[op]} ${bag.add(f, flt.value)}`);
     } else {
-      throw new Error(`Unknown operator: ${String(op)}`);
+      throw refuse(`Unknown operator: ${String(op)}`);
     }
   }
 
@@ -270,7 +271,7 @@ export async function addColumn(tx: sql.Transaction, model: string, entity: stri
   const table = `${schemaIdent(model)}.${ident(entity)}`;
   const col = ident(f.code);
   const type = columnType(f);
-  if (f.type === 'reference' && !f.reference) throw new Error(`Reference attribute ${f.code} needs a target entity`);
+  if (f.type === 'reference' && !f.reference) throw refuse(`Reference attribute ${f.code} needs a target entity`);
   await tx.request().batch(`ALTER TABLE ${table} ADD ${col} ${type} NULL;`);
   if (backfill !== undefined && backfill !== null) {
     const bag = new ParamBag();

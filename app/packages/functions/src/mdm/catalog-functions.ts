@@ -11,6 +11,7 @@ import { openRequestCount } from './member-core.js';
 import { loadAll, loadEntity, loadRules, parseOwners, toField, type EntityMeta } from './catalog.js';
 import { writeLog } from './security-log.js';
 import { coerce } from './validate.js';
+import { refuse } from './refuse.js';
 
 type In<K extends keyof MdmFunctionsSchema> = MdmFunctionsSchema[K]['input']['input'];
 
@@ -106,7 +107,7 @@ udf.func('getCatalog', async (input: In<'getCatalog'>, ctx: SqlContext): Promise
 
 udf.func('createModel', async (input: In<'createModel'>, ctx: SqlContext): Promise<Result<ModelDto>> => {
   const { db, caller } = await begin(ctx);
-  if (!canCreateModels(caller)) throw new Error('Forbidden: only a global administrator can create models');
+  if (!canCreateModels(caller)) throw refuse('Forbidden: only a global administrator can create models');
   const errors = [codeError(input.code, (c) => RESERVED_SCHEMAS.has(c.toLowerCase())), nameError(input.name)].filter((e): e is FieldError => !!e);
   if (errors.length) return fail(errors);
   const dup = await db.request().input('c', sql.NVarChar(64), input.code).query('SELECT 1 AS x FROM mdm.Model WHERE code = @c');
@@ -296,7 +297,7 @@ udf.func('setOwners', async (input: In<'setOwners'>, ctx: SqlContext): Promise<R
   const { db, caller } = await begin(ctx);
   const entityCode = input.entityCode === null ? null : String(input.entityCode);
   if (!canManage(adminReach(caller), String(input.modelCode), entityCode)) {
-    throw new Error(`Forbidden: admin on ${input.modelCode}${entityCode === null ? '' : `.${entityCode}`}`);
+    throw refuse(`Forbidden: admin on ${input.modelCode}${entityCode === null ? '' : `.${entityCode}`}`);
   }
   const raw: unknown[] = Array.isArray(input.owners) ? input.owners : [null];
   const emails = raw.map((x) => (typeof x === 'string' ? x.trim().toLowerCase() : ''));

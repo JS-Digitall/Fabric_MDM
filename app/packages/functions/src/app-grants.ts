@@ -18,6 +18,8 @@ export async function applyAppGrants(db: sql.ConnectionPool, appUser: string): P
       FROM sys.tables t WHERE t.schema_id = SCHEMA_ID(N'mdm');
     -- Phase 1 granted full DML on SchemaVersion; only migrations (owner) write it.
     IF OBJECT_ID(N'mdm.SchemaVersion') IS NOT NULL SET @s += N'REVOKE INSERT, UPDATE, DELETE ON mdm.SchemaVersion FROM ' + @q + N';';
+    -- Retention deletes security log entries only through this procedure.
+    IF OBJECT_ID(N'mdm.PurgeSecurityLog') IS NOT NULL SET @s += N'GRANT EXECUTE ON mdm.PurgeSecurityLog TO ' + @q + N';';
     -- Data schemas created before the app user owned them (the owner already has every right).
     SELECT @s += N'GRANT ALTER, CONTROL ON SCHEMA::' + QUOTENAME(s.name) + N' TO ' + @q + N';'
       FROM sys.schemas s

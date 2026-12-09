@@ -67,6 +67,9 @@ From `app/`:
 
 > ⚠️ `npm run test:int` **wipes the MDM database** (`mdm_dev`) and re-migrates it before running, and leaves its test models behind. It refuses to run against anything but `localhost` and a database named `*_dev` or `*_test`. Re-run `db:migrate --grant …` afterwards.
 
+## Ops CLI
+`npm run ops -- <command>` builds `packages/ops` and runs it against a **Fabric** deployment (the active entry in `rayfin/.deployments.json`, or `--deployment <name>`), signed in with the Rayfin CLI's cached account. It exports and imports configuration packages and manages retention; see [operations.md](operations.md) and [new-client.md](new-client.md). It does not talk to rayfin-local; locally, the planner and runner are covered by `npx vitest run --project unit config-plan` and `--project int config.int` in `packages/tests`.
+
 ## Never run locally
 `npx rayfin dev`, `npm run dev`. These provision a backend **in Fabric**. `npx rayfin up` deploys to Fabric: use it only as described in [deploy.md](deploy.md).
 

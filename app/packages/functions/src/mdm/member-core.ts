@@ -11,6 +11,7 @@ import {
 import { loadEntity, loadRules, toField, type EntityMeta } from './catalog.js';
 import { canSeeRequest } from './change-requests.js';
 import { TRANSITIONS, validateValues } from './validate.js';
+import { refuse } from './refuse.js';
 
 export type Channel = 'ui' | 'grid' | 'import' | 'api' | 'rollback';
 
@@ -39,7 +40,7 @@ export async function context(ctx: SqlContext, model: string, entity: string, op
   const caller = await loadCaller(db, callerEmail(ctx));
   const meta = await loadEntity(db, String(model), String(entity));
   const scope = requireScope(caller, String(model), String(entity), op, meta?.scopeAttrs ?? NO_SCOPE);
-  if (!meta) throw new Error(`Unknown entity ${model}.${entity}`);
+  if (!meta) throw refuse(`Unknown entity ${model}.${entity}`);
   const policy = fieldPolicy(caller, meta, await loadRules(db, meta.modelCode, meta.code));
   return { db, caller, meta, scope, policy };
 }
@@ -175,7 +176,7 @@ export async function checkUpdate(
 ): Promise<Checked> {
   const { meta, scope, policy } = c;
   const raw = await readRow(() => tx.request(), meta, code, scope, true);
-  if (!raw) throw new Error(`Forbidden: write on ${meta.modelCode}.${meta.code}.${code}`);
+  if (!raw) throw refuse(`Forbidden: write on ${meta.modelCode}.${meta.code}.${code}`);
   const stored = toMember(meta, raw);
   if (stored.version !== expectedVersion) throw new Refusal([fe(null, 'conflict', 'Someone else changed this member')]);
   const next = change(stored, meta);

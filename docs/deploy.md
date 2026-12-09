@@ -1,10 +1,10 @@
 # Deploying Fabric MDM to Fabric
 
-How to put Fabric MDM into a Fabric workspace, check that it works, and repeat this for another environment (B-30). Local development stays as described in [dev-setup.md](dev-setup.md).
+How to put Fabric MDM into a Fabric workspace, check that it works, and repeat this for another environment (B-30). Local development stays as described in [dev-setup.md](dev-setup.md). Setting up a whole new client, including its configuration, roles and retention, is in [new-client.md](new-client.md); running an environment (backups, monitoring, retention) in [operations.md](operations.md).
 
 ## Environments
 
-One Fabric workspace per environment (dev, test, prod). Each one has its own app item, SQL database, Lakehouse, secrets and first administrator. Nothing is shared between them. Master data moves between environments only by export and import. Configuration promotion is B-31, phase 6.
+One Fabric workspace per environment (dev, test, prod). Each one has its own app item, SQL database, Lakehouse, secrets and first administrator. Nothing is shared between them. Master data moves between environments only by export and import. The configuration moves with `npm run ops -- config export` and `config import` (B-31, see [new-client.md](new-client.md#4-load-the-configuration)).
 
 | Environment | Workspace | App item | App URL |
 |---|---|---|---|
@@ -75,30 +75,33 @@ The suite signs in as the CLI's cached account through the Entra token exchange,
 - query paging and batch update;
 - approval, rollback and import;
 - duplicates, grants and the security log;
-- publication: it publishes release 1 of the test entity, then waits up to 10 minutes for `mdm_pub.<model>_Item` to appear in the Lakehouse SQL endpoint. Mirroring usually takes about a minute.
+- publication: it publishes release 1 of the test entity, then waits up to 10 minutes for `mdm_pub.<model>_Item` to appear in the Lakehouse SQL endpoint. Mirroring usually takes about a minute;
+- operations: a retention dry run, and a configuration export whose dry-run import plans nothing.
 
 It never resets the database. Models can't be deleted, so each run leaves its test model behind. Use a dev environment for it, not prod. The account needs to be an administrator in that environment.
 
-Last verified 2026-12-09: 13 of 13 green on dev, and `mdm_pub.FMXG4ULDA_Item` is visible in the Lakehouse. The local unit and integration suites (on SQL Server) cover the full role matrix. That needs several users with passwords, so it can't run on Fabric with a single Entra account.
+Last verified 2026-12-09 (phase 6): 15 of 15 green on dev. The local unit and integration suites (on SQL Server) cover the full role matrix. That needs several users with passwords, so it can't run on Fabric with a single Entra account.
 
 ## Who the app runs as
 
 The deployed Functions connect to the SQL database as **the owner of the app item**, the account that ran the first `rayfin up`. That account is `db_owner` through Fabric, but it has no user (database principal) inside the database. As a result:
 - Entity schemas are created with owner `dbo`. Locally they are owned by the app user.
 - The least-privilege grants of phase 2 (`db:migrate --app-user`) do not apply on Fabric. MDM security is enforced in the Functions, as everywhere.
-- Every row's technical owner is that account. Before going to production, plan to deploy prod with a dedicated service account rather than a person's account (phase 6).
+- Every row's technical owner is that account. Deploy prod with a dedicated service account rather than a person's account; see [operations.md](operations.md#identity), which also covers what to do when the owner leaves.
 
 ## Seeing errors
 
-Fabric hides the message of any error thrown inside a Function. The caller gets a generic `500 InternalError: An internal execution error occured during function execution`. This also applies to "Forbidden" refusals, such as approving your own change request, so the UI shows a generic error for them on Fabric. Validation failures are returned as results, not thrown, and show normally.
+Refusals, such as approving your own change request, are thrown as `UserThrownError`, so Fabric passes their message through and the UI shows it ("You don't have permission: …"). Validation failures are returned as results, not thrown, and show normally.
 
-The real message is in the app's telemetry, which is enabled in `rayfin.yml`. Keep it enabled: turning it off deletes the telemetry resource. Query it about 2 to 3 minutes after the call:
+Fabric hides the message of any other error thrown inside a Function. The caller gets a generic `500 InternalError: An internal execution error occured during function execution`, and the UI says "Something went wrong on the server".
+
+The real message is in the app's telemetry, which is enabled in `rayfin.yml`. Keep it enabled: turning it off deletes the telemetry resource. Query it about 2 to 3 minutes after the call (more queries in [operations.md](operations.md#observability-b-28)):
 
 ```powershell
 npx rayfin telemetry query "traces | where severityLevel >= 3 | project timestamp, operation_Name, message | order by timestamp desc | take 20" --timespan PT1H --json
 ```
 
-The `error_message` inside `message` is the real error, for example `Forbidden: change request …`.
+The `error_message` inside `message` is the real error.
 
 ## Data visibility in OneLake
 

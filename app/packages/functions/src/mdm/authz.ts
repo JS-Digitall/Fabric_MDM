@@ -3,6 +3,7 @@ import type { FieldAccess, Role, ScopeAttrs } from '@rayfin-app/shared';
 import type { Assignment, CallerRoles, SqlContext } from '../db.js';
 import type { ScopeGroup } from '../query.js';
 import type { EntityMeta } from './catalog.js';
+import { refuse } from './refuse.js';
 
 export type AccessOp = 'read' | 'write' | 'admin' | 'submit' | 'approve';
 
@@ -21,7 +22,7 @@ const same = (a: string | null, b: string) => a === null || a.toLowerCase() === 
 export function callerEmail(ctx: SqlContext): string {
   const raw = (ctx.getClaims() as { email?: unknown }).email;
   const email = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
-  if (!email) throw new Error('Forbidden: no email claim');
+  if (!email) throw refuse('Forbidden: no email claim');
   return email;
 }
 
@@ -57,7 +58,7 @@ function groupOf(a: Assignment, scopeAttrs: ScopeAttrs): ScopeGroup {
 
 export function requireScope(c: CallerRoles, model: string, entity: string, op: AccessOp, scopeAttrs: ScopeAttrs): ScopeGroup[] {
   const s = scopeFor(c, model, entity, op, scopeAttrs);
-  if (!s) throw new Error(`Forbidden: ${op} on ${model}.${entity}`);
+  if (!s) throw refuse(`Forbidden: ${op} on ${model}.${entity}`);
   return s;
 }
 

@@ -4,7 +4,7 @@
 
 <br>
 
-![Status](https://img.shields.io/badge/status-phase%204%20of%206-11706a)
+![Status](https://img.shields.io/badge/status-phase%206%20of%206-11706a)
 ![Node](https://img.shields.io/badge/node-%E2%89%A5%2022.13-339933)
 ![Runs on](https://img.shields.io/badge/runs%20on-Rayfin%20%2F%20Fabric%20Apps%20(preview)-5f6670)
 
@@ -23,7 +23,7 @@ Administrators design models, entities and attributes at runtime, in the app. St
 
 ## Status
 
-Phases 0 to 5 are done, including import and export, duplicate rules and the [API](docs/api.md). Development runs locally on **rayfin-local** and **SQL Server**. The app is deployed to a Fabric dev workspace ([deploy.md](docs/deploy.md)), and published releases appear as tables in the Lakehouse.
+All six phases are done, including import and export, duplicate rules, the [API](docs/api.md), publication to the Lakehouse, retention and configuration promotion. Development runs locally on **rayfin-local** and **SQL Server**. The app is deployed to a Fabric dev workspace ([deploy.md](docs/deploy.md)). To set it up for your organisation, follow [docs/new-client.md](docs/new-client.md); to run it, [docs/operations.md](docs/operations.md).
 
 | Phase | Scope | Done |
 |---|---|---|
@@ -33,7 +33,7 @@ Phases 0 to 5 are done, including import and export, duplicate rules and the [AP
 | 3. Stewardship | Grid bulk edit, change requests with approval, history and rollback | ✅ |
 | 4. Data in and out | Import wizard, export (4a, done); duplicate rules (4b, done); documented API (4c, done) | ✅ |
 | 5. Fabric dev workspace | First real deploy and separate environments (5a, done); publication to the Lakehouse (5b, done) | ✅ |
-| 6. Operations and open-source readiness | Retention, monitoring, configuration sync, docs, licence, sample config | |
+| 6. Operations and open-source readiness | Clear refusals on Fabric (6a); retention, backup and monitoring docs (6a); configuration promotion with the ops CLI and a sample model (6b); licence, contributing, security and new-client guide (6c) | ✅ |
 
 The full roadmap with exit criteria is in the [design, section 8](docs/superpowers/specs/2026-12-06-fabric-mdm-design.md#8-roadmap).
 
@@ -181,10 +181,10 @@ Master data never goes straight from the browser to the database.
 - **Every call is checked on the server:** role, entity, row scope and field rules. The UI only hides what the server would refuse anyway.
 - **No existence oracle.** A member or request you may not see gives the same answer as one that does not exist.
 - **Pending changes stay private.** Only the requester, approvers in scope and administrators see them. Readers never see pending values.
-- **History is append-only.** Rollback adds a version; nothing is overwritten or deleted.
+- **History is append-only.** Rollback adds a version; nothing is overwritten. Old versions are deleted only by a retention policy an administrator sets, and never a member's latest version.
 - **Least privilege locally, too.** The app login `mdm_app` has no `db_owner`; migrations run with a separate owner login.
 
-The full design is in [docs/superpowers/specs/2026-12-06-fabric-mdm-design.md](docs/superpowers/specs/2026-12-06-fabric-mdm-design.md).
+The full design is in [docs/superpowers/specs/2026-12-06-fabric-mdm-design.md](docs/superpowers/specs/2026-12-06-fabric-mdm-design.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Troubleshooting
 
@@ -200,7 +200,10 @@ The full design is in [docs/superpowers/specs/2026-12-06-fabric-mdm-design.md](d
 <details>
 <summary><b>Known limits</b></summary>
 
-- Deployed to a Fabric dev workspace only; no production deployment yet. On Fabric, refusals (for example approving your own change request) show as a generic error; the reason is in the app's telemetry. See [docs/deploy.md](docs/deploy.md).
+- Deployed to a Fabric dev workspace only; no production deployment yet. See [docs/deploy.md](docs/deploy.md).
+- Published releases keep attributes that field rules hide from some roles; only sensitive attributes are left out. See [Data visibility](docs/operations.md#data-visibility).
+- Retention runs when someone starts it (`npm run ops -- retention run --apply`); schedule it yourself.
+- No admin screens for retention and configuration promotion; the ops CLI covers them.
 - No attachments on change requests.
 - No notifications. Approvers check their inbox.
 - One approval step per request.
@@ -220,6 +223,8 @@ npm test              # frontend component tests with axe accessibility checks
 npm run build         # data package and frontend build
 npm run test:int      # integration tests against rayfin-local serve and SQL Server
 npm run db:migrate    # mdm schema migrations and least-privilege grants
+npm run test:fabric   # verification suite against the active Fabric deployment
+npm run ops -- …      # ops CLI: config export/import, retention (docs/operations.md)
 ```
 
 > [!CAUTION]
@@ -234,9 +239,15 @@ npm run db:migrate    # mdm schema migrations and least-privilege grants
 | `app/packages/frontend` | React 19, Vite, Tailwind v4 and AG Grid: every screen |
 | `app/packages/functions` | The Functions: the only code that reaches SQL Server, plus migrations |
 | `app/packages/shared` | Types shared by frontend, Functions and tests |
-| `app/packages/tests` | Unit and integration tests |
-| `docs/` | Requirements, dev setup, design specs and implementation plans |
+| `app/packages/tests` | Unit, integration and Fabric verification tests |
+| `app/packages/ops` | The ops CLI: configuration export and import, retention |
+| `samples/` | A sample model in configuration package format |
+| `docs/` | Requirements, dev setup, deploy, operations, new-client guide, API, design specs and implementation plans |
 
-**Read next:** the [master design](docs/superpowers/specs/2026-12-06-fabric-mdm-design.md), the [phase specs](docs/superpowers/specs/) and [plans](docs/superpowers/plans/), the design system in [DESIGN.md](DESIGN.md) and the product brief in [PRODUCT.md](PRODUCT.md).
+**Read next:** the [master design](docs/superpowers/specs/2026-12-06-fabric-mdm-design.md), the [phase specs](docs/superpowers/specs/) and [plans](docs/superpowers/plans/), the design system in [DESIGN.md](DESIGN.md), the product brief in [PRODUCT.md](PRODUCT.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Licence
+
+[MIT](LICENSE). Files that come from Microsoft's Rayfin app template keep Microsoft's MIT notice in [app/LICENSE](app/LICENSE).
 
 <div align="center"><sub>Microsoft Fabric and SQL Server are trademarks of Microsoft. Screenshots show fictional sample data.</sub></div>

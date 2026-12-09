@@ -174,4 +174,36 @@ export const MIGRATIONS: Migration[] = [
          CONSTRAINT UQ_Release UNIQUE (modelCode, entityCode, number))`,
     ],
   },
+  {
+    version: 8,
+    batches: [
+      // Retention (B-18). No row = keep forever.
+      `CREATE TABLE mdm.RetentionPolicy (
+         category nvarchar(20) NOT NULL PRIMARY KEY CHECK (category IN ('history','changeRequests','securityLog')),
+         keepDays int NOT NULL CHECK (keepDays BETWEEN 30 AND 36500),
+         updatedBy nvarchar(254) NOT NULL,
+         updatedAt datetime2(3) NOT NULL DEFAULT SYSUTCDATETIME())`,
+      `CREATE INDEX IX_MemberHistory_changedAt ON mdm.MemberHistory (changedAt)`,
+      `CREATE INDEX IX_SecurityLog_at ON mdm.SecurityLog (at)`,
+      // The action CHECK of migration 2 is inline, so SQL Server named it; look the name up.
+      `DECLARE @n sysname = (SELECT cc.name FROM sys.check_constraints cc
+         JOIN sys.columns c ON c.object_id = cc.parent_object_id AND c.column_id = cc.parent_column_id
+         WHERE cc.parent_object_id = OBJECT_ID('mdm.SecurityLog') AND c.name = 'action');
+       DECLARE @s nvarchar(400) = N'ALTER TABLE mdm.SecurityLog DROP CONSTRAINT ' + QUOTENAME(@n);
+       EXEC sp_executesql @s;`,
+      `ALTER TABLE mdm.SecurityLog ADD CONSTRAINT CK_SecurityLog_action CHECK (action IN ('grant','update','revoke','fieldAccess','owners','retention'))`,
+      // The app login may not DELETE from the security log; this dbo-owned procedure (ownership chaining)
+      // deletes one batch, never anything younger than the stored policy allows.
+      `CREATE PROCEDURE mdm.PurgeSecurityLog @cutoff datetime2(3), @batch int AS
+       BEGIN
+         SET NOCOUNT ON;
+         DECLARE @keep int = (SELECT keepDays FROM mdm.RetentionPolicy WHERE category = 'securityLog');
+         IF @keep IS NULL BEGIN SELECT 0 AS deleted; RETURN; END;
+         DECLARE @limit datetime2(3) = DATEADD(day, -@keep, SYSUTCDATETIME());
+         IF @cutoff > @limit SET @cutoff = @limit;
+         DELETE TOP (@batch) FROM mdm.SecurityLog WHERE at < @cutoff;
+         SELECT @@ROWCOUNT AS deleted;
+       END`,
+    ],
+  },
 ];

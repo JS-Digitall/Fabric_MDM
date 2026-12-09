@@ -1,0 +1,226 @@
+{
+  "format": "fabric-mdm-config",
+  "version": 1,
+  "exportedAt": "2026-12-09T12:00:00.000Z",
+  "models": [
+    {
+      "code": "CRM",
+      "name": "Customers",
+      "description": "Sample customer master: customers and the countries they belong to.",
+      "entities": [
+        {
+          "code": "Country",
+          "name": "Country",
+          "description": "ISO countries, maintained as reference data.",
+          "isReference": true,
+          "editMode": "direct",
+          "scopeAttrs": [
+            null,
+            null,
+            null
+          ],
+          "attributes": [
+            {
+              "code": "iso2",
+              "name": "ISO code",
+              "dataType": "text",
+              "length": 2,
+              "precision": null,
+              "scale": null,
+              "mandatory": true,
+              "defaultValue": null,
+              "displayOrder": 1,
+              "displayWidth": 80,
+              "description": "ISO 3166-1 alpha-2 code.",
+              "reference": null,
+              "isSensitive": false
+            },
+            {
+              "code": "region",
+              "name": "Region",
+              "dataType": "text",
+              "length": 40,
+              "precision": null,
+              "scale": null,
+              "mandatory": false,
+              "defaultValue": null,
+              "displayOrder": 2,
+              "displayWidth": null,
+              "description": null,
+              "reference": null,
+              "isSensitive": false
+            }
+          ],
+          "fieldAccess": [],
+          "duplicateRules": [
+            {
+              "name": "Same ISO code",
+              "fields": [
+                {
+                  "field": "iso2",
+                  "method": "exact"
+                }
+              ]
+            }
+          ],
+          "members": [
+            {
+              "code": "DE",
+              "name": "Germany",
+              "values": {
+                "iso2": "DE",
+                "region": "Europe"
+              }
+            },
+            {
+              "code": "FR",
+              "name": "France",
+              "values": {
+                "iso2": "FR",
+                "region": "Europe"
+              }
+            },
+            {
+              "code": "NL",
+              "name": "Netherlands",
+              "values": {
+                "iso2": "NL",
+                "region": "Europe"
+              }
+            },
+            {
+              "code": "GB",
+              "name": "United Kingdom",
+              "values": {
+                "iso2": "GB",
+                "region": "Europe"
+              }
+            },
+            {
+              "code": "US",
+              "name": "United States",
+              "values": {
+                "iso2": "US",
+                "region": "North America"
+              }
+            }
+          ]
+        },
+        {
+          "code": "Customer",
+          "name": "Customer",
+          "description": "Customers, scoped by country and changed through approval.",
+          "isReference": false,
+          "editMode": "approval",
+          "scopeAttrs": [
+            "country",
+            null,
+            null
+          ],
+          "attributes": [
+            {
+              "code": "country",
+              "name": "Country",
+              "dataType": "reference",
+              "length": null,
+              "precision": null,
+              "scale": null,
+              "mandatory": true,
+              "defaultValue": null,
+              "displayOrder": 1,
+              "displayWidth": null,
+              "description": null,
+              "reference": {
+                "modelCode": "CRM",
+                "entityCode": "Country"
+              },
+              "isSensitive": false
+            },
+            {
+              "code": "segment",
+              "name": "Segment",
+              "dataType": "text",
+              "length": 40,
+              "precision": null,
+              "scale": null,
+              "mandatory": false,
+              "defaultValue": null,
+              "displayOrder": 2,
+              "displayWidth": null,
+              "description": "Sales segment, e.g. Enterprise or SMB.",
+              "reference": null,
+              "isSensitive": false
+            },
+            {
+              "code": "creditLimit",
+              "name": "Credit limit",
+              "dataType": "decimal",
+              "length": null,
+              "precision": 18,
+              "scale": 2,
+              "mandatory": false,
+              "defaultValue": null,
+              "displayOrder": 3,
+              "displayWidth": 120,
+              "description": "Hidden from everyone but approvers and stewards.",
+              "reference": null,
+              "isSensitive": true
+            },
+            {
+              "code": "customerSince",
+              "name": "Customer since",
+              "dataType": "date",
+              "length": null,
+              "precision": null,
+              "scale": null,
+              "mandatory": false,
+              "defaultValue": null,
+              "displayOrder": 4,
+              "displayWidth": null,
+              "description": null,
+              "reference": null,
+              "isSensitive": false
+            },
+            {
+              "code": "active",
+              "name": "Active",
+              "dataType": "bool",
+              "length": null,
+              "precision": null,
+              "scale": null,
+              "mandatory": false,
+              "defaultValue": null,
+              "displayOrder": 5,
+              "displayWidth": null,
+              "description": null,
+              "reference": null,
+              "isSensitive": false
+            }
+          ],
+          "fieldAccess": [
+            {
+              "attributeCode": "creditLimit",
+              "role": "approver",
+              "access": "read"
+            }
+          ],
+          "duplicateRules": [
+            {
+              "name": "Same name in a country",
+              "fields": [
+                {
+                  "field": "name",
+                  "method": "normalized"
+                },
+                {
+                  "field": "country",
+                  "method": "exact"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

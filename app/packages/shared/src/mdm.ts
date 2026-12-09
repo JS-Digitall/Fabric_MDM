@@ -29,7 +29,7 @@ export interface AccessGrant {
 }
 export interface FieldRule { attributeCode: string; role: Role; access: FieldAccess; isDefault: boolean }
 export interface SecurityLogEntry {
-  id: number; at: string; byEmail: string; action: 'grant' | 'update' | 'revoke' | 'fieldAccess' | 'owners';
+  id: number; at: string; byEmail: string; action: 'grant' | 'update' | 'revoke' | 'fieldAccess' | 'owners' | 'retention';
   modelCode: string | null; entityCode: string | null; before: unknown; after: unknown;
 }
 export interface GrantInput { userEmail: string; role: Role; modelCode: string | null; entityCode: string | null; scopes: [string | null, string | null, string | null] }
@@ -253,7 +253,21 @@ export type MdmFunctionsSchema = {
   publishEntity: { input: { input: EntityRef & { note?: string } }; output: Result<ReleaseDto> };
   /** Anyone with a role on the entity; newest first. */
   listReleases: { input: { input: EntityRef }; output: ReleaseDto[] };
+  /** Global administrators. Categories without a policy are kept forever. */
+  getRetention: { input: { input: Record<string, never> }; output: RetentionPolicy[] };
+  /** Global administrators; `keepDays` 30..36500, or null to keep forever. Logged as `retention`. */
+  setRetention: { input: { input: { category: RetentionCategory; keepDays: number | null } }; output: Result<RetentionPolicy | null> };
+  /** Global administrators. Counts (dry run) or deletes what the policies expire; `complete: false` means run it again. */
+  applyRetention: { input: { input: { dryRun: boolean } }; output: Result<RetentionRun> };
 } & ChangeRequestFunctionsSchema;
+
+export type RetentionCategory = 'history' | 'changeRequests' | 'securityLog';
+export interface RetentionPolicy { category: RetentionCategory; keepDays: number; updatedBy: string; updatedAt: string }
+/** `count` is what would be deleted (dry run) or what was deleted. */
+export interface RetentionRun {
+  dryRun: boolean; complete: boolean;
+  categories: { category: RetentionCategory; keepDays: number; cutoff: string; count: number }[];
+}
 
 /** One published release of an entity. `table` is the publication table, e.g. `pub.CRM_Customer`. */
 export interface ReleaseDto { number: number; publishedBy: string; publishedAt: string; memberCount: number; note: string | null; table: string }
