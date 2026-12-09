@@ -53,7 +53,12 @@ All commands run from `app/`.
    The secret names are committed in `rayfin/rayfin.yml` and `secrets.generated.ts`. The values live only in Fabric.
 4. **Deploy again** (step 2) so the Functions pick up the secrets.
 5. **Open the app** at its URL and sign in as the bootstrap admin. On the first call the app migrates the database itself and makes `MDM_BOOTSTRAP_ADMIN` an administrator. That happens only while no administrator exists, so later changes to the setting do nothing.
-6. **Verify** with the Fabric suite (see below).
+6. **Expose publication in the Lakehouse.** This adds the schema shortcut `mdm_publication/Tables/mdm_pub` → `mdm/Tables/pub`. Fabric mirrors the SQL database's `pub` schema to OneLake, and through this shortcut every published table appears in the Lakehouse as `mdm_pub.<model>_<entity>`. Safe to rerun: an existing shortcut is left alone, and other shortcuts are kept.
+   ```powershell
+   npm run fabric:setup -- --workspace-id <workspace GUID> --shortcut
+   ```
+   It edits the Lakehouse definition, not the shortcuts API, because the Rayfin CLI sign-in has no OneLake scopes. Run it after the first deploy, so that migration 7 has created the `pub` schema.
+7. **Verify** with the Fabric suite (see below).
 
 To update an environment later, repeat step 2. Migrations run on the next call.
 
@@ -69,11 +74,12 @@ The suite signs in as the CLI's cached account through the Entra token exchange,
 - members, concurrency and history;
 - query paging and batch update;
 - approval, rollback and import;
-- duplicates, grants and the security log.
+- duplicates, grants and the security log;
+- publication: it publishes release 1 of the test entity, then waits up to 10 minutes for `mdm_pub.<model>_Item` to appear in the Lakehouse SQL endpoint. Mirroring usually takes about a minute.
 
 It never resets the database. Models can't be deleted, so each run leaves its test model behind. Use a dev environment for it, not prod. The account needs to be an administrator in that environment.
 
-Last verified 2026-12-09: 11 of 11 green on dev. The local unit and integration suites (272 tests on SQL Server) cover the full role matrix. That needs several users with passwords, so it can't run on Fabric with a single Entra account.
+Last verified 2026-12-09: 13 of 13 green on dev, and `mdm_pub.FMXG4ULDA_Item` is visible in the Lakehouse. The local unit and integration suites (on SQL Server) cover the full role matrix. That needs several users with passwords, so it can't run on Fabric with a single Entra account.
 
 ## Who the app runs as
 

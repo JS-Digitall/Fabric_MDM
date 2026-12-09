@@ -23,7 +23,7 @@ Administrators design models, entities and attributes at runtime, in the app. St
 
 ## Status
 
-Phases 0 to 4 are done, including import and export, duplicate rules and the [API](docs/api.md). Development runs locally on **rayfin-local** and **SQL Server**. Phase 5 is under way: the app is deployed to a Fabric dev workspace ([deploy.md](docs/deploy.md)); publication to the Lakehouse is next.
+Phases 0 to 5 are done, including import and export, duplicate rules and the [API](docs/api.md). Development runs locally on **rayfin-local** and **SQL Server**. The app is deployed to a Fabric dev workspace ([deploy.md](docs/deploy.md)), and published releases appear as tables in the Lakehouse.
 
 | Phase | Scope | Done |
 |---|---|---|
@@ -32,7 +32,7 @@ Phases 0 to 4 are done, including import and export, duplicate rules and the [AP
 | 2. Security | Roles, entity, attribute and row scope, sensitive fields, audit log | ✅ |
 | 3. Stewardship | Grid bulk edit, change requests with approval, history and rollback | ✅ |
 | 4. Data in and out | Import wizard, export (4a, done); duplicate rules (4b, done); documented API (4c, done) | ✅ |
-| 5. Fabric dev workspace | First real deploy and separate environments (5a, done); publication to the Lakehouse (5b) | |
+| 5. Fabric dev workspace | First real deploy and separate environments (5a, done); publication to the Lakehouse (5b, done) | ✅ |
 | 6. Operations and open-source readiness | Retention, monitoring, configuration sync, docs, licence, sample config | |
 
 The full roadmap with exit criteria is in the [design, section 8](docs/superpowers/specs/2026-12-06-fabric-mdm-design.md#8-roadmap).

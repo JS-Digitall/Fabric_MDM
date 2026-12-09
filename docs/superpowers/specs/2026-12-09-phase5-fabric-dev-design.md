@@ -152,3 +152,9 @@ Findings from the 5a deploy (2026-12-09):
 - Exact UI placement of Publish and the release list within the entity workspace.
 - Polling/timeouts in the setup script and the Fabric suite.
 - How the Fabric suite checks the Lakehouse (REST table list vs. OneLake folder listing).
+
+## 5b findings (2026-12-09)
+- The Rayfin CLI sign-in carries Fabric item scopes (`Item.ReadWrite.All` and others) but no OneLake scopes. The shortcuts API answers 403 `InsufficientScopes`, and OneLake DFS rejects the Fabric audience. So `--shortcut` merges the shortcut into the Lakehouse item definition (`shortcuts.metadata.json` via get/updateDefinition) and keeps any other shortcut.
+- The Lakehouse table API refuses schema-enabled lakehouses (`UnsupportedOperationForSchemasEnabledLakehouse`). The Fabric suite instead reads the table list from the Lakehouse SQL endpoint's `refreshMetadata`.
+- Mirroring is quick: `mdm_pub.<model>_Item` was listed about a minute after the publish. The Fabric suite is 13/13 green.
+- UI placement: a "Releases" dialog button in the member list toolbar, next to Export.

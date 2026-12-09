@@ -76,3 +76,39 @@ export async function findOrCreate(
   if (!id) throw new Error(`Fabric create ${kind}/${name} succeeded but the item is not listed`);
   return { id, created: true };
 }
+
+export type Shortcut = { name: string; path: string; target: { oneLake: { workspaceId: string; itemId: string; path: string } } };
+type Part = { path: string; payload: string; payloadType: string };
+type DefShortcut = { name: string; path: string };
+
+/**
+ * Idempotent: adds the OneLake shortcut to the item's definition when missing, keeping every other shortcut.
+ * Goes through get/updateDefinition (Item.ReadWrite.All) because the shortcuts API needs OneLake scopes
+ * the Rayfin CLI sign-in does not carry.
+ */
+export async function ensureShortcut(
+  token: string, workspaceId: string, itemId: string, shortcut: Shortcut, f: typeof fetch = fetch,
+): Promise<{ created: boolean }> {
+  const base = `${API}/workspaces/${workspaceId}/items/${itemId}`;
+  let r = await call(token, `${base}/getDefinition`, { method: 'POST' }, f);
+  if (r.status === 202) {
+    const location = r.headers.get('Location');
+    if (!location) throw new Error('getDefinition: 202 without Location');
+    await waitFor(token, location, f);
+    r = await call(token, `${location}/result`, {}, f);
+  }
+  const parts = ((await r.json()) as { definition: { parts: Part[] } }).definition.parts.filter((p) => p.path !== '.platform');
+  const part = parts.find((p) => p.path === 'shortcuts.metadata.json');
+  const existing = part ? (JSON.parse(Buffer.from(part.payload, 'base64').toString('utf8')) as DefShortcut[]) : [];
+  const path = `/${shortcut.path.replace(/^\/+/, '')}`;
+  if (existing.some((s) => s.name === shortcut.name && `/${s.path.replace(/^\/+/, '')}` === path)) return { created: false };
+  const payload = Buffer.from(JSON.stringify([...existing, { name: shortcut.name, path, target: { type: 'OneLake', oneLake: shortcut.target.oneLake } }])).toString('base64');
+  const next = part ? parts.map((p) => (p === part ? { ...p, payload } : p)) : [...parts, { path: 'shortcuts.metadata.json', payload, payloadType: 'InlineBase64' }];
+  r = await call(token, `${base}/updateDefinition`, { method: 'POST', body: JSON.stringify({ definition: { parts: next } }) }, f);
+  if (r.status === 202) {
+    const location = r.headers.get('Location');
+    if (!location) throw new Error('updateDefinition: 202 without Location');
+    await waitFor(token, location, f);
+  }
+  return { created: true };
+}

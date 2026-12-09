@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, test } from 'vitest';
 import type { MemberValue, Result } from '@rayfin-app/shared';
-import { fabricEnabled, signInFabric, type FabricClient } from './client.js';
+import { fabricEnabled, lakehouseTables, signInFabric, type FabricClient } from './client.js';
 
 // The phase 5 exit check: the core flows through the deployed app, signed in via Entra (single user).
 const ok = <T>(r: Result<T>): T => {
@@ -120,4 +120,27 @@ describe.skipIf(!fabricEnabled)('Fabric dev deployment', () => {
     const mine = log.entries.filter((e) => e.byEmail === me).map((e) => e.action);
     expect(mine).toEqual(expect.arrayContaining(['grant', 'revoke']));
   });
+
+  test('publish a release (B-26)', async () => {
+    for (const code of ['I4', 'I5']) {
+      const cur = await c.functions.getMember.invoke({ input: { ...item, code } });
+      ok(await c.functions.setMemberStatus.invoke({ input: { ...item, code, expectedVersion: cur!.version, status: 'active' } }));
+    }
+    const r = ok(await c.functions.publishEntity.invoke({ input: { ...item, note: 'Fabric check' } }));
+    expect(r).toMatchObject({ number: 1, memberCount: 2, publishedBy: me, table: `pub.${m}_Item` });
+    expect((await c.functions.listReleases.invoke({ input: item })).map((x) => x.number)).toEqual([1]);
+  });
+
+  // The SQL database mirrors pub.* to OneLake; the mdm_pub schema shortcut (fabric:setup --shortcut) exposes it.
+  test('the release table appears in the Lakehouse', async () => {
+    const want = `${m}_Item`.toLowerCase();
+    const deadline = Date.now() + 10 * 60_000;
+    let seen: string[] = [];
+    while (Date.now() < deadline) {
+      seen = await lakehouseTables();
+      if (seen.some((t) => t.toLowerCase().endsWith(want))) break;
+      await new Promise((res) => setTimeout(res, 20_000));
+    }
+    expect(seen.map((t) => t.toLowerCase())).toContainEqual(expect.stringMatching(new RegExp(`mdm_pub.*${want}$`)));
+  }, 12 * 60_000);
 });
