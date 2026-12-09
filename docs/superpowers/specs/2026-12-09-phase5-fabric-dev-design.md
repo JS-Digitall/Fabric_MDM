@@ -158,3 +158,5 @@ Findings from the 5a deploy (2026-12-09):
 - The Lakehouse table API refuses schema-enabled lakehouses (`UnsupportedOperationForSchemasEnabledLakehouse`). The Fabric suite instead reads the table list from the Lakehouse SQL endpoint's `refreshMetadata`.
 - Mirroring is quick: `mdm_pub.<model>_Item` was listed about a minute after the publish. The Fabric suite is 13/13 green.
 - UI placement: a "Releases" dialog button in the member list toolbar, next to Export.
+
+- Final review fixes: `releaseNumber` and `publishedAt` are reserved attribute codes (they are publication columns). Codes may contain `_`, so two model/entity pairs can map to the same `pub.<model>_<entity>` table; `publishEntity` refuses the second pair with a `conflict` on `entityCode` instead of mixing their rows.
