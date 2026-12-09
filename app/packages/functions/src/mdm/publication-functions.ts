@@ -33,6 +33,15 @@ udf.func('publishEntity', async (input: In<'publishEntity'>, ctx: SqlContext): P
     // Serialises publishes of one entity: the range lock covers "no release yet" too.
     const head = await rq().query<{ n: number; at: Date }>(`SELECT ISNULL(MAX(number), 0) + 1 AS n, CAST(SYSUTCDATETIME() AS datetime2(3)) AS at
       FROM mdm.Release WITH (UPDLOCK, HOLDLOCK) WHERE modelCode = @m AND entityCode = @e`);
+    // Codes may contain '_', so another model/entity pair can map to the same table; the scan's range lock
+    // also serialises two such pairs publishing for the first time.
+    const clash = await rq().input('t', sql.NVarChar(200), `${model}_${entity}`).query<{ modelCode: string; entityCode: string }>(
+      `SELECT TOP 1 modelCode, entityCode FROM mdm.Release WITH (UPDLOCK, HOLDLOCK)
+       WHERE modelCode + '_' + entityCode = @t AND NOT (modelCode = @m AND entityCode = @e)`);
+    if (clash.recordset.length) {
+      const o = clash.recordset[0];
+      return fail<ReleaseDto>([fe('entityCode', 'conflict', `Table pub.${model}_${entity} already holds releases of ${o.modelCode}.${o.entityCode}`)]);
+    }
     const { n: number, at } = head.recordset[0];
     const exists = await tx.request().input('t', sql.NVarChar(300), target).query<{ name: string }>('SELECT name FROM sys.columns WHERE object_id = OBJECT_ID(@t)');
     if (!exists.recordset.length) {

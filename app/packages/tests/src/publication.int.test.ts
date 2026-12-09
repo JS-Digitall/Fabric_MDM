@@ -80,6 +80,28 @@ describe('publishEntity', () => {
     expect(await publish(admin, 'Empty')).toMatchObject({ number: 1, memberCount: 0, table: `pub.${m}_Empty` });
   });
 
+  test('publication column names cannot be attribute codes', async () => {
+    for (const code of ['releaseNumber', 'PublishedAt']) {
+      const r = await admin.functions.addAttribute.invoke({ input: { modelCode: m, entityCode: 'Item', attribute: attr({ code, dataType: 'int' }) } });
+      expect(r).toMatchObject({ ok: false, errors: [{ field: 'code', code: 'invalid' }] });
+    }
+  });
+
+  test('a second entity mapping to the same table is refused', async () => {
+    const m2 = `${m}_Col`;
+    value(await admin.functions.createEntity.invoke({ input: { modelCode: m, code: 'Col_Item', name: 'Col', isReference: false } }));
+    value(await admin.functions.createModel.invoke({ input: { code: m2, name: 'Clash' } }));
+    value(await admin.functions.createEntity.invoke({ input: { modelCode: m2, code: 'Item', name: 'Item', isReference: false } }));
+    expect((await publish(admin, 'Col_Item')).table).toBe(`pub.${m}_Col_Item`);
+    const before = await releaseCount();
+    const r = await admin.functions.publishEntity.invoke({ input: { modelCode: m2, entityCode: 'Item' } });
+    expect(r).toMatchObject({ ok: false, errors: [{ field: 'entityCode', code: 'conflict' }] });
+    expect(await releaseCount()).toBe(before);
+    const n = (await (await sqlAdmin()).request().input('m', m2)
+      .query<{ n: number }>('SELECT COUNT(*) AS n FROM mdm.Release WHERE modelCode = @m')).recordset[0].n;
+    expect(n).toBe(0);
+  });
+
   test('a steward is refused and nothing is written', async () => {
     const before = await releaseCount();
     await expect(steward.functions.publishEntity.invoke({ input: { modelCode: m, entityCode: 'Item' } })).rejects.toThrow();

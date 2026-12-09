@@ -26,7 +26,8 @@ export const SYSTEM_FIELDS: FieldDef[] = [
   { code: 'modifiedAt', type: 'date', mandatory: true },
 ];
 
-export const RESERVED_ATTRIBUTE_CODES = new Set(SYSTEM_FIELDS.map((f) => f.code.toLowerCase()));
+// releaseNumber/publishedAt are the publication table's own columns (phase 5b).
+export const RESERVED_ATTRIBUTE_CODES = new Set([...SYSTEM_FIELDS.map((f) => f.code.toLowerCase()), 'releasenumber', 'publishedat']);
 
 /** One assignment's row scope; groups are OR'ed, keys inside a group AND'ed. `{}` = unrestricted. */
 export type ScopeGroup = Partial<Record<'scope1' | 'scope2' | 'scope3', string>>;
