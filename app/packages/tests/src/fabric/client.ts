@@ -13,7 +13,8 @@ const DEPLOYMENTS = fileURLToPath(new URL('../../../../rayfin/.deployments.json'
 
 export interface FabricTarget { apiUrl: string; publishableKey: string }
 
-type Deployment = { apiUrl?: string; backendUrl?: string; publishableKey?: string; active?: boolean };
+type Deployment = { fabricApiUrl?: string; publishableKey?: string };
+type Deployments = { deployments?: Record<string, Deployment>; active?: string };
 
 /** The deployed backend: env first, else the active entry rayfin up wrote to rayfin/.deployments.json. */
 export function fabricTarget(): FabricTarget | null {
@@ -21,11 +22,9 @@ export function fabricTarget(): FabricTarget | null {
   const publishableKey = process.env.MDM_FABRIC_PUBLISHABLE_KEY;
   if (apiUrl && publishableKey) return { apiUrl, publishableKey };
   if (!existsSync(DEPLOYMENTS)) return null;
-  const raw = JSON.parse(readFileSync(DEPLOYMENTS, 'utf8')) as unknown;
-  const list: Deployment[] = Array.isArray(raw) ? raw : Object.values((raw as { deployments?: unknown }).deployments ?? raw ?? {}) as Deployment[];
-  const d = list.find((x) => x.active) ?? list.at(-1);
-  const url = d?.apiUrl ?? d?.backendUrl;
-  return url && d?.publishableKey ? { apiUrl: url, publishableKey: d.publishableKey } : null;
+  const raw = JSON.parse(readFileSync(DEPLOYMENTS, 'utf8')) as Deployments;
+  const d = raw.active ? raw.deployments?.[raw.active] : undefined;
+  return d?.fabricApiUrl && d.publishableKey ? { apiUrl: d.fabricApiUrl, publishableKey: d.publishableKey } : null;
 }
 
 export const fabricEnabled = fabricTarget() !== null;
