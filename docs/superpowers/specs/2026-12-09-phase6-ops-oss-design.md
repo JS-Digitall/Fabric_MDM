@@ -226,8 +226,20 @@ npm run ops -- retention show|run [--apply] | retention set <category> <days|off
 - The exact sample model content.
 - The wording of the friendly forbidden message.
 
+## Findings (implementation, 2026-12-09)
+
+- **Telemetry.** `rayfin telemetry query` reads the app's Application Insights data with KQL (`traces`, `requests`, `union` and `operation_Id` correlation all work), so the observability docs rely on it. Alert rules still need the resource itself, which the CLI sign-in can't reach.
+- **The ops CLI didn't exit.** The Rayfin client keeps sockets open, so Node never exited after a command. Calling `process.exit` straight away tripped a libuv assertion on Windows (exit code -1073740791). The CLI now sets the exit code and exits after 200 ms.
+- **`retention set history abc` turned the policy off.** `Number('abc')` is `NaN`, which JSON sends as `null`, which means "keep forever". The CLI now accepts only digits or `off`; the server still enforces 30 to 36500.
+- **`rayfin up` regenerates `functions/src/types.ts`**, so the retention Functions appeared there only after the deploy; it is committed with them.
+- **Verified on Fabric dev** (2026-12-09), after redeploying the same item: migration 8 applied on the first call; `retention show` and a dry-run `retention run`; `config export --with-reference-data` (8 models) and its dry-run import planned 0 steps with 0 conflicts; a dry-run import of `samples/customer-model.json` planned 15 steps with 0 conflicts. The Fabric suite, now with a retention and a promotion check, ran 15 of 15 green, including the readable `Forbidden` on self-approval. The sample was not applied on the shared dev workspace, because models can't be deleted.
+- **Exit criterion.** `docs/new-client.md` takes a new client from an empty workspace to a working app with the sample model, roles, retention and verification, linking deploy.md and operations.md for detail. It was checked by reading against the commands verified above, not by a second person on a fresh workspace.
+
 ## Open items carried forward
 - **OneLake mirroring of columns added later** to a `pub` table (ALTER TABLE ADD) is unverified on Fabric. Our sign-in can list tables through the SQL endpoint but not their columns.
 - **Browser-level accessibility check** (phase 0 carry-over 8) needs a browser runner such as Playwright; not added.
 - **Alerts** on Function errors need access to the app's Application Insights resource.
 - **Non-interactive scheduling** of retention needs an Entra token for a service account (`MDM_ENTRA_TOKEN`).
+- **Production deployment** with a dedicated service account as the item owner (operations.md, Identity) is still to do; dev runs as a person's account.
+- **Leftover test models** on Fabric dev: each Fabric suite run leaves an `F…` model, because models can't be deleted.
+- **Frontend flake:** the ImportWizard component test can time out under heavy machine load; it passes on rerun.

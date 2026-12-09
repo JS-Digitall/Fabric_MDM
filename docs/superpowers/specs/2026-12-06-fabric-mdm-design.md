@@ -128,16 +128,16 @@ Schema `mdm` holds the system tables, created by our versioned migration scripts
 | B-15 | Ownership metadata | 🟢 | |
 | B-16 | Audit trail | 🟢 | Snapshot diffs. Channel recorded |
 | B-17 | Comments & evidence | 🟢 | Rayfin storage (25 MiB/file locally) |
-| B-18 | Retention | 🟡 | Needs a scheduled trigger. Rayfin has no scheduler → Fabric pipeline/notebook calling a Function on deploy. Manual locally |
+| B-18 | Retention | 🟡 | Per-category policies (history, closed change requests, security log; 30 to 36500 days, default keep forever) and `applyRetention` with a dry run (phase 6). Started from the ops CLI; scheduling it is the operator's (Rayfin has no scheduler) |
 | B-19 | Entra ID SSO | 🟢 | Fabric SSO when deployed. Locally simulated users |
 | B-20..23 | RBAC, entity, attribute, row security | 🟢 | Functions are the only path to the DB (app identity). Row scope: up to 3 dimensions. Proven in spike S1b |
 | B-24/25 | Read/write APIs | 🟢 | Function REST endpoints. External callers need a delegated user Entra token (`Item.Execute.All`; no service principals) and Fabric item permission. Documented in `docs/api.md` (phase 4c). Entra exchange verified on a real Fabric deploy (phase 5a) |
 | B-26 | Publish to Lakehouse/Warehouse | 🟢 | Release tables `pub.<model>_<entity>` in the SQL DB → OneLake mirroring → Lakehouse schema shortcut `mdm_pub`. Verified on Fabric dev (phase 5b) |
-| B-27 | Availability & recovery | 🟡 | Mostly Fabric platform. We deliver a documented RPO/RTO + export-based backup |
-| B-28 | Observability | 🟡 | Function logs (30 days), our own audit/job tables. No Application Insights hookup documented |
+| B-27 | Availability & recovery | 🟡 | Mostly Fabric platform. Documented RPO about 10 min, RTO estimate, restore runbook and export-based backup in `docs/operations.md` (phase 6) |
+| B-28 | Observability | 🟡 | App telemetry through `rayfin telemetry query`, plus history, security log, change requests and releases; sample queries in `docs/operations.md` (phase 6). Alerts need Application Insights access we don't have |
 | B-29 | Accessibility | 🟢 | Design discipline, axe checks in tests |
 | B-30 | Environment separation | 🟢 | One workspace per environment, `rayfin up --workspace-id <id>` each, own SQL DB, Lakehouse and secrets. Procedure in `docs/deploy.md`; dev deployed (phase 5a) |
-| B-31 | Data sync between environments | 🟢 | Confirmed: one-way promotion dev → test → prod of configuration (models, entities, attributes, roles) and optionally reference data, as an export/import package keyed by codes |
+| B-31 | Data sync between environments | 🟢 | Confirmed: one-way promotion dev → test → prod of configuration and optionally reference data, as an export/import package keyed by codes. Built in phase 6 as `npm run ops -- config export/import` (dry run by default, additive). Roles and owners stay per environment; field rules are promoted |
 | B-32 | Feedback loop / write-back | 🟢 | Confirmed: outside systems send changes in through the write API. Same validation and approval path as UI edits (channel = api) |
 
 No requirement is 🔴 today. S1 failing would turn B-20..23 red as designed.
@@ -161,7 +161,7 @@ Results and carry-overs: [2026-12-06-phase0-findings.md](2026-12-06-phase0-findi
 | 3. Stewardship | B-08, B-12..14, B-17 | Grid bulk edit → change request → approve → history → rollback |
 | 4. Data in/out | B-09..11, B-24/25, B-32 | Import wizard, export, duplicate rules, documented API. 4a (import/export), 4b (duplicate rules) and 4c (API, `docs/api.md`) shipped |
 | 5. Fabric dev workspace | First real deploy (`rayfin up --workspace dev`), B-26 publication, B-30 | Same test suite green on Fabric. Publication tables visible in the Lakehouse |
-| 6. Operations & OSS readiness | B-18, B-27, B-28, B-31, docs, licence, sample config | A second "client" can be configured from docs alone |
+| 6. Operations & OSS readiness | B-18, B-27, B-28, B-31, docs, licence, sample config | A second "client" can be configured from docs alone. Shipped: readable refusals on Fabric, retention, ops CLI with configuration promotion, sample model, `docs/operations.md`, `docs/new-client.md`, MIT licence, CONTRIBUTING and SECURITY ([phase 6 spec](2026-12-09-phase6-ops-oss-design.md)) |
 
 ## 8a. Calls made for later phases *(builder calls, revisit in phase 5)*
 - Publication (B-26): Lakehouse Delta tables, one table per entity, named `<model>_<entity>`, columns from attribute codes. A full snapshot per published release, active members only, triggered by publishing a release. Releases are immutable once published. *(Revisited in phase 5b: kept. All releases share one table with a `releaseNumber` column; the tables are SQL tables mirrored to OneLake, not views; they appear in the Lakehouse under the schema `mdm_pub`.)*

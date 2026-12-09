@@ -291,7 +291,7 @@ All of these are *app administration*. A model administrator can change only the
 
 ### Retention
 
-Global administrators only. See [operations.md](operations.md#retention).
+Global administrators only. See [operations.md](operations.md#retention-b-18).
 
 | Function | What |
 |---|---|
