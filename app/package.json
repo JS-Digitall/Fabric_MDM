@@ -32,6 +32,7 @@
     "test:template": "node scripts/run-template-tests.mjs",
     "rayfin:up": "rayfin up",
     "test:int": "npm run -w @rayfin-app/tests test",
+    "test:fabric": "npm run -w @rayfin-app/tests test:fabric",
     "db:migrate": "npm run -w rayfin-functions build && node --env-file=packages/tests/.env.local packages/functions/dist/src/cli/migrate.js --app-user mdm_app",
     "fabric:setup": "npm run -w rayfin-functions build && node packages/functions/dist/src/cli/fabric-setup.js"
   },
