@@ -1,33 +1,64 @@
 import sql from 'mssql';
 import type { RayfinContext, AudienceType } from '@microsoft/fabric-user-data-functions';
 import type { Role } from '@rayfin-app/shared';
+import { needsRefresh, tokenExpiresAt } from './sql-token.js';
 
 export type SqlContext = RayfinContext<Record<string, never>, AudienceType.Sql>;
 
-let pool: Promise<sql.ConnectionPool> | undefined;
+/** A pool replaced by a token refresh stays open this long for requests still running on it. */
+const RETIRE_AFTER_MS = 60_000;
+
+let localPool: Promise<sql.ConnectionPool> | undefined;
+let tokenPool: { pool: Promise<sql.ConnectionPool>; expiresAt: number | null } | undefined;
 
 /**
- * The only door to the MDM database. Local: SQL-auth connection string from
- * MDM_SQL_CONNECTION (env of the rayfin-local process). Deployed: the app identity's
- * Entra token for the Fabric SQL database named by MDM_SQL_SERVER / MDM_SQL_DATABASE.
+ * A deployment setting: the Rayfin secret of that name, else the environment variable
+ * (rayfin-local passes its env through). Names: MDM_SQL_CONNECTION (local only),
+ * MDM_SQL_SERVER, MDM_SQL_DATABASE, MDM_BOOTSTRAP_ADMIN.
  */
-export function getPool(ctx: SqlContext): Promise<sql.ConnectionPool> {
-  pool ??= connect(ctx).catch((e) => {
-    pool = undefined;
-    throw e;
-  });
-  return pool;
+export function setting(ctx: SqlContext, name: string): string | undefined {
+  // Not modelled in rayfin.yml on purpose: the same build runs locally where none are declared.
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
+  const v = ctx.getSecret(name) ?? process.env[name];
+  return v?.trim() ? v.trim() : undefined;
 }
 
-function connect(ctx: SqlContext): Promise<sql.ConnectionPool> {
-  const local = process.env.MDM_SQL_CONNECTION;
-  if (local) return new sql.ConnectionPool(local).connect();
-  // shortcut: token is captured once per pool; add token refresh before deployed load testing (phase 5).
+/**
+ * The only door to the MDM database. Local: SQL-auth connection string MDM_SQL_CONNECTION.
+ * Deployed: the app identity's Entra token for the Fabric SQL database named by MDM_SQL_SERVER /
+ * MDM_SQL_DATABASE; the pool is rebuilt with the invocation's fresh token before the old one expires.
+ */
+export function getPool(ctx: SqlContext): Promise<sql.ConnectionPool> {
+  const local = setting(ctx, 'MDM_SQL_CONNECTION');
+  if (local) {
+    localPool ??= new sql.ConnectionPool(local).connect().catch((e) => {
+      localPool = undefined;
+      throw e;
+    });
+    return localPool;
+  }
+  if (!tokenPool || needsRefresh(tokenPool.expiresAt, Date.now())) {
+    const old = tokenPool;
+    const token = ctx.Tokens.Sql;
+    const pool: Promise<sql.ConnectionPool> = connectWithToken(ctx, token).catch((e) => {
+      if (tokenPool?.pool === pool) tokenPool = undefined;
+      throw e;
+    });
+    tokenPool = { pool, expiresAt: tokenExpiresAt(token) };
+    if (old) setTimeout(() => void old.pool.then((p) => p.close()).catch(() => undefined), RETIRE_AFTER_MS).unref();
+  }
+  return tokenPool.pool;
+}
+
+async function connectWithToken(ctx: SqlContext, token: string): Promise<sql.ConnectionPool> {
+  const server = setting(ctx, 'MDM_SQL_SERVER');
+  const database = setting(ctx, 'MDM_SQL_DATABASE');
+  if (!server || !database) throw new Error('MDM_SQL_SERVER and MDM_SQL_DATABASE must be set (rayfin secret set)');
   return new sql.ConnectionPool({
-    server: process.env.MDM_SQL_SERVER!,
-    database: process.env.MDM_SQL_DATABASE!,
+    server,
+    database,
     options: { encrypt: true },
-    authentication: { type: 'azure-active-directory-access-token', options: { token: ctx.Tokens.Sql } },
+    authentication: { type: 'azure-active-directory-access-token', options: { token } },
   }).connect();
 }
 
