@@ -25,6 +25,9 @@ export async function resetDb(): Promise<void> {
     SELECT @s += N'DROP TABLE ' + QUOTENAME(SCHEMA_NAME(schema_id)) + N'.' + QUOTENAME(name) + N';' FROM sys.tables;
     EXEC sp_executesql @s;
     SET @s = N'';
+    SELECT @s += N'DROP PROCEDURE ' + QUOTENAME(SCHEMA_NAME(schema_id)) + N'.' + QUOTENAME(name) + N';' FROM sys.procedures;
+    EXEC sp_executesql @s;
+    SET @s = N'';
     SELECT @s += N'DROP SCHEMA ' + QUOTENAME(name) + N';' FROM sys.schemas
       WHERE schema_id BETWEEN 5 AND 16383;   -- user schemas only (1-4 = dbo/guest/INFORMATION_SCHEMA/sys, 16384+ = fixed roles)
     EXEC sp_executesql @s;`);

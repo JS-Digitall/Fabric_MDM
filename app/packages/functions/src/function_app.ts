@@ -7,3 +7,4 @@ import './mdm/change-request-functions.js';
 import './mdm/import-functions.js';
 import './mdm/duplicate-functions.js';
 import './mdm/publication-functions.js';
+import './mdm/retention-functions.js';

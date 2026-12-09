@@ -104,7 +104,7 @@ interface FieldError { field: string | null; code: FieldErrorCode; message: stri
 
 **Refusals are thrown.** These include no role on the entity, an unknown model or entity, a filter on a field you cannot read, and an invalid identifier. They arrive as a `FunctionsError` from `@microsoft/rayfin-functions`. Catch it and log it. Do not retry these refusals: the same input fails again. Other thrown errors (an unexpected server error, a timeout) may be temporary.
 
-On Fabric every thrown error reaches you as the same generic `InternalError: An internal execution error occured during function execution`, without the reason. A refusal can't be told apart from a server error. Treat repeated failures for the same input as refusals, and ask the app's operators for the reason: it is in the app's telemetry ([deploy.md](deploy.md#seeing-errors)). Results (`ok: false`) are not affected and carry their errors as usual.
+Refusals keep their message on Fabric too: the error's `errorCode` is `UserThrown` and its message says why (for example `Forbidden: ...`). Any other thrown error arrives as a generic `InternalError` without the reason; treat it as possibly temporary, and ask the app's operators for the reason, which is in the app's telemetry ([deploy.md](deploy.md#seeing-errors)). Results (`ok: false`) are not affected and carry their errors as usual.
 
 **Values.**
 - Member values are `string | number | boolean | null`.
@@ -288,6 +288,16 @@ All of these are *app administration*. A model administrator can change only the
 | `setFieldAccess` | Set a role's access to a field |
 | `getSecurityLog` | The audit log of security changes |
 | `setOwners` | Set the owners of a model or entity |
+
+### Retention
+
+Global administrators only. See [operations.md](operations.md#retention).
+
+| Function | What |
+|---|---|
+| `getRetention` | The retention policies, one per category that has one (`history`, `changeRequests`, `securityLog`) |
+| `setRetention` | Set `keepDays` (30 to 36500) for a category, or `null` to keep it forever. Logged in the security log |
+| `applyRetention` | Delete what the policies allow. `dryRun` (default `true`) only counts. Never deletes a member's latest version, a pending change request, or a request a kept version refers to. Returns per-category counts and `complete: false` when it ran out of time; run it again to continue |
 
 ## 8. Limits
 

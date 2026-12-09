@@ -91,7 +91,7 @@ Three sub-phases, each committed on its own.
 **Retention data** (migration 8):
 - `mdm.RetentionPolicy (category nvarchar(20) PK CHECK IN ('history','changeRequests','securityLog'), keepDays int NOT NULL CHECK (keepDays BETWEEN 30 AND 36500), updatedBy nvarchar(254) NOT NULL, updatedAt datetime2(3) NOT NULL)`. A missing row means keep forever (the default).
 - `mdm.SecurityLog.action` also allows `'retention'`. The inline CHECK constraint is looked up and replaced, as in migration 4.
-- The app grants add `DELETE` on `mdm.SecurityLog`, which retention needs. On Fabric the app is db_owner anyway.
+- The security log stays append-only for the app login. Retention deletes from it only through the dbo-owned procedure `mdm.PurgeSecurityLog @cutoff, @batch` (ownership chaining; the app gets `EXECUTE` on it). The procedure reads the stored policy and never deletes anything younger than it allows, whatever cutoff it is given *(builder call: replaces the earlier plan to grant `DELETE`, which would have broken the append-only guarantee the privilege tests pin)*. Indexes on `MemberHistory.changedAt` and `SecurityLog.at` keep the runs cheap. On Fabric the app is db_owner anyway.
 
 **Categories** (what "audit records, versions, imports and attachments" maps to):
 
@@ -217,7 +217,7 @@ npm run ops -- retention show|run [--apply] | retention set <category> <days|off
 3. **People aren't promoted.** Grants and owners are per environment. Field-access rules (per role) are promoted.
 4. **Promotion is additive.** Nothing is deleted or retyped in the target. Field rules are the one thing made equal, because resetting a rule to its default loses no data.
 5. **Retention minimum 30 days**, with no policy as the default (keep everything). Releases are outside retention.
-6. **The app may delete from `mdm.SecurityLog`**, only through `applyRetention`, and each run is itself logged.
+6. **The app deletes old security-log entries only through `mdm.PurgeSecurityLog`**, called by `applyRetention`, never younger than the stored policy. Each run is itself logged.
 7. **Field-rule-hidden values are published.** Publication leaves out sensitive attributes only. A field hidden from a role by a field rule is still in the Lakehouse table, because Lakehouse readers are governed by workspace roles (documented in operations and new-client). An "exclude from publication" switch can come later.
 8. **RTO is an estimate.** It is not measured, because a restore drill on the shared workspace creates a database and needs a yes.
 

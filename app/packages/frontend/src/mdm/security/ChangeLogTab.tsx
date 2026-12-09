@@ -5,13 +5,20 @@ import { Button, DataTable, EmptyState, ErrorState, formatDateTime, LoadingState
 import { ROLE_LABEL } from '../lifecycle';
 
 const ACTION_LABEL: Record<SecurityLogEntry['action'], string> = {
-  grant: 'Granted', update: 'Changed', revoke: 'Removed', fieldAccess: 'Field access', owners: 'Owners',
+  grant: 'Granted', update: 'Changed', revoke: 'Removed', fieldAccess: 'Field access',   owners: 'Owners', retention: 'Retention',
 };
 
 /** What changed, in words where the shape is known. */
 function describe(e: SecurityLogEntry): string {
   const v = (e.after ?? e.before) as Record<string, unknown> | unknown[] | null;
   if (Array.isArray(v)) return v.join(', ') || '(none)';
+  if (e.action === 'retention' && v && Array.isArray(v.categories)) {
+    return (v.categories as { category: string; count: number }[]).map((c) => `${c.category}: ${c.count} deleted`).join(', ') || 'No policies';
+  }
+  if (e.action === 'retention') {
+    const c = (e.after ?? e.before) as { category: string };
+    return e.after ? `${c.category}: keep ${String((e.after as { keepDays: number }).keepDays)} days` : `${c.category}: keep forever`;
+  }
   if (v && typeof v.userEmail === 'string' && typeof v.role === 'string') return `${ROLE_LABEL[v.role as keyof typeof ROLE_LABEL] ?? v.role} for ${v.userEmail}`;
   if (v && typeof v.isSensitive === 'boolean') return `${String(v.attributeCode)}: ${v.isSensitive ? 'sensitive' : 'not sensitive'}`;
   if (v && typeof v.attributeCode === 'string') return `${v.attributeCode}, ${String(v.role)}: ${String(v.access ?? 'default')}`;

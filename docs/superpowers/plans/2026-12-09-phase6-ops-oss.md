@@ -60,7 +60,7 @@
 ### Task 2: Retention (B-18)
 
 **Files:**
-- Modify: `migrations/index.ts` (version 8), `app-grants.ts` (SecurityLog gets `SELECT, INSERT, DELETE`), `function_app.ts`, `shared/src/mdm.ts`, `frontend/src/mdm/security/ChangeLogTab.tsx` (label `retention: 'Retention'`), `docs/api.md`
+- Modify: `migrations/index.ts` (version 8), `app-grants.ts` (`EXECUTE` on `mdm.PurgeSecurityLog`; SecurityLog stays `SELECT, INSERT`), `tests/src/db.ts` (reset drops procedures), `function_app.ts`, `shared/src/mdm.ts`, `frontend/src/mdm/security/ChangeLogTab.tsx` (label `retention: 'Retention'`), `docs/api.md`
 - Create: `functions/src/mdm/retention-functions.ts`
 - Test: `tests/src/retention.int.test.ts`
 
