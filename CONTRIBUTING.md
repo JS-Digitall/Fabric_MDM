@@ -36,9 +36,21 @@ If you touched Fabric-specific behaviour and have a dev workspace, also run `npm
 Bigger features follow a spec-then-plan workflow:
 1. A design spec in `docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md`: intent, goals and non-goals, approaches considered, assumptions.
 2. An implementation plan in `docs/superpowers/plans/YYYY-MM-DD-<topic>.md`: small tasks, each with its tests.
-3. Implementation task by task, then the README roadmap and PRODUCT.md are updated.
+3. Implementation task by task, then the README, [CHANGELOG.md](CHANGELOG.md) and PRODUCT.md are updated.
 
 Open an issue first to agree on the direction.
+
+## Repository layout
+
+| Path | What it holds |
+|---|---|
+| `app/packages/frontend` | React 19, Vite, Tailwind v4 and AG Grid: every screen |
+| `app/packages/functions` | The Functions: the only code that reaches SQL Server, plus migrations |
+| `app/packages/shared` | Types shared by frontend, Functions and tests |
+| `app/packages/tests` | Unit, integration and Fabric verification tests |
+| `app/packages/ops` | The ops CLI: configuration export and import, retention |
+| `samples/` | A sample model in configuration package format |
+| `docs/` | Requirements, dev setup, deploy, operations, new-client guide, API, design specs and implementation plans |
 
 ## Commits
 

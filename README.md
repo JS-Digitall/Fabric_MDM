@@ -4,14 +4,14 @@
 
 <br>
 
-![Status](https://img.shields.io/badge/status-phase%206%20of%206-11706a)
+![Licence](https://img.shields.io/badge/licence-MIT-11706a)
 ![Node](https://img.shields.io/badge/node-%E2%89%A5%2022.13-339933)
 ![Runs on](https://img.shields.io/badge/runs%20on-Rayfin%20%2F%20Fabric%20Apps%20(preview)-5f6670)
 
 **Open-source master data management as a Microsoft Fabric App.**
 It replaces SQL Server Master Data Services (MDS) and keeps the same mental model: models, entities, attributes, members and history.
 
-[Quick start](#quick-start) · [What's inside](#whats-inside) · [Security](#security) · [Troubleshooting](#troubleshooting) · [For developers](#for-developers) · [Design](docs/superpowers/specs/2026-12-06-fabric-mdm-design.md) · [Requirements](docs/requirements.md)
+[What you get](#what-you-get) · [Requirements](#requirements) · [Get started](#get-started) · [Run it](#run-it) · [Security](#security) · [Known limits](#known-limits) · [Changelog](CHANGELOG.md)
 
 <img src="docs/images/member-grid.png" alt="The Customer member grid with three edited cells, a row count and the Save all and Discard buttons" width="900">
 
@@ -19,25 +19,11 @@ It replaces SQL Server Master Data Services (MDS) and keeps the same mental mode
 
 ---
 
+## Why Fabric MDM
+
+For teams moving from SQL Server Master Data Services to Fabric, Fabric MDM takes its place. It runs inside your own Fabric tenant, keeps master data in a Fabric SQL database, and publishes it to your Lakehouse, next to the rest of your data.
+
 Administrators design models, entities and attributes at runtime, in the app. Stewards keep the records clean in a fast grid and a detail form. Changes to sensitive entities go through an approval. Every change is kept in history and can be rolled back. Security is checked on the server for every call.
-
-## Status
-
-All six phases are done, including import and export, duplicate rules, the [API](docs/api.md), publication to the Lakehouse, retention and configuration promotion. Development runs locally on **rayfin-local** and **SQL Server**. The app is deployed to a Fabric dev workspace ([deploy.md](docs/deploy.md)). To set it up for your organisation, follow [docs/new-client.md](docs/new-client.md); to run it, [docs/operations.md](docs/operations.md).
-
-| Phase | Scope | Done |
-|---|---|---|
-| 0. Foundations | rayfin-local and local SQL Server, scaffold, test harness, feasibility spikes | ✅ |
-| 1. Metadata and members | Designer for models, entities and attributes; members with lifecycle, search and history | ✅ |
-| 2. Security | Roles, entity, attribute and row scope, sensitive fields, audit log | ✅ |
-| 3. Stewardship | Grid bulk edit, change requests with approval, history and rollback | ✅ |
-| 4. Data in and out | Import wizard, export (4a, done); duplicate rules (4b, done); documented API (4c, done) | ✅ |
-| 5. Fabric dev workspace | First real deploy and separate environments (5a, done); publication to the Lakehouse (5b, done) | ✅ |
-| 6. Operations and open-source readiness | Clear refusals on Fabric (6a); retention, backup and monitoring docs (6a); configuration promotion with the ops CLI and a sample model (6b); licence, contributing, security and new-client guide (6c) | ✅ |
-
-The full roadmap with exit criteria is in the [design, section 8](docs/superpowers/specs/2026-12-06-fabric-mdm-design.md#8-roadmap).
-
-## Who it is for
 
 | You are… | What you get |
 |---|---|
@@ -65,36 +51,11 @@ These match the five roles: `administrator`, `steward`, `requestor`, `approver` 
 | **Approval entity** | An entity with *Changes need approval* on. Members only hold approved values |
 | **History** | Every version of a member: who, when, through which channel, and what changed |
 | **Rollback** | Restoring an earlier version of a member as a new change. Nothing is deleted |
+| **Release** | A numbered, read-only snapshot of an entity, published to the Lakehouse |
 
 </details>
 
-## Quick start
-
-Everything runs locally. Nothing touches a Fabric workspace. The full guide is [docs/dev-setup.md](docs/dev-setup.md).
-
-1. **Install the prerequisites:** Node.js 22.13 or newer, PowerShell 7 (`pwsh`), [rayfin-local](https://github.com/microsoft/rayfin-local) and SQL Server 2025 Developer. Check rayfin-local with `rayfin-local --version`.
-2. **Create the local database:** a database `mdm_dev`, an app login `mdm_app` and an owner login `mdm_owner`. Put both connection strings in `app/packages/tests/.env.local` (git-ignored). The exact steps are in [Local MDM database](docs/dev-setup.md#local-mdm-database-sql-server).
-3. **Install and check:**
-   ```powershell
-   cd app
-   npm install
-   rayfin-local doctor
-   ```
-4. **Create the schema and give yourself a role:**
-   ```powershell
-   npm run db:migrate -- --grant admin@example.com:administrator --grant steward@example.com:steward
-   ```
-5. **Start the app,** signed in as the administrator:
-   ```powershell
-   $env:MDM_SQL_CONNECTION = (Get-Content packages/tests/.env.local)[0].Substring(19)
-   rayfin-local serve --reset --sign-in-as user:admin@example.com
-   ```
-   The app opens on <http://localhost:5173>. Restart `serve` with another `--sign-in-as user:<email>` to try another role.
-
-> [!WARNING]
-> Do not run `npm run dev` or `npx rayfin dev` locally. They provision a backend **in Fabric**. Locally, always use `rayfin-local serve`. To deploy to Fabric with `npx rayfin up`, follow [docs/deploy.md](docs/deploy.md).
-
-## What's inside
+## What you get
 
 ### Designer
 Administrators build the data model in the app. No code and no redeploy.
@@ -157,6 +118,12 @@ Administrators set up to 10 rules per entity in the catalog designer. A rule com
 - While a member is entered or edited, the form lists *Possible duplicates* with links. The import preview flags matching rows.
 - Duplicates are flagged, never blocked. Only members the user can read are compared, retired members are left out, and a rule on a field the user cannot read is skipped. At most 50,000 members are checked per entity.
 
+### Publication to the Lakehouse
+An administrator presses **Publish** on an entity to create a numbered, read-only release of its active members. Sensitive attributes are left out.
+
+- Each release lands in the Lakehouse `mdm_publication` as `mdm_pub.<model>_<entity>`, usually within a minute.
+- The entity's *Releases* list shows each release's number, time and row count. The `releaseNumber` column ties Lakehouse rows to it.
+
 ### API
 Other systems read and write master data through the same Functions the app uses, under the same roles, row scope, field access, approval and history. There is no separate API service.
 
@@ -166,12 +133,41 @@ Other systems read and write master data through the same Functions the app uses
 
 See the [API guide](docs/api.md) for setup, the TypeScript client, every Function, limits and worked examples.
 
-### Security
-- Five roles: administrator, steward, requestor, approver and reader (`readonly`).
-- Grants per model or entity, limited by row scope.
-- Field access per role. Sensitive fields are hidden by default until access is granted.
-- Delegated administration: a model administrator manages roles for their own model only.
-- Owners per model and entity, and a change log of every security change.
+## Requirements
+
+- **A Fabric capacity** larger than F2 ([why](docs/deploy.md#before-the-first-deploy)), with one workspace per environment (dev, test, prod).
+- **An owner account per environment**, ideally a service account, with a Fabric licence and the Admin role on the workspace. It becomes the app's identity.
+- **A first administrator:** a named person's Entra email.
+- **A workstation** with Node.js 22.13 or newer, PowerShell 7, git and a clone of this repository.
+
+## Get started
+
+The [new-client guide](docs/new-client.md) takes you from an empty workspace to a working app in seven steps:
+
+1. [Prerequisites](docs/new-client.md#1-prerequisites): the capacity, workspaces and accounts above, and the Rayfin CLI signed in as the owner.
+2. [Deploy the app](docs/new-client.md#2-deploy-the-app): create the SQL database and Lakehouse, deploy with `npx rayfin up`, set three secrets. The first sign-in migrates the database and makes the first administrator; then add the Lakehouse shortcut.
+3. [Rebrand](docs/new-client.md#3-rebrand-optional) (optional): app name, logo and accent colour in three files.
+4. [Load the configuration](docs/new-client.md#4-load-the-configuration): start from the sample [Customers model](samples/customer-model.json), or promote one from another environment.
+5. [Grant roles](docs/new-client.md#5-grant-roles) on the Security screen, and share the app item with your users.
+6. [Set a retention policy](docs/new-client.md#6-set-a-retention-policy) for old versions, closed requests and the security log.
+7. [Verify](docs/new-client.md#7-verify) on dev or test (never prod: it leaves a test model behind) with `npm run test:fabric` and a short checklist.
+
+> [!IMPORTANT]
+> Give end users **no role on the workspace**. Fabric mirrors every table to OneLake, ignoring MDM security. Share the app item instead. See [Data visibility in OneLake](docs/deploy.md#data-visibility-in-onelake).
+
+## Run it
+
+| Task | Where |
+|---|---|
+| Deploy another environment, check a deployment, read errors | [docs/deploy.md](docs/deploy.md) |
+| Backup and point-in-time restore | [operations.md → Backup and restore](docs/operations.md#backup-and-restore-b-27) |
+| Monitoring with telemetry queries | [operations.md → Observability](docs/operations.md#observability-b-28) |
+| Retention of old versions, requests and the security log | [operations.md → Retention](docs/operations.md#retention-b-18) |
+| Promote configuration from dev to test to prod | [new-client.md → Load the configuration](docs/new-client.md#4-load-the-configuration) |
+| Publish entities to the Lakehouse, and who can read them | [Publication](#publication-to-the-lakehouse), [operations.md → Data visibility](docs/operations.md#data-visibility) |
+| Connect other systems | [docs/api.md](docs/api.md) |
+
+The ops CLI (`npm run ops -- …`, from `app/`) covers configuration export and import, and retention.
 
 ## Security
 
@@ -179,72 +175,46 @@ Master data never goes straight from the browser to the database.
 
 - **The Functions are the only path to the database.** They run with the app's own identity. Users get no database permission.
 - **Every call is checked on the server:** role, entity, row scope and field rules. The UI only hides what the server would refuse anyway.
+- **Five roles,** granted per model or entity and limited by row scope. Field access per role; sensitive fields stay hidden until access is granted.
+- **Delegated administration:** a model administrator manages roles for their own model only. Owners per model and entity, and a log of every security change.
 - **No existence oracle.** A member or request you may not see gives the same answer as one that does not exist.
 - **Pending changes stay private.** Only the requester, approvers in scope and administrators see them. Readers never see pending values.
 - **History is append-only.** Rollback adds a version; nothing is overwritten. Old versions are deleted only by a retention policy an administrator sets, and never a member's latest version.
-- **Least privilege locally, too.** The app login `mdm_app` has no `db_owner`; migrations run with a separate owner login.
 
-The full design is in [docs/superpowers/specs/2026-12-06-fabric-mdm-design.md](docs/superpowers/specs/2026-12-06-fabric-mdm-design.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
+The full design is in [the master design](docs/superpowers/specs/2026-12-06-fabric-mdm-design.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
+## Known limits
+
+- So far run on a Fabric dev workspace, not yet in production. Rayfin and Fabric Apps are in preview.
+- Published releases keep attributes that field rules hide from some roles; only sensitive attributes are left out. See [Data visibility](docs/operations.md#data-visibility).
+- Retention runs when someone starts it (`npm run ops -- retention run --apply`); schedule it yourself.
+- No admin screens for retention and configuration promotion; the ops CLI covers them.
+- API access needs a delegated integration account; service principals are not supported.
+- No attachments on change requests.
+- No notifications. Approvers check their inbox.
+- One approval step per request.
+- Rollback works per member only, not per release.
 
 ## Troubleshooting
 
 | You see | What to do |
 |---|---|
-| rayfin-local is blocked by Defender | Run it from PowerShell 7 (`pwsh`), not Windows PowerShell 5.1 |
-| The app shows nothing after sign-in | Your email has no role. Run `npm run db:migrate -- --grant <email>:administrator` and sign in as that email |
-| *--app-user needs MDM_SQL_ADMIN_CONNECTION (an owner login)* | Add the `MDM_SQL_ADMIN_CONNECTION` line to `app/packages/tests/.env.local`. See [Upgrading from phase 1](docs/dev-setup.md#upgrading-from-phase-1) |
+| The app shows nothing after sign-in | Your account has no role. An administrator grants one on the Security screen. If you are the first administrator, check that the `MDM_BOOTSTRAP_ADMIN` secret matches your sign-in email ([deploy.md](docs/deploy.md#deploy-an-environment)) |
 | *This entity needs approval; submit a change request* | The entity has *Changes need approval* on. Submit the change for approval instead of saving |
 | *Someone else changed this member* | Another user saved first. Reload the member, check their change and edit again |
 | *A change is already pending for this member* | Only one open request per member. Edit or withdraw the open request, or wait for the decision |
+| A deploy or Function call fails | See [Seeing errors](docs/deploy.md#seeing-errors) and [Observability](docs/operations.md#observability-b-28) |
 
-<details>
-<summary><b>Known limits</b></summary>
+Problems with local development are covered in [docs/dev-setup.md](docs/dev-setup.md).
 
-- Deployed to a Fabric dev workspace only; no production deployment yet. See [docs/deploy.md](docs/deploy.md).
-- Published releases keep attributes that field rules hide from some roles; only sensitive attributes are left out. See [Data visibility](docs/operations.md#data-visibility).
-- Retention runs when someone starts it (`npm run ops -- retention run --apply`); schedule it yourself.
-- No admin screens for retention and configuration promotion; the ops CLI covers them.
-- No attachments on change requests.
-- No notifications. Approvers check their inbox.
-- One approval step per request.
-- Rollback works per member only, not per release.
-- rayfin-local differs from Fabric in places, for example in decimals and text collation. See [Known differences from Fabric](docs/dev-setup.md#known-differences-from-fabric).
+## Contributing
 
-</details>
+Fabric MDM is a React frontend and TypeScript Functions on the Rayfin SDK, over a Fabric SQL database. Local development runs on **rayfin-local** and SQL Server: see [docs/dev-setup.md](docs/dev-setup.md), then [CONTRIBUTING.md](CONTRIBUTING.md) for the checks, rules and repository layout.
 
-## For developers
+> [!WARNING]
+> Do not run `npm run dev` or `npx rayfin dev` locally. They provision a backend **in Fabric**. Locally, always use `rayfin-local serve`.
 
-From `app/`:
-
-```powershell
-npm run typecheck     # TypeScript, all packages
-npm run lint          # frontend lint
-npm test              # frontend component tests with axe accessibility checks
-npm run build         # data package and frontend build
-npm run test:int      # integration tests against rayfin-local serve and SQL Server
-npm run db:migrate    # mdm schema migrations and least-privilege grants
-npm run test:fabric   # verification suite against the active Fabric deployment
-npm run ops -- …      # ops CLI: config export/import, retention (docs/operations.md)
-```
-
-> [!CAUTION]
-> `npm run test:int` **wipes the local MDM database** (`mdm_dev`) and migrates it again. Re-run `npm run db:migrate -- --grant …` afterwards. Start `serve` without `--sign-in-as` for these tests.
-
-`npm run dev` exists in `package.json` but runs `rayfin dev`, which provisions in Fabric. Do not use it locally.
-
-**Repository layout**
-
-| Path | What it holds |
-|---|---|
-| `app/packages/frontend` | React 19, Vite, Tailwind v4 and AG Grid: every screen |
-| `app/packages/functions` | The Functions: the only code that reaches SQL Server, plus migrations |
-| `app/packages/shared` | Types shared by frontend, Functions and tests |
-| `app/packages/tests` | Unit, integration and Fabric verification tests |
-| `app/packages/ops` | The ops CLI: configuration export and import, retention |
-| `samples/` | A sample model in configuration package format |
-| `docs/` | Requirements, dev setup, deploy, operations, new-client guide, API, design specs and implementation plans |
-
-**Read next:** the [master design](docs/superpowers/specs/2026-12-06-fabric-mdm-design.md), the [phase specs](docs/superpowers/specs/) and [plans](docs/superpowers/plans/), the design system in [DESIGN.md](DESIGN.md), the product brief in [PRODUCT.md](PRODUCT.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
+Background reading: the [master design](docs/superpowers/specs/2026-12-06-fabric-mdm-design.md), the [requirements](docs/requirements.md), the design system in [DESIGN.md](DESIGN.md) and the product brief in [PRODUCT.md](PRODUCT.md).
 
 ## Licence
 
