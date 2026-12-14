@@ -2,9 +2,10 @@
 import sql from 'mssql';
 import { UserDataFunctions } from '@microsoft/fabric-user-data-functions';
 import type { JobName, JobOutcome, JobStatus, MdmFunctionsSchema, OutboxCounts, Result } from '@rayfin-app/shared';
-import { getPool, loadCaller, type SqlContext } from '../db.js';
+import { getPool, loadCaller, setting, type SqlContext } from '../db.js';
 import { callerIdentity, canCreateModels } from './authz.js';
-import { JOBS, retryDead, runJobs } from './jobs.js';
+import { handlers, JOBS, retryDead, runJobs } from './jobs.js';
+import { eventstreamSender, notifyHandler, type NotifyMessage } from './notify.js';
 import { fail, fe, inTx, ok } from './member-core.js';
 import { refuse } from './refuse.js';
 import { writeLog } from './security-log.js';
@@ -34,12 +35,24 @@ const toStatus = (r: StatusRow): JobStatus => ({
   lastResult: r.lastResult === null ? null : JSON.parse(r.lastResult) as unknown, lastRunBy: r.lastRunBy,
 });
 
+/** E7: without MDM_NOTIFY_EVENTSTREAM nothing is sent; a malformed one fails every send, so it shows as failing deliveries in listJobs. */
+function notify(ctx: SqlContext, db: sql.ConnectionPool) {
+  const cs = setting(ctx, 'MDM_NOTIFY_EVENTSTREAM');
+  let send: ((ms: NotifyMessage[]) => Promise<void>) | undefined;
+  try {
+    send = cs ? eventstreamSender(cs) : undefined;
+  } catch (e) {
+    send = () => Promise.reject(e instanceof Error ? e : new Error(String(e)));
+  }
+  return notifyHandler(db, { send, appUrl: setting(ctx, 'MDM_APP_URL') ?? '' });
+}
+
 udf.func('runJobs', async (input: In<'runJobs'>, ctx: SqlContext): Promise<JobOutcome[]> => {
   const started = Date.now();
   const { db, email } = await begin(ctx);
   const jobs = input.jobs;
   if (jobs !== undefined && (!Array.isArray(jobs) || jobs.some((j) => !JOBS.includes(j)))) throw refuse(`Unknown job; jobs are ${JOBS.join(', ')}`);
-  const out = await runJobs(db, { jobs, force: input.force === true, by: email, started });
+  const out = await runJobs(db, { jobs, force: input.force === true, by: email, started, handlers: [...handlers, notify(ctx, db)] });
   const failed = out.filter((o) => o.outcome === 'failed').map((o) => o.name);
   // A rejected call makes a scheduler or pipeline mark the run failed; the outcomes are in listJobs.
   if (failed.length) throw new Error(`Jobs failed: ${failed.join(', ')}`);

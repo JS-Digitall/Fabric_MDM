@@ -119,9 +119,11 @@ export function isDue(job: { everyMinutes: number; lastStartedAt: Date | null; l
 
 interface JobRow { name: JobName; everyMinutes: number; enabled: boolean; lastStartedAt: Date | null; lastOutcome: JobOutcomeKind | null }
 
-async function work(db: sql.ConnectionPool, name: JobName, by: string, started: number): Promise<{ outcome: JobOutcomeKind; result: unknown }> {
+async function work(
+  db: sql.ConnectionPool, name: JobName, by: string, started: number, hs: OutboxHandler[],
+): Promise<{ outcome: JobOutcomeKind; result: unknown }> {
   if (name === 'outbox') {
-    const r = await dispatchOutbox(db, handlers, Math.min(started + OUTBOX_MS, started + BUDGET_MS));
+    const r = await dispatchOutbox(db, hs, Math.min(started + OUTBOX_MS, started + BUDGET_MS));
     return { outcome: r.complete ? 'ok' : 'partial', result: r };
   }
   const run = await runRetention(db, false, started + BUDGET_MS);
@@ -134,7 +136,7 @@ async function work(db: sql.ConnectionPool, name: JobName, by: string, started: 
 
 /** Runs the named (or all enabled, due) jobs in order outbox, retention; never throws for a job failure. */
 export async function runJobs(
-  db: sql.ConnectionPool, opts: { jobs?: JobName[]; force?: boolean; by: string; started: number },
+  db: sql.ConnectionPool, opts: { jobs?: JobName[]; force?: boolean; by: string; started: number; handlers?: OutboxHandler[] },
 ): Promise<JobOutcome[]> {
   const rows = (await db.request().query<JobRow>('SELECT name, everyMinutes, enabled, lastStartedAt, lastOutcome FROM mdm.Job')).recordset;
   const now = new Date();
@@ -153,7 +155,7 @@ export async function runJobs(
     }
     let done: { outcome: JobOutcomeKind; result: unknown };
     try {
-      done = await work(db, name, opts.by, opts.started);
+      done = await work(db, name, opts.by, opts.started, opts.handlers ?? handlers);
     } catch (e) {
       done = { outcome: 'failed', result: { error: e instanceof Error ? e.message : String(e) } };
     }

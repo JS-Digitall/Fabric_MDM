@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'vitest';
 import type { ScopeAttrs } from '@rayfin-app/shared';
 import type { Assignment } from '../../functions/src/db.js';
-import { buildMessages, deciders, recipientsFor, type NotifyRequest, type UserRoles } from '../../functions/src/mdm/notify.js';
+import { createHmac } from 'node:crypto';
+import { buildMessages, deciders, eventstreamSender, recipientsFor, sasToken, type NotifyRequest, type UserRoles } from '../../functions/src/mdm/notify.js';
 
 const a = (role: Assignment['role'], model: string | null, scope1: string | null = null): Assignment =>
   ({ role, modelCode: model, entityCode: null, scope1, scope2: null, scope3: null });
@@ -77,5 +78,29 @@ describe('buildMessages', () => {
     const ms = buildMessages({ ...base, kind: 'request.decided', count: 1, req: { ...req, state: 'rejected' },
       recipients: [{ to: 'req@example.com', count: 1, mine: true }], channel: false });
     expect(ms[0].subject).toBe('Your change request was rejected: Customer C-1');
+  });
+});
+
+describe('eventstreamSender', () => {
+  const cs = 'Endpoint=sb://es-1.servicebus.windows.net/;SharedAccessKeyName=key_1;SharedAccessKey=c2VjcmV0;EntityPath=es_1';
+  const msg = { id: '1:a@example.com' } as never;
+  test('posts each message to the entity with a SAS token', async () => {
+    const calls: [string, RequestInit][] = [];
+    const send = eventstreamSender(cs, (async (url: string, init: RequestInit) => { calls.push([url, init]); return new Response(null, { status: 201 }); }) as never);
+    await send([msg, msg]);
+    expect(calls).toHaveLength(2);
+    expect(calls[0][0]).toBe('https://es-1.servicebus.windows.net/es_1/messages?api-version=2014-01');
+    expect(String((calls[0][1].headers as Record<string, string>).Authorization)).toMatch(/^SharedAccessSignature sr=https%3A%2F%2Fes-1.servicebus.windows.net%2Fes_1&sig=.+&se=\d+&skn=key_1$/);
+  });
+  test('a non-2xx answer throws so the outbox retries', async () => {
+    const send = eventstreamSender(cs, (async () => new Response('nope', { status: 401 })) as never);
+    await expect(send([msg])).rejects.toThrow('Eventstream answered 401');
+  });
+  test('a malformed connection string is refused', () => {
+    expect(() => eventstreamSender('Endpoint=sb://x/')).toThrow(/connection string/);
+  });
+  test('the SAS signature is HMAC-SHA256 of the encoded uri and expiry', () => {
+    expect(sasToken('https://h/e', 'k', 'secret', 1000)).toBe(
+      'SharedAccessSignature sr=https%3A%2F%2Fh%2Fe&sig=' + encodeURIComponent(createHmac('sha256', 'secret').update('https%3A%2F%2Fh%2Fe\n1600').digest('base64')) + '&se=1600&skn=k');
   });
 });
