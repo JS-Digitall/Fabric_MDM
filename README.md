@@ -11,7 +11,7 @@
 **Open-source master data management as a Microsoft Fabric App.**
 It replaces SQL Server Master Data Services (MDS) and keeps the same mental model: models, entities, attributes, members and history.
 
-[What you get](#what-you-get) · [Requirements](#requirements) · [Get started](#get-started) · [Run it](#run-it) · [Security](#security) · [Known limits](#known-limits) · [Changelog](CHANGELOG.md)
+[What you get](#what-you-get) · [Requirements](#requirements) · [Get started](#get-started) · [Run it](#run-it) · [Security](#security) · [Known limits](#known-limits) · [Changelog](CHANGELOG.md) · [Whitepaper (PDF)](docs/whitepaper/fabric-mdm.pdf)
 
 <img src="docs/images/member-grid.png" alt="The Customer member grid with three edited cells, a row count and the Save all and Discard buttons" width="900">
 

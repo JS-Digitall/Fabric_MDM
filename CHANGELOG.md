@@ -5,6 +5,7 @@
 - **Outbox:** every member change, change request event (submitted, updated, withdrawn, decided, commented) and publish writes an outbox event in the same transaction. Keys only, no attribute values.
 - **Jobs:** `runJobs` dispatches outbox events and runs retention once a day, within the Function time limit; `listJobs`, `setJobEnabled` and `retryOutbox` manage them. The ops CLI has `jobs` and `outbox` commands.
 - **Retention:** new categories `releases` (keeps each entity's latest release) and `outbox` (30 days by default).
+- **Whitepaper:** [docs/whitepaper/fabric-mdm.pdf](docs/whitepaper/fabric-mdm.pdf), built from Typst with `typst compile --root . docs/whitepaper/fabric-mdm.typ docs/whitepaper/fabric-mdm.pdf`.
 
 ## 1.1.0 (unreleased)
 
