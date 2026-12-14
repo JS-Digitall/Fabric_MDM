@@ -138,6 +138,17 @@ describe('planConfig (B-31)', () => {
 });
 
 describe('validatePackage', () => {
+  test('an attribute retired in the target is a conflict, not an add', () => {
+    const t = targetOf(pkg());
+    const customer = t.catalog.models[1].entities[0];
+    const [credit] = customer.attributes.filter((a) => a.code === 'creditLimit');
+    customer.attributes = customer.attributes.filter((a) => a !== credit);
+    customer.retired = [{ code: credit.code, name: credit.name }];
+    const plan = planConfig(pkg(), t);
+    expect(fns(plan)).not.toContain('addAttribute');
+    expect(plan.conflicts).toContain('CRM.Customer.creditLimit: retired in the target (restore it there first)');
+  });
+
   test('refuses another format or version', () => {
     expect(() => validatePackage({ format: 'x' })).toThrow(/format/);
     expect(() => validatePackage({ ...pkg(), version: 2 })).toThrow(/version/);

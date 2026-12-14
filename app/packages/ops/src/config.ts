@@ -89,6 +89,7 @@ export function planConfig(pkg: ConfigPackage, target: TargetState): Plan {
     for (const a of [...e.attributes].sort((x, y) => x.displayOrder - y.displayOrder)) {
       const ta = t?.attributes.find((x) => x.code === a.code);
       const where = `${w}.${a.code}`;
+      if (t?.retired?.some((x) => x.code === a.code)) { plan.conflicts.push(`${where}: retired in the target (restore it there first)`); continue; }
       if (!ta) { step('addAttribute', { ...ref, attribute: a }, `attribute ${where} is missing`); continue; }
       if (ta.dataType !== a.dataType || n(ta.length) !== a.length || n(ta.precision) !== a.precision || n(ta.scale) !== a.scale
         || !same(ta.reference, a.reference) || ta.mandatory !== a.mandatory || ta.defaultValue !== a.defaultValue) {
