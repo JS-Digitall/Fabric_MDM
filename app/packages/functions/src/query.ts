@@ -295,3 +295,31 @@ export async function addColumn(tx: sql.Transaction, model: string, entity: stri
     await tx.request().batch(`CREATE INDEX [IX_${f.code}] ON ${table} (${col});`); // code already passed ident()
   }
 }
+
+/**
+ * Changes an existing attribute column to `f`'s type and the given nullability. A reference column's foreign key
+ * and index depend on it, so they are dropped and recreated around the change.
+ */
+export async function alterColumn(tx: sql.Transaction, model: string, entity: string, f: FieldDef, notNull: boolean): Promise<void> {
+  const table = `${schemaIdent(model)}.${ident(entity)}`;
+  const col = ident(f.code);
+  const isRef = f.type === 'reference' && !!f.reference;
+  if (isRef) {
+    await tx.request().input('t', sql.NVarChar(300), table).input('c', sql.NVarChar(64), f.code).query(`
+      DECLARE @s nvarchar(max) = N'';
+      SELECT @s += N'ALTER TABLE ' + @t + N' DROP CONSTRAINT ' + QUOTENAME(fk.name) + N';'
+        FROM sys.foreign_keys fk JOIN sys.foreign_key_columns fc ON fc.constraint_object_id = fk.object_id
+        WHERE fk.parent_object_id = OBJECT_ID(@t) AND COL_NAME(fc.parent_object_id, fc.parent_column_id) = @c;
+      SELECT @s += N'DROP INDEX ' + QUOTENAME(i.name) + N' ON ' + @t + N';'
+        FROM sys.indexes i JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+        WHERE i.object_id = OBJECT_ID(@t) AND i.is_primary_key = 0 AND i.is_unique_constraint = 0
+          AND COL_NAME(ic.object_id, ic.column_id) = @c;
+      EXEC sp_executesql @s;`);
+  }
+  await tx.request().batch(`ALTER TABLE ${table} ALTER COLUMN ${col} ${columnType(f)} ${notNull ? 'NOT NULL' : 'NULL'};`);
+  if (isRef) {
+    const target = `${schemaIdent(f.reference!.modelCode)}.${ident(f.reference!.entityCode)}`;
+    await tx.request().batch(`ALTER TABLE ${table} ADD FOREIGN KEY (${col}) REFERENCES ${target} ([code]);`);
+    await tx.request().batch(`CREATE INDEX [IX_${f.code}] ON ${table} (${col});`);
+  }
+}

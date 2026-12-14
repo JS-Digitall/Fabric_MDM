@@ -9,13 +9,15 @@ export interface EntityMeta extends Omit<EntityDto, 'canAdmin' | 'canWrite' | 'c
   modelCode: string;
   /** System fields followed by attributes in display order. */
   fields: FieldDef[];
+  /** Retired attributes: left out of `attributes` and `fields`, so nothing reads or writes them. */
+  retiredAttributes: AttributeDto[];
 }
 
 interface AttrRow {
   entityId: string; code: string; name: string; description: string | null; dataType: DataType;
   length: number | null; precision: number | null; scale: number | null; mandatory: boolean;
   defaultValue: string | null; displayOrder: number; displayWidth: number | null;
-  refModel: string | null; refEntity: string | null; isSensitive: boolean;
+  refModel: string | null; refEntity: string | null; isSensitive: boolean; retiredAt: Date | null;
 }
 
 interface EntityRow {
@@ -26,7 +28,7 @@ interface EntityRow {
 
 const ATTR_SELECT = `
   SELECT a.entityId, a.code, a.name, a.description, a.dataType, a.length, a.precision, a.scale, a.mandatory,
-         a.defaultValue, a.displayOrder, a.displayWidth, a.isSensitive, rm.code AS refModel, re.code AS refEntity
+         a.defaultValue, a.displayOrder, a.displayWidth, a.isSensitive, a.retiredAt, rm.code AS refModel, re.code AS refEntity
   FROM mdm.Attribute a
   LEFT JOIN mdm.Entity re ON re.id = a.referenceEntityId
   LEFT JOIN mdm.Model rm ON rm.id = re.modelId`;
@@ -60,12 +62,16 @@ export function toField(a: AttributeDto): FieldDef {
   return { code: a.code, type: a.dataType, length: a.length, precision: a.precision, scale: a.scale, mandatory: a.mandatory, reference: a.reference };
 }
 
-function toMeta(e: EntityRow, attrs: AttributeDto[], rules: DuplicateRuleDto[]): EntityMeta {
-  const sorted = [...attrs].sort((a, b) => a.displayOrder - b.displayOrder || a.code.localeCompare(b.code));
+const byOrder = (a: AttributeDto, b: AttributeDto) => a.displayOrder - b.displayOrder || a.code.localeCompare(b.code);
+
+function toMeta(e: EntityRow, rows: AttrRow[], rules: DuplicateRuleDto[]): EntityMeta {
+  const attrs = rows.filter((r) => !r.retiredAt).map(toAttributeDto);
+  const sorted = [...attrs].sort(byOrder);
   return {
     id: e.id, modelCode: e.modelCode, code: e.code, name: e.name, description: e.description, isReference: e.isReference,
     editMode: e.editMode, scopeAttrs: [e.scopeAttr1, e.scopeAttr2, e.scopeAttr3] as ScopeAttrs,
     attributes: sorted, owners: parseOwners(e.owners), fields: [...SYSTEM_FIELDS, ...sorted.map(toField)], duplicateRules: rules,
+    retiredAttributes: rows.filter((r) => r.retiredAt).map(toAttributeDto).sort(byOrder),
   };
 }
 
@@ -78,7 +84,7 @@ export async function loadEntity(db: sql.ConnectionPool | sql.Transaction, model
   if (!row) return null;
   const a = await rq().input('id', sql.UniqueIdentifier, row.id).query<AttrRow>(`${ATTR_SELECT} WHERE a.entityId = @id`);
   const r = await rq().input('id', sql.UniqueIdentifier, row.id).query<RuleRow>(`${RULE_SELECT} WHERE entityId = @id`);
-  return toMeta(row, a.recordset.map(toAttributeDto), r.recordset.map(parseRule).sort(byName));
+  return toMeta(row, a.recordset, r.recordset.map(parseRule).sort(byName));
 }
 
 /** Explicit field-access overrides for one entity, from mdm.AttributePermission. */
@@ -99,8 +105,8 @@ export async function loadAll(db: sql.ConnectionPool): Promise<CatalogModel[]> {
     'SELECT code, name, description, owners FROM mdm.Model ORDER BY name, code')).recordset;
   const entities = (await db.request().query<EntityRow>(`${ENTITY_SELECT} ORDER BY e.name, e.code`)).recordset;
   const attrs = (await db.request().query<AttrRow>(ATTR_SELECT)).recordset;
-  const byEntity = new Map<string, AttributeDto[]>();
-  for (const a of attrs) byEntity.set(a.entityId, [...(byEntity.get(a.entityId) ?? []), toAttributeDto(a)]);
+  const byEntity = new Map<string, AttrRow[]>();
+  for (const a of attrs) byEntity.set(a.entityId, [...(byEntity.get(a.entityId) ?? []), a]);
   const rules = new Map<string, DuplicateRuleDto[]>();
   for (const r of (await db.request().query<RuleRow>(RULE_SELECT)).recordset) rules.set(String(r.entityId), [...(rules.get(String(r.entityId)) ?? []), parseRule(r)]);
   return models.map((m) => ({

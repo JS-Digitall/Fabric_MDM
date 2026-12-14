@@ -5,7 +5,7 @@ import type {
   AccessGrant, AttributeDto, CatalogDto, DataType, EntityDto, FieldError, MdmFunctionsSchema, ModelDto, Result, ScopeAttrs,
 } from '@rayfin-app/shared';
 import { getPool, loadCaller, type CallerRoles, type SqlContext } from '../db.js';
-import { addColumn, createEntityTable, ident, RESERVED_ATTRIBUTE_CODES, RESERVED_SCHEMAS, schemaIdent } from '../query.js';
+import { addColumn, alterColumn, createEntityTable, ident, RESERVED_ATTRIBUTE_CODES, RESERVED_SCHEMAS, schemaIdent } from '../query.js';
 import { adminReach, bestAccess, canCreateModels, canManage, callerIdentity, fieldPolicy, requireScope, scopeFor, type AttributeRule } from './authz.js';
 import { openRequestCount } from './member-core.js';
 import { loadAll, loadEntity, loadRules, parseOwners, toField, type EntityMeta } from './catalog.js';
@@ -66,15 +66,17 @@ function withAccess(meta: EntityMeta, caller: CallerRoles, rules: AttributeRule[
 
 async function entityDto(db: sql.ConnectionPool, meta: EntityMeta, caller: CallerRoles): Promise<EntityDto> {
   const { modelCode, code, scopeAttrs } = meta;
+  const canAdmin = scopeFor(caller, modelCode, code, 'admin', scopeAttrs) !== null;
   return {
     code, name: meta.name, description: meta.description, isReference: meta.isReference, editMode: meta.editMode,
     scopeAttrs, duplicateRules: meta.duplicateRules,
     attributes: withAccess(meta, caller, await loadRules(db, modelCode, code)),
-    canAdmin: scopeFor(caller, modelCode, code, 'admin', scopeAttrs) !== null,
+    canAdmin,
     canWrite: scopeFor(caller, modelCode, code, 'write', scopeAttrs) !== null,
     canSubmit: scopeFor(caller, modelCode, code, 'submit', scopeAttrs) !== null,
     canApprove: scopeFor(caller, modelCode, code, 'approve', scopeAttrs) !== null,
     owners: meta.owners,
+    ...(canAdmin && meta.retiredAttributes.length ? { retired: meta.retiredAttributes.map((a) => ({ code: a.code, name: a.name })) } : {}),
   };
 }
 
@@ -142,7 +144,7 @@ function attributeErrors(a: In<'addAttribute'>['attribute'], meta: EntityMeta): 
   const errors: FieldError[] = [];
   const ce = codeError(a.code, (c) => RESERVED_ATTRIBUTE_CODES.has(c.toLowerCase()));
   if (ce) errors.push(ce);
-  else if (meta.attributes.some((x) => x.code.toLowerCase() === a.code.toLowerCase())) errors.push(fe('code', 'duplicate', 'Attribute {code} already exists', { code: a.code }));
+  else if ([...meta.attributes, ...meta.retiredAttributes].some((x) => x.code.toLowerCase() === a.code.toLowerCase())) errors.push(fe('code', 'duplicate', 'Attribute {code} already exists', { code: a.code }));
   const ne = nameError(a.name);
   if (ne) errors.push(ne);
   if (!DATA_TYPES.has(a.dataType)) errors.push(fe('dataType', 'invalid', 'Unknown data type'));
@@ -219,12 +221,50 @@ udf.func('addAttribute', async (input: In<'addAttribute'>, ctx: SqlContext): Pro
   return ok(withAccess({ ...meta, attributes: [...meta.attributes, attr] }, caller, await loadRules(db, meta.modelCode, meta.code)).find((x) => x.code === attr.code)!);
 }, []);
 
+/** Every updateAttribute input except the key and `retired`: retiring or restoring takes none of them. */
+const CHANGES = ['name', 'description', 'displayOrder', 'displayWidth', 'isSensitive', 'mandatory', 'length', 'precision', 'scale', 'defaultValue'] as const;
+
+/** Retires (hides; the column becomes nullable and the attribute optional) or restores an attribute. */
+async function setRetired(
+  db: sql.ConnectionPool, caller: CallerRoles, meta: EntityMeta, a: AttributeDto, input: In<'updateAttribute'>,
+): Promise<Result<AttributeDto>> {
+  const given = input as unknown as Record<string, unknown>;
+  if (typeof input.retired !== 'boolean') return fail([fe('retired', 'invalid', 'Retired must be true or false')]);
+  if (CHANGES.some((k) => given[k] !== undefined)) return fail([fe('retired', 'invalid', 'Retire or restore on its own')]);
+  const was = meta.retiredAttributes.includes(a);
+  const next: AttributeDto = { ...a, mandatory: input.retired ? false : a.mandatory };
+  const dto = () => withAccess({ ...meta, attributes: [next] }, caller, []).find((x) => x.code === a.code)!;
+  if (input.retired === was) return ok(dto());
+  if (input.retired) {
+    if (isScopeAttr(meta, a.code)) return fail([fe('retired', 'invalid', 'A scope dimension cannot be retired')]);
+    if (meta.duplicateRules.some((r) => r.fields.some((f) => f.field.toLowerCase() === a.code.toLowerCase()))) {
+      return fail([fe('retired', 'invalid', 'Remove it from the duplicate rules first')]);
+    }
+    // An open request may propose a value for it, which approval would then refuse as unknown.
+    const open = await openRequestCount(db, meta.modelCode, meta.code);
+    if (open > 0) return fail([fe('retired', 'invalid', '{open} change requests are still open', { open })]);
+  }
+  await inTx(db, async (tx) => {
+    await tx.request().input('eid', sql.UniqueIdentifier, meta.id).input('c', sql.NVarChar(64), a.code).input('r', sql.Bit, input.retired)
+      .query('UPDATE mdm.Attribute SET retiredAt = CASE WHEN @r = 1 THEN SYSUTCDATETIME() END, mandatory = CASE WHEN @r = 1 THEN 0 ELSE mandatory END WHERE entityId = @eid AND code = @c');
+    // Members created while it is retired get no value, so the column must take NULL.
+    if (input.retired && a.mandatory) await alterColumn(tx, meta.modelCode, meta.code, toField(a), false);
+    await writeLog(tx, { byEmail: caller.email, action: 'attribute', modelCode: meta.modelCode, entityCode: meta.code,
+      before: { attributeCode: a.code, retired: was }, after: { attributeCode: a.code, retired: input.retired } });
+  });
+  return ok(dto());
+}
+
 udf.func('updateAttribute', async (input: In<'updateAttribute'>, ctx: SqlContext): Promise<Result<AttributeDto>> => {
   const { db, caller } = await begin(ctx);
   const meta = await loadEntity(db, String(input.modelCode), String(input.entityCode));
   requireScope(caller, String(input.modelCode), String(input.entityCode), 'admin', meta?.scopeAttrs ?? NO_SCOPE);
-  const current = meta?.attributes.find((a) => a.code.toLowerCase() === String(input.code).toLowerCase());
-  if (!meta || !current) return fail([fe('code', 'invalid', 'Attribute does not exist')]);
+  const same = (a: AttributeDto) => a.code.toLowerCase() === String(input.code).toLowerCase();
+  const current = meta?.attributes.find(same);
+  const retired = meta?.retiredAttributes.find(same);
+  if (!meta || (!current && !retired)) return fail([fe('code', 'invalid', 'Attribute does not exist')]);
+  if (input.retired !== undefined) return setRetired(db, caller, meta, (current ?? retired)!, input);
+  if (!current) return fail([fe('retired', 'invalid', 'Restore the attribute first')]);
   const next: AttributeDto = {
     ...current,
     name: input.name !== undefined ? input.name.trim() : current.name,

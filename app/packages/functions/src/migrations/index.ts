@@ -363,4 +363,14 @@ export const MIGRATIONS: Migration[] = [
          PRIMARY KEY (actionId, kind, modelCode, entityCode))`,
     ],
   },
+  {
+    version: 15,
+    batches: [
+      // 1.3: a retired attribute is hidden everywhere; its column and history stay.
+      `ALTER TABLE mdm.Attribute ADD retiredAt datetime2(3) NULL`,
+      `ALTER TABLE mdm.SecurityLog DROP CONSTRAINT CK_SecurityLog_action`,
+      `ALTER TABLE mdm.SecurityLog ADD CONSTRAINT CK_SecurityLog_action
+         CHECK (action IN ('grant','update','revoke','fieldAccess','owners','retention','jobs','notifications','attribute'))`,
+    ],
+  },
 ];
