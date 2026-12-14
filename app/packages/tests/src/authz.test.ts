@@ -5,7 +5,7 @@ import type { Assignment, CallerRoles, SqlContext } from '../../functions/src/db
 
 const a = (x: Partial<Assignment> & Pick<Assignment, 'role'>): Assignment =>
   ({ modelCode: null, entityCode: null, scope1: null, scope2: null, scope3: null, ...x });
-const caller = (...assignments: Assignment[]): CallerRoles => ({ email: 'u@example.com', assignments });
+const caller = (...assignments: Assignment[]): CallerRoles => ({ email: 'u@example.com', userId: 'u-1', assignments });
 const NO_SCOPE: ScopeAttrs = [null, null, null];
 const REGION_SCOPE: ScopeAttrs = ['region', null, null];
 

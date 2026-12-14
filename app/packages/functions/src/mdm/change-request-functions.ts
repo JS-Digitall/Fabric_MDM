@@ -9,10 +9,10 @@ import type {
 } from '@rayfin-app/shared';
 import { getPool, loadCaller, type CallerRoles, type SqlContext } from '../db.js';
 import { bindParams, ident, ParamBag, schemaIdent, scopePredicate, type FieldDef, type ScopeGroup } from '../query.js';
-import { callerEmail, callerIdentity, fieldPolicy, inScope, readableIn, requireScope, scopeFor } from './authz.js';
+import { callerIdentity, fieldPolicy, inScope, readableIn, requireScope, scopeFor } from './authz.js';
 import { loadEntity, loadRules } from './catalog.js';
 import {
-  addComment, canDecide, canonical, canSeeRequest, insertRequest, loadRequest, requestScope, toSummary, updateRequestRow, type Proposal, type RequestRow,
+  addComment, canDecide, canonical, canSeeRequest, insertRequest, isRequester, loadRequest, mineSql, requestScope, toSummary, updateRequestRow, type Proposal, type RequestRow,
 } from './change-requests.js';
 import {
   checkCreate, checkUpdate, context, editMember, fail, fe, inTx, insertMember, loadSnapshot, maskMember, ok, readRow, Refusal, scopeOf, statusChange,
@@ -61,7 +61,7 @@ export async function submitOne(
   return inTx(c.db, async (tx) => {
     const p = await propose(tx, c, kind, code, baseVersion, given);
     try {
-      return ok(toSummary(await insertRequest(tx, c.meta, p, c.caller.email, channel, batchId, restoredFrom), p.baseVersion));
+      return ok(toSummary(await insertRequest(tx, c.meta, p, c.caller, channel, batchId, restoredFrom), p.baseVersion));
     } catch (e) {
       const n = (e as { number?: number }).number;
       if (n !== 2601 && n !== 2627) throw e;
@@ -85,7 +85,7 @@ const forbidden = (id: unknown) => refuse(`Forbidden: change request ${String(id
  */
 async function ownPending(tx: sql.Transaction, c: Ctx, id: string, expectedRevision: unknown): Promise<RequestRow> {
   const row = await loadRequest(tx, id, true);
-  if (!row || row.state !== 'pending' || row.requestedBy !== c.caller.email) throw forbidden(id);
+  if (!row || row.state !== 'pending' || !isRequester(c.caller, row)) throw forbidden(id);
   if (row.revision !== expectedRevision) throw new Refusal([fe(null, 'conflict', 'This request changed; reload it')]);
   return row;
 }
@@ -93,7 +93,7 @@ async function ownPending(tx: sql.Transaction, c: Ctx, id: string, expectedRevis
 /** Context for the caller's own request; refuses before loading the entity when the id is not theirs. */
 async function requesterContext(ctx: SqlContext, id: unknown): Promise<{ c: Ctx; id: string }> {
   const head = await loadRequest(await getPool(ctx), id, false);
-  if (!head || head.requestedBy !== callerEmail(ctx)) throw forbidden(id);
+  if (!head || !isRequester(callerIdentity(ctx), head)) throw forbidden(id);
   return { c: await context(ctx, head.modelCode, head.entityCode, 'submit'), id: String(head.id) };
 }
 
@@ -293,10 +293,10 @@ const STATES = new Set<unknown>(['pending', 'approved', 'rejected', 'withdrawn']
 
 /** Pending requests of others in the caller's approve scope: both stored scopes covered, per entity (a create has no current scope). */
 async function toDecidePredicate(db: sql.ConnectionPool, caller: CallerRoles, bag: ParamBag): Promise<string> {
-  const r = await db.request().input('me', sql.NVarChar(254), caller.email).query<{ modelCode: string; entityCode: string } & Record<`scopeAttr${1 | 2 | 3}`, string | null>>(
+  const r = await db.request().input('me', sql.NVarChar(254), caller.email).input('meId', sql.NVarChar(128), caller.userId).query<{ modelCode: string; entityCode: string } & Record<`scopeAttr${1 | 2 | 3}`, string | null>>(
     `SELECT DISTINCT cr.modelCode, cr.entityCode, e.scopeAttr1, e.scopeAttr2, e.scopeAttr3
        FROM mdm.ChangeRequest cr JOIN mdm.Model mo ON mo.code = cr.modelCode JOIN mdm.Entity e ON e.modelId = mo.id AND e.code = cr.entityCode
-      WHERE cr.state = 'pending' AND cr.requestedBy <> @me`);
+      WHERE cr.state = 'pending' AND NOT ${mineSql('@meId', '@me', 'cr.')}`);
   const parts: string[] = [];
   for (const e of r.recordset) {
     const groups = scopeFor(caller, e.modelCode, e.entityCode, 'approve', [e.scopeAttr1, e.scopeAttr2, e.scopeAttr3]);
@@ -333,9 +333,10 @@ udf.func('listChangeRequests', async (input: In<'listChangeRequests'>, ctx: SqlC
   const caller = await loadCaller(db, callerIdentity(ctx));
   const bag = new ParamBag();
   if (input.view !== 'toDecide' && input.view !== 'mine') throw refuse('Invalid view');
+  const mine = mineSql(bag.add(NAME, caller.userId), bag.add(NAME, caller.email));
   const where = input.view === 'toDecide'
-    ? [`[state] = 'pending'`, `[requestedBy] <> ${bag.add(NAME, caller.email)}`, await toDecidePredicate(db, caller, bag)]
-    : [`[requestedBy] = ${bag.add(NAME, caller.email)}`];
+    ? [`[state] = 'pending'`, `NOT ${mine}`, await toDecidePredicate(db, caller, bag)]
+    : [mine];
   if (input.state !== undefined) where.push(STATES.has(input.state) ? `[state] = ${bag.add(NAME, input.state)}` : '1 = 0');
   if (input.modelCode !== undefined) where.push(`[modelCode] = ${bag.add(NAME, String(input.modelCode))}`);
   if (input.entityCode !== undefined) where.push(`[entityCode] = ${bag.add(NAME, String(input.entityCode))}`);
@@ -403,7 +404,7 @@ udf.func('getChangeRequest', async (input: In<'getChangeRequest'>, ctx: SqlConte
     comments: comments.recordset.map((c) => ({ id: String(c.id), author: c.author, createdAt: c.createdAt.toISOString(), body: c.body })),
     canDecide: pending && canDecide(caller, meta, requestScope(row)),
     // Edit and withdraw run under the requester's submit scope; without it they would end in Forbidden.
-    canEdit: pending && row.requestedBy === caller.email && scopeFor(caller, meta.modelCode, meta.code, 'submit', meta.scopeAttrs) !== null,
+    canEdit: pending && isRequester(caller, row) && scopeFor(caller, meta.modelCode, meta.code, 'submit', meta.scopeAttrs) !== null,
   };
 }, []);
 

@@ -94,6 +94,7 @@ export interface Assignment {
 
 export interface CallerRoles {
   email: string;
+  userId: string;
   assignments: Assignment[];
 }
 
@@ -122,5 +123,5 @@ export async function loadCaller(db: sql.ConnectionPool, who: { email: string; u
       END;
       SELECT id, role, modelCode, entityCode, scope1, scope2, scope3, grantedBy, grantedAt
       FROM mdm.RoleAssignment WHERE userId = @sub`);
-  return { email, assignments: r.recordset };
+  return { email, userId: who.userId, assignments: r.recordset };
 }

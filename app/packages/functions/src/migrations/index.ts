@@ -232,6 +232,9 @@ export const MIGRATIONS: Migration[] = [
       // Grants are made by email; the caller's first sign-in binds them to their stable Rayfin user id (sub).
       `ALTER TABLE mdm.RoleAssignment ADD userId nvarchar(128) NULL`,
       `CREATE INDEX IX_RoleAssignment_userId ON mdm.RoleAssignment (userId) WHERE userId IS NOT NULL`,
+      // The requester's user id, so ownership (four-eyes, "mine") survives an email change. NULL on pre-1.1 rows.
+      `ALTER TABLE mdm.ChangeRequest ADD requestedById nvarchar(128) NULL`,
+      `CREATE INDEX IX_ChangeRequest_requestedById ON mdm.ChangeRequest (requestedById, requestedAt DESC) WHERE requestedById IS NOT NULL`,
     ],
   },
 ];

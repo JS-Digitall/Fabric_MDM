@@ -8,24 +8,35 @@ import type { EntityMeta } from './catalog.js';
 type Meta = Pick<EntityMeta, 'modelCode' | 'code' | 'scopeAttrs'>;
 type Channel = ChangeRequestSummary['channel'];
 /** The parts of a request visibility depends on; `currentScope` is null only for creates. */
-export interface RequestScope { requestedBy: string; scope: (string | null)[]; currentScope: (string | null)[] | null }
+export interface RequestScope extends Requester { scope: (string | null)[]; currentScope: (string | null)[] | null }
+/** Who made a request: the email for display, the user id when the request was made on 1.1 or later. */
+export interface Requester { requestedBy: string; requestedById: string | null }
+
+/** The request is the caller's: by user id when stored, else (pre-1.1 rows) by email. SQL twin: mineSql. */
+export function isRequester(caller: { email: string; userId: string }, req: Requester): boolean {
+  return req.requestedById !== null ? req.requestedById === caller.userId : req.requestedBy === caller.email;
+}
+
+/** isRequester as a SQL predicate on mdm.ChangeRequest columns; `id` and `email` are bound parameter names. Never UNKNOWN, so NOT works. */
+export const mineSql = (id: string, email: string, alias = ''): string =>
+  `((${alias}requestedById IS NOT NULL AND ${alias}requestedById = ${id}) OR (${alias}requestedById IS NULL AND ${alias}requestedBy = ${email}))`;
 
 /** Not the requester, and the approve scope covers both where the member is and where it would go. */
 export function canDecide(caller: CallerRoles, meta: Meta, req: RequestScope): boolean {
-  if (req.requestedBy === caller.email) return false;
+  if (isRequester(caller, req)) return false;
   const s = scopeFor(caller, meta.modelCode, meta.code, 'approve', meta.scopeAttrs);
   return s !== null && inScope(s, req.scope) && (req.currentScope === null || inScope(s, req.currentScope));
 }
 
 export function canSeeRequest(caller: CallerRoles, meta: Meta, req: RequestScope): boolean {
-  return req.requestedBy === caller.email || canDecide(caller, meta, req);
+  return isRequester(caller, req) || canDecide(caller, meta, req);
 }
 
 export type Scope = (string | null)[];
 /** A request row as stored; `proposed` is the JSON text. */
 export interface RequestRow {
   id: string; modelCode: string; entityCode: string; memberCode: string; kind: ChangeKind; state: ChangeState; revision: number;
-  baseVersion: number | null; proposed: string; requestedBy: string; requestedAt: Date; updatedAt: Date;
+  baseVersion: number | null; proposed: string; requestedBy: string; requestedById: string | null; requestedAt: Date; updatedAt: Date;
   decidedBy: string | null; decidedAt: Date | null; channel: Channel; batchId: string | null; restoredFrom: number | null;
   scope1: string | null; scope2: string | null; scope3: string | null;
   currentScope1: string | null; currentScope2: string | null; currentScope3: string | null;
@@ -38,7 +49,7 @@ export interface Proposal {
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const requestScope = (r: RequestRow): RequestScope => ({
-  requestedBy: r.requestedBy, scope: [r.scope1, r.scope2, r.scope3],
+  requestedBy: r.requestedBy, requestedById: r.requestedById, scope: [r.scope1, r.scope2, r.scope3],
   currentScope: r.kind === 'create' ? null : [r.currentScope1, r.currentScope2, r.currentScope3],
 });
 
@@ -71,15 +82,15 @@ function bindProposal(rq: sql.Request, p: Proposal): sql.Request {
 
 /** Inserts a pending request. A second open request for the member fails on UX_ChangeRequest_open (SQL error 2601). */
 export async function insertRequest(
-  tx: sql.Transaction, meta: Meta, p: Proposal, by: string, channel: Channel, batchId: string | null, restoredFrom: number | null = null,
+  tx: sql.Transaction, meta: Meta, p: Proposal, by: { email: string; userId: string }, channel: Channel, batchId: string | null, restoredFrom: number | null = null,
 ): Promise<RequestRow> {
   const r = await bindProposal(tx.request(), p)
     .input('m', sql.NVarChar(64), meta.modelCode).input('e', sql.NVarChar(64), meta.code).input('code', sql.NVarChar(100), p.code)
-    .input('k', sql.NVarChar(10), p.kind).input('by', sql.NVarChar(254), by).input('ch', sql.NVarChar(10), channel)
+    .input('k', sql.NVarChar(10), p.kind).input('by', sql.NVarChar(254), by.email).input('byId', sql.NVarChar(128), by.userId).input('ch', sql.NVarChar(10), channel)
     .input('b', sql.UniqueIdentifier, batchId).input('rf', sql.Int, restoredFrom)
     .query<RequestRow>(`INSERT INTO mdm.ChangeRequest (modelCode, entityCode, memberCode, kind, proposed, baseVersion,
-              scope1, scope2, scope3, currentScope1, currentScope2, currentScope3, requestedBy, channel, batchId, restoredFrom)
-            OUTPUT INSERTED.* VALUES (@m, @e, @code, @k, @p, @bv, @s1, @s2, @s3, @c1, @c2, @c3, @by, @ch, @b, @rf)`);
+              scope1, scope2, scope3, currentScope1, currentScope2, currentScope3, requestedBy, requestedById, channel, batchId, restoredFrom)
+            OUTPUT INSERTED.* VALUES (@m, @e, @code, @k, @p, @bv, @s1, @s2, @s3, @c1, @c2, @c3, @by, @byId, @ch, @b, @rf)`);
   return r.recordset[0];
 }
 

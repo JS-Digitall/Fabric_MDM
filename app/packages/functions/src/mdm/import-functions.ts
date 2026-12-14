@@ -10,6 +10,7 @@ import type { SqlContext } from '../db.js';
 import { readableIn, requireScope, type FieldPolicy } from './authz.js';
 import { toField, type EntityMeta } from './catalog.js';
 import { propose, submitOne } from './change-request-functions.js';
+import { mineSql } from './change-requests.js';
 import {
   checkCreate, checkUpdate, context, editMember, fail, fe, inTx, insertMember, maskMember, ok, readRow, Refusal, scopeOf, toMember, writeUpdate, type Ctx,
 } from './member-core.js';
@@ -215,9 +216,9 @@ const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** A passed batch id is the caller's own import run in this entity: at least one request, all theirs and here. */
 async function batchOk(c: Ctx, batchId: unknown): Promise<boolean> {
   if (typeof batchId !== 'string' || !GUID.test(batchId)) return false;
-  const r = await c.db.request().input('b', sql.UniqueIdentifier, batchId).input('me', sql.NVarChar(254), c.caller.email)
+  const r = await c.db.request().input('b', sql.UniqueIdentifier, batchId).input('me', sql.NVarChar(254), c.caller.email).input('meId', sql.NVarChar(128), c.caller.userId)
     .input('m', sql.NVarChar(64), c.meta.modelCode).input('e', sql.NVarChar(64), c.meta.code)
-    .query<{ n: number; foreign: number }>(`SELECT COUNT(*) AS n, COUNT(CASE WHEN requestedBy <> @me OR modelCode <> @m OR entityCode <> @e THEN 1 END) AS [foreign]
+    .query<{ n: number; foreign: number }>(`SELECT COUNT(*) AS n, COUNT(CASE WHEN NOT ${mineSql('@meId', '@me')} OR modelCode <> @m OR entityCode <> @e THEN 1 END) AS [foreign]
             FROM mdm.ChangeRequest WHERE batchId = @b`);
   return r.recordset[0].n > 0 && r.recordset[0].foreign === 0;
 }
