@@ -44,7 +44,11 @@ beforeAll(async () => {
   steward = await signInAs('retention-steward@example.com');
   await clearPolicies();
 });
-afterAll(clearPolicies);
+afterAll(async () => {
+  await clearPolicies();
+  // Put back the default migration 10 seeds, for tests that run later.
+  await admin.functions.setRetention.invoke({ input: { category: 'outbox', keepDays: 30 } });
+});
 
 describe('retention (B-18)', () => {
   test('only a global administrator can see, set or run retention', async () => {
