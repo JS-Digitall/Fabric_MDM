@@ -92,13 +92,13 @@ export async function insertRequest(
     .query<RequestRow>(`INSERT INTO mdm.ChangeRequest (modelCode, entityCode, memberCode, kind, proposed, baseVersion,
               scope1, scope2, scope3, currentScope1, currentScope2, currentScope3, requestedBy, requestedById, channel, batchId, restoredFrom)
             OUTPUT INSERTED.* VALUES (@m, @e, @code, @k, @p, @bv, @s1, @s2, @s3, @c1, @c2, @c3, @by, @byId, @ch, @b, @rf)`);
-  await emitForRequest(tx, 'request.submitted', String(r.recordset[0].id), by.email);
+  await emitForRequest(tx, 'request.submitted', String(r.recordset[0].id), by.email, batchId);
   return r.recordset[0];
 }
 
 /** Either the requester's edit (new proposal, revision + 1) or a final state (withdrawn, approved, rejected). */
 export async function updateRequestRow(
-  tx: sql.Transaction, id: string, change: { proposal: Proposal } | { state: ChangeState; decidedBy: string }, by: string,
+  tx: sql.Transaction, id: string, change: { proposal: Proposal } | { state: ChangeState; decidedBy: string }, by: string, actionId: string | null = null,
 ): Promise<RequestRow> {
   const rq = tx.request().input('id', sql.UniqueIdentifier, id);
   let set: string;
@@ -113,7 +113,7 @@ export async function updateRequestRow(
   }
   const row = (await rq.query<RequestRow>(`UPDATE mdm.ChangeRequest SET ${set}, updatedAt = SYSUTCDATETIME() OUTPUT INSERTED.* WHERE id = @id`)).recordset[0];
   const kind = 'proposal' in change ? 'request.updated' : change.state === 'withdrawn' ? 'request.withdrawn' : 'request.decided';
-  await emitForRequest(tx, kind, id, by);
+  await emitForRequest(tx, kind, id, by, actionId);
   return row;
 }
 
@@ -125,11 +125,11 @@ export function canonical(dataType: string, v: unknown): unknown {
   return v;
 }
 
-export async function addComment(tx: sql.Transaction, id: string, author: string, body: string): Promise<ChangeRequestComment> {
+export async function addComment(tx: sql.Transaction, id: string, author: string, body: string, actionId: string | null = null): Promise<ChangeRequestComment> {
   const r = await tx.request().input('id', sql.UniqueIdentifier, id).input('a', sql.NVarChar(254), author).input('b', sql.NVarChar(4000), body)
     .query<{ id: string; author: string; createdAt: Date; body: string }>(
       `INSERT INTO mdm.ChangeRequestComment (changeRequestId, author, body) OUTPUT INSERTED.id, INSERTED.author, INSERTED.createdAt, INSERTED.body VALUES (@id, @a, @b)`);
   const c = r.recordset[0];
-  await emitForRequest(tx, 'request.commented', id, author);
+  await emitForRequest(tx, 'request.commented', id, author, actionId);
   return { id: String(c.id), author: c.author, createdAt: c.createdAt.toISOString(), body: c.body };
 }

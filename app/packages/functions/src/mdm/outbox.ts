@@ -19,8 +19,12 @@ export async function emit(tx: sql.Transaction, e: OutboxEvent): Promise<void> {
 }
 
 /** Inserts one event for an existing change request, copying model, entity and member from mdm.ChangeRequest. */
-export async function emitForRequest(tx: sql.Transaction, kind: OutboxKind, changeRequestId: string, actorEmail: string): Promise<void> {
+/** `actionId` groups the events of one bulk action (a grid save, a decision call) so E7 sends one summary for them. */
+export async function emitForRequest(
+  tx: sql.Transaction, kind: OutboxKind, changeRequestId: string, actorEmail: string, actionId: string | null = null,
+): Promise<void> {
   await tx.request().input('k', sql.NVarChar(30), kind).input('id', sql.UniqueIdentifier, changeRequestId).input('a', sql.NVarChar(254), actorEmail)
-    .query(`INSERT INTO mdm.Outbox (kind, modelCode, entityCode, memberCode, changeRequestId, actorEmail, channel)
-            SELECT @k, modelCode, entityCode, memberCode, id, @a, channel FROM mdm.ChangeRequest WHERE id = @id`);
+    .input('ac', sql.UniqueIdentifier, actionId)
+    .query(`INSERT INTO mdm.Outbox (kind, modelCode, entityCode, memberCode, changeRequestId, actorEmail, channel, actionId)
+            SELECT @k, modelCode, entityCode, memberCode, id, @a, channel, @ac FROM mdm.ChangeRequest WHERE id = @id`);
 }

@@ -7,7 +7,7 @@ import type { OutboxEvent } from './outbox.js';
 import { BUDGET_MS, runRetention } from './retention.js';
 import { writeLog } from './security-log.js';
 
-export interface OutboxRow extends OutboxEvent { id: number; at: Date }
+export interface OutboxRow extends OutboxEvent { id: number; at: Date; actionId: string | null }
 export interface OutboxHandler { name: string; handle(event: OutboxRow): Promise<void> }
 
 /** Registered handlers; E5 ships none. E7 and E4b push theirs here at module load. */
@@ -23,11 +23,12 @@ export function backoffMinutes(attempts: number): number {
 
 interface EventRow {
   id: string; at: Date; kind: OutboxKind; modelCode: string; entityCode: string; memberCode: string | null;
-  changeRequestId: string | null; version: number | null; actorEmail: string | null; channel: Channel | null;
+  changeRequestId: string | null; version: number | null; actorEmail: string | null; channel: Channel | null; actionId: string | null;
 }
 interface DeliveryRow { handler: string; state: 'pending' | 'done' | 'dead'; attempts: number; nextAttemptAt: Date }
 
-const toRow = (r: EventRow): OutboxRow => ({ ...r, id: Number(r.id), changeRequestId: r.changeRequestId === null ? null : String(r.changeRequestId) });
+const guid = (v: string | null) => (v === null ? null : String(v).toLowerCase());
+const toRow = (r: EventRow): OutboxRow => ({ ...r, id: Number(r.id), changeRequestId: guid(r.changeRequestId), actionId: guid(r.actionId) });
 
 async function record(db: sql.ConnectionPool, id: number, handler: string, d: { state: string; attempts: number; waitMin: number | null; error: string | null }) {
   await db.request().input('id', sql.BigInt, id).input('h', sql.NVarChar(50), handler).input('s', sql.NVarChar(10), d.state)
@@ -78,7 +79,7 @@ export async function dispatchOutbox(
   for (;;) {
     if (Date.now() >= deadline) return out;
     const r = await db.request().input('after', sql.BigInt, after).input('b', sql.Int, BATCH)
-      .query<EventRow>(`SELECT TOP (@b) id, at, kind, modelCode, entityCode, memberCode, changeRequestId, version, actorEmail, channel
+      .query<EventRow>(`SELECT TOP (@b) id, at, kind, modelCode, entityCode, memberCode, changeRequestId, version, actorEmail, channel, actionId
         FROM mdm.Outbox WHERE state = 'pending' AND id > @after ORDER BY id`);
     if (!r.recordset.length) return { ...out, complete: true };
     for (const raw of r.recordset) {

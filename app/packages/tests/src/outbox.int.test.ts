@@ -36,7 +36,7 @@ beforeAll(async () => {
     value(await admin.functions.createEntity.invoke({ input: { modelCode: m, code: e, name: e, isReference: false } }));
     value(await admin.functions.addAttribute.invoke({ input: { modelCode: m, entityCode: e, attribute: attr({ code: 'color', dataType: 'text', length: 20 }) } }));
   }
-  value(await create(admin, 'G1', 'Gated'));
+  for (const g of ['G1', 'G2', 'G3', 'G4']) value(await create(admin, g, 'Gated'));
   value(await admin.functions.setEditMode.invoke({ input: { modelCode: m, entityCode: 'Gated', editMode: 'approval' } }));
   await grant('steward.ob@example.com', 'steward', { model: m });
   await grant('requestor.ob@example.com', 'requestor', { model: m });
@@ -114,4 +114,36 @@ test('events carry no attribute values', async () => {
     `SELECT name FROM sys.columns WHERE object_id = OBJECT_ID('mdm.Outbox')`)).recordset.map((c) => c.name);
   expect(cols).not.toContain('values');
   expect(cols).not.toContain('payload');
+});
+
+const actionIds = async (requestIds: string[], kinds: string[]) => (await (await sqlAdmin()).request().input('m', m)
+  .query<{ kind: string; a: string | null }>(`SELECT kind, CAST(actionId AS nvarchar(36)) AS a FROM mdm.Outbox
+    WHERE modelCode = @m AND kind IN (${kinds.map((k) => `'${k}'`).join()})
+      AND CAST(changeRequestId AS nvarchar(36)) IN (${requestIds.map((r) => `'${r}'`).join()}) ORDER BY id`)).recordset;
+
+test('a grid save and a bulk decision each share one action id; single actions have none', async () => {
+  const saved = value(await requestor.functions.submitChangeRequests.invoke({ input: { modelCode: m, entityCode: 'Gated', channel: 'grid',
+    rows: [{ code: 'G2', expectedVersion: 1, values: { color: 'a' } }, { code: 'G3', expectedVersion: 1, values: { color: 'b' } }] } }));
+  const ids = saved.map((r) => { if (!r.ok) throw new Error('row failed'); return r.request.id; });
+  const submitted = await actionIds(ids, ['request.submitted']);
+  expect(submitted).toHaveLength(2);
+  expect(submitted[0].a).not.toBeNull();
+  expect(submitted[1].a).toBe(submitted[0].a);
+
+  value(await admin.functions.decideChangeRequests.invoke({ input: { items: ids.map((id) => ({ id, expectedRevision: 1 })), decision: 'reject', comment: 'no' } }));
+  const decided = await actionIds(ids, ['request.decided', 'request.commented']);
+  expect(decided).toHaveLength(4);
+  expect(new Set(decided.map((d) => d.a)).size).toBe(1);
+  expect(decided[0].a).not.toBeNull();
+  expect(decided[0].a).not.toBe(submitted[0].a);
+
+  const single = value(await requestor.functions.submitChangeRequest.invoke({
+    input: { modelCode: m, entityCode: 'Gated', code: 'G4', kind: 'update', baseVersion: 1, values: { color: 'c' } } }));
+  value(await admin.functions.addChangeRequestComment.invoke({ input: { id: single.id, body: 'hm' } }));
+  expect((await actionIds([single.id], ['request.submitted', 'request.commented'])).map((e) => e.a)).toEqual([null, null]);
+  value(await admin.functions.decideChangeRequest.invoke({ input: { id: single.id, expectedRevision: 1, decision: 'reject', comment: 'no' } }));
+  const one = await actionIds([single.id], ['request.decided', 'request.commented']);
+  expect(one.slice(-2).map((e) => e.kind)).toEqual(['request.decided', 'request.commented']);
+  expect(one.at(-1)!.a).not.toBeNull();
+  expect(one.at(-2)!.a).toBe(one.at(-1)!.a);
 });

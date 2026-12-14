@@ -204,7 +204,9 @@ async function apply(tx: sql.Transaction, c: Ctx, row: RequestRow): Promise<numb
 }
 
 /** One decision in its own transaction. Anything the caller may not decide gets the answer of a missing id. */
-async function decideOne(ctx: SqlContext, id: unknown, expectedRevision: unknown, decision: unknown, comment: unknown): Promise<Result<ChangeRequestSummary>> {
+async function decideOne(
+  ctx: SqlContext, id: unknown, expectedRevision: unknown, decision: unknown, comment: unknown, actionId: string,
+): Promise<Result<ChangeRequestSummary>> {
   if (decision !== 'approve' && decision !== 'reject') return fail([fe('decision', 'invalid', 'Use approve or reject')]);
   const note = comment === undefined || comment === null || (decision === 'approve' && typeof comment === 'string' && !comment.trim())
     ? null : textOf('comment', comment);
@@ -220,23 +222,24 @@ async function decideOne(ctx: SqlContext, id: unknown, expectedRevision: unknown
     if (!row || !canDecide(c.caller, c.meta, requestScope(row))) throw forbidden(id);
     if (row.state !== 'pending' || row.revision !== expectedRevision) throw changedSinceListed();
     const version = decision === 'approve' ? await apply(tx, c, row) : await liveVersion(tx, c, row.memberCode);
-    const updated = await updateRequestRow(tx, key, { state: decision === 'approve' ? 'approved' : 'rejected', decidedBy: c.caller.email }, c.caller.email);
-    if (note !== null) await addComment(tx, key, c.caller.email, note);
+    const updated = await updateRequestRow(tx, key, { state: decision === 'approve' ? 'approved' : 'rejected', decidedBy: c.caller.email }, c.caller.email, actionId);
+    if (note !== null) await addComment(tx, key, c.caller.email, note, actionId);
     return ok(toSummary(updated, version));
   });
 }
 
 udf.func('decideChangeRequest', async (input: In<'decideChangeRequest'>, ctx: SqlContext): Promise<Result<ChangeRequestSummary>> =>
-  decideOne(ctx, input.id, input.expectedRevision, input.decision, input.comment), []);
+  decideOne(ctx, input.id, input.expectedRevision, input.decision, input.comment, randomUUID()), []);
 
 udf.func('decideChangeRequests', async (input: In<'decideChangeRequests'>, ctx: SqlContext): Promise<Result<BatchDecideResult[]>> => {
   const items = input.items;
   if (!Array.isArray(items) || items.length > 500) return fail([fe('items', 'invalid', 'At most 500 requests per decision')]);
   if (!items.every((x) => x !== null && typeof x === 'object' && typeof x.id === 'string')) return fail([fe('items', 'invalid', 'Every item needs an id')]);
   const results: BatchDecideResult[] = [];
+  const actionId = randomUUID();
   for (const { id, expectedRevision } of items) {
     try {
-      const r = await decideOne(ctx, id, expectedRevision, input.decision, input.comment);
+      const r = await decideOne(ctx, id, expectedRevision, input.decision, input.comment, actionId);
       results.push(r.ok ? { id, ok: true, request: r.value } : { id, ok: false, errors: r.errors });
     } catch (e) {
       if (e instanceof Error && e.message.startsWith('Forbidden:')) {
