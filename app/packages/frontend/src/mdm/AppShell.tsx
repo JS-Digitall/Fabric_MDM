@@ -5,6 +5,7 @@ import { useAppTheme } from '@/hooks/use-theme';
 import { mdm } from '@/lib/mdm';
 import { CatalogDesigner } from './CatalogDesigner';
 import { EntityWorkspace } from './EntityWorkspace';
+import { JobStatusPanel } from './JobStatusPanel';
 import { MyAccess } from './MyAccess';
 import { RequestDetail } from './requests/RequestDetail';
 import { RequestInbox } from './requests/RequestInbox';
@@ -101,7 +102,12 @@ function Breadcrumb({ catalog, route }: { catalog: CatalogDto; route: Route }) {
 
 function Page({ catalog, route, onChanged, onDecided }: { catalog: CatalogDto; route: Route; onChanged: () => void; onDecided: () => void }) {
   switch (route.view) {
-    case 'home': return <CatalogDesigner catalog={catalog} onChanged={onChanged} />;
+    case 'home': return (
+      <div className="flex flex-col gap-8">
+        {catalog.caller.canCreateModels && <JobStatusPanel />}
+        <CatalogDesigner catalog={catalog} onChanged={onChanged} />
+      </div>
+    );
     case 'model': return <CatalogDesigner catalog={catalog} model={route.model} onChanged={onChanged} />;
     case 'entity':
     case 'member':

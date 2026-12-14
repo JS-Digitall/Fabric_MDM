@@ -76,6 +76,20 @@ describe('AppShell', () => {
     expect(await screen.findByRole('link', { name: 'Change requests' })).toBeVisible();
   });
 
+  it('shows background jobs on the home page to global administrators only', async () => {
+    const jobs = { jobs: [], outbox: { pending: 0, done: 0, dead: 0 } };
+    mdmMock.mockImplementation(async (name: string) => (name === 'getCatalog' ? catalogFixture() : name === 'listJobs' ? jobs : { total: 0 }) as never);
+    const { unmount } = render(<AppShell />);
+    expect(await screen.findByRole('heading', { name: 'Background jobs' })).toBeVisible();
+    unmount();
+    mdmMock.mockReset();
+    mdmMock.mockImplementation(async (name: string) => (name === 'getCatalog' ? catalogFixture(false) : { total: 0 }) as never);
+    render(<AppShell />);
+    await screen.findByRole('navigation', { name: /models/i });
+    expect(screen.queryByRole('heading', { name: 'Background jobs' })).toBeNull();
+    expect(mdmMock).not.toHaveBeenCalledWith('listJobs', {});
+  });
+
   it('shows an actionable error when the catalog cannot load', async () => {
     mdmMock.mockRejectedValue(new Error('Forbidden: nope'));
     render(<AppShell />);

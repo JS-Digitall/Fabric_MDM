@@ -12,7 +12,7 @@ const customer = (x: Partial<EntityDto> = {}): EntityDto => ({ ...catalogFixture
 const ok = { ok: true as const, value: catalogFixture().models[0].entities[1].attributes[1] };
 
 describe('AttributeEditor', () => {
-  beforeEach(() => mdmMock.mockReset());
+  beforeEach(() => { mdmMock.mockReset(); }); // a returned function would run as teardown
 
   it('sends only the changed values', async () => {
     mdmMock.mockResolvedValue(ok);
