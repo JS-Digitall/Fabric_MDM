@@ -8,11 +8,11 @@
     "test:fabric": "vitest run --project fabric"
   },
   "dependencies": {
-    "@microsoft/rayfin-auth": "^2.1.0",
-    "@microsoft/rayfin-auth-provider-fabric": "^2.1.0",
-    "@microsoft/rayfin-client": "^2.1.0",
-    "@microsoft/rayfin-data": "^2.1.0",
-    "@microsoft/rayfin-functions": "^2.1.0",
+    "@microsoft/rayfin-auth": "2.1.0",
+    "@microsoft/rayfin-auth-provider-fabric": "2.1.0",
+    "@microsoft/rayfin-client": "2.1.0",
+    "@microsoft/rayfin-data": "2.1.0",
+    "@microsoft/rayfin-functions": "2.1.0",
     "@rayfin-app/shared": "*",
     "mssql": "^12.8.4"
   },

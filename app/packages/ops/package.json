@@ -9,10 +9,10 @@
     "build": "tsc -b"
   },
   "dependencies": {
-    "@microsoft/rayfin-auth": "^2.1.0",
-    "@microsoft/rayfin-auth-provider-fabric": "^2.1.0",
-    "@microsoft/rayfin-client": "^2.1.0",
-    "@microsoft/rayfin-functions": "^2.1.0",
+    "@microsoft/rayfin-auth": "2.1.0",
+    "@microsoft/rayfin-auth-provider-fabric": "2.1.0",
+    "@microsoft/rayfin-client": "2.1.0",
+    "@microsoft/rayfin-functions": "2.1.0",
     "@rayfin-app/shared": "*"
   }
 }
