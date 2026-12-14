@@ -199,7 +199,7 @@ The full design is in [the master design](docs/superpowers/specs/2026-12-06-fabr
 
 | You see | What to do |
 |---|---|
-| The app shows nothing after sign-in | Your account has no role. An administrator grants one on the Security screen. If you are the first administrator, check that the `MDM_BOOTSTRAP_ADMIN` secret matches your sign-in email ([deploy.md](docs/deploy.md#deploy-an-environment)) |
+| The app shows nothing after sign-in | Your account has no role. An administrator grants one on the Security screen. The `MDM_BOOTSTRAP_ADMIN` secret only grants the first administrator on a fresh database, once; if that was already done, an existing administrator must grant you the role ([deploy.md](docs/deploy.md#deploy-an-environment)) |
 | *This entity needs approval; submit a change request* | The entity has *Changes need approval* on. Submit the change for approval instead of saving |
 | *Someone else changed this member* | Another user saved first. Reload the member, check their change and edit again |
 | *A change is already pending for this member* | Only one open request per member. Edit or withdraw the open request, or wait for the decision |

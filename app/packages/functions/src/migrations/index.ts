@@ -20,6 +20,11 @@ WHERE OBJECT_ID(QUOTENAME(m.code) + N'.' + QUOTENAME(e.code)) IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM sys.indexes x WHERE x.object_id = OBJECT_ID(QUOTENAME(m.code) + N'.' + QUOTENAME(e.code)) AND x.name = i.n);
 EXEC sp_executesql @s;`;
 
+/** Marks a database that already has grants or a security log as bootstrapped, so the secret never re-grants there. */
+export const BOOTSTRAP_BACKFILL_BATCH = `INSERT INTO mdm.Bootstrap (doneAt)
+SELECT SYSUTCDATETIME()
+WHERE EXISTS (SELECT 1 FROM mdm.RoleAssignment) OR EXISTS (SELECT 1 FROM mdm.SecurityLog)`;
+
 export const MIGRATIONS: Migration[] = [
   {
     version: 1,
@@ -235,6 +240,9 @@ export const MIGRATIONS: Migration[] = [
       // The requester's user id, so ownership (four-eyes, "mine") survives an email change. NULL on pre-1.1 rows.
       `ALTER TABLE mdm.ChangeRequest ADD requestedById nvarchar(128) NULL`,
       `CREATE INDEX IX_ChangeRequest_requestedById ON mdm.ChangeRequest (requestedById, requestedAt DESC) WHERE requestedById IS NOT NULL`,
+      // The first administrator is bootstrapped once; a later revoke of every administrator must not re-grant.
+      `CREATE TABLE mdm.Bootstrap (doneAt datetime2(3) NOT NULL DEFAULT SYSUTCDATETIME())`,
+      BOOTSTRAP_BACKFILL_BATCH,
     ],
   },
 ];

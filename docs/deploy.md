@@ -52,7 +52,7 @@ All commands run from `app/`.
    ```
    The secret names are committed in `rayfin/rayfin.yml` and `secrets.generated.ts`. The values live only in Fabric.
 4. **Deploy again** (step 2) so the Functions pick up the secrets.
-5. **Open the app** at its URL and sign in as the bootstrap admin. On the first call the app migrates the database itself and makes `MDM_BOOTSTRAP_ADMIN` an administrator. That happens only while no administrator exists, so later changes to the setting do nothing.
+5. **Open the app** at its URL and sign in as the bootstrap admin. On the first call the app migrates the database itself and makes `MDM_BOOTSTRAP_ADMIN` an administrator. That happens once, on a fresh database; the app records it, so later changes to the setting do nothing, and an administrator who revokes every grant is not re-granted. To recover, an existing administrator grants the role on the Security screen.
 6. **Expose publication in the Lakehouse.** This adds the schema shortcut `mdm_publication/Tables/mdm_pub` → `mdm/Tables/pub`. Fabric mirrors the SQL database's `pub` schema to OneLake, and through this shortcut every published table appears in the Lakehouse as `mdm_pub.<model>_<entity>`. Safe to rerun: an existing shortcut is left alone, and other shortcuts are kept.
    ```powershell
    npm run fabric:setup -- --workspace-id <workspace GUID> --shortcut
