@@ -225,6 +225,21 @@ describe('identity binding', () => {
     expect(await rows('bind@example.com')).toEqual([{ userId: await userId(c), userEmail: 'bind@example.com' }]);
   });
 
+  test('first sign-in also stamps the user id on the email\'s pending requests', async () => {
+    const sub = crypto.randomUUID();
+    const db = await sqlAdmin();
+    const req = (member: string, state: string, by: string) => db.request().input('m', m).input('c', member).input('s', state).input('by', by)
+      .query<{ id: string }>(`INSERT INTO mdm.ChangeRequest (modelCode, entityCode, memberCode, kind, state, proposed, requestedBy)
+        OUTPUT inserted.id VALUES (@m, 'E', @c, 'update', @s, '{}', @by)`).then((r) => r.recordset[0].id);
+    const mine = await req('stamp1', 'pending', 'stamp@example.com');
+    const decided = await req('stamp2', 'rejected', 'stamp@example.com');
+    const others = await req('stamp3', 'pending', 'notstamp@example.com');
+    await grant('stamp@example.com', 'readonly', { model: m });
+    await loadCaller(await sqlApp(), { email: 'stamp@example.com', userId: sub });
+    const ids = async (id: string) => (await db.request().input('id', id).query<{ v: string | null }>('SELECT requestedById v FROM mdm.ChangeRequest WHERE id = @id')).recordset[0].v;
+    expect([await ids(mine), await ids(decided), await ids(others)]).toEqual([sub, null, null]);
+  });
+
   test('roles follow the user id after an email change', async () => {
     const sub = crypto.randomUUID();
     await bound('before@example.com', sub);

@@ -79,9 +79,9 @@ describe.skipIf(!fabricEnabled || N <= 0)('Fabric load test', () => {
       const rows = Array.from({ length: 500 }, (_, j) => ({ code: `P${j}`, name: `Member ${j}`, values: { label: `label ${j}`, qty: j, price: '1.00', since: '2026-01-15', region: 'R1' } }));
       const preview = async () => ok(await c.functions.previewImport.invoke({ input: { ...item, rows } }));
       ok(await c.functions.saveDuplicateRule.invoke({ input: { ...item, name: 'exact label', fields: [{ field: 'label', method: 'exact' }] } }));
-      await measure('previewImport 500 rows (exact rule)', preview, false);
+      await measure('previewImport 500 rows (exact rule)', preview);
       ok(await c.functions.saveDuplicateRule.invoke({ input: { ...item, name: 'similar name', fields: [{ field: 'name', method: 'fuzzy', threshold: 0.85 }] } }));
-      await measure('previewImport 500 rows (exact + similar-name rules)', preview, false);
+      await measure('previewImport 500 rows (exact + similar-name rules)', preview);
     } finally {
       console.table(results.map((r) => ({ ...r, members: N, capacity: CAPACITY })));
     }

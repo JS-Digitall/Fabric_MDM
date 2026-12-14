@@ -113,6 +113,7 @@ export async function loadCaller(db: sql.ConnectionPool, who: { email: string; u
       BEGIN TRY
         BEGIN TRANSACTION;
         UPDATE mdm.RoleAssignment SET userId = @sub WHERE userId IS NULL AND userEmail = @email;
+        UPDATE mdm.ChangeRequest SET requestedById = @sub WHERE requestedById IS NULL AND requestedBy = @email AND state = 'pending';
         UPDATE mdm.RoleAssignment SET userEmail = @email WHERE userId = @sub AND userEmail <> @email;
         COMMIT;
       END TRY

@@ -241,7 +241,7 @@ export const MIGRATIONS: Migration[] = [
       `ALTER TABLE mdm.ChangeRequest ADD requestedById nvarchar(128) NULL`,
       `CREATE INDEX IX_ChangeRequest_requestedById ON mdm.ChangeRequest (requestedById, requestedAt DESC) WHERE requestedById IS NOT NULL`,
       // The first administrator is bootstrapped once; a later revoke of every administrator must not re-grant.
-      `CREATE TABLE mdm.Bootstrap (doneAt datetime2(3) NOT NULL DEFAULT SYSUTCDATETIME())`,
+      `CREATE TABLE mdm.Bootstrap (id int IDENTITY(1,1) NOT NULL PRIMARY KEY, doneAt datetime2(3) NOT NULL DEFAULT SYSUTCDATETIME())`,
       BOOTSTRAP_BACKFILL_BATCH,
     ],
   },

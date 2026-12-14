@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { migrate } from '../../functions/src/migrate.js';
-import { ENTITY_INDEXES, ENTITY_INDEXES_BATCH } from '../../functions/src/migrations/index.js';
+import { ENTITY_INDEXES, ENTITY_INDEXES_BATCH, MIGRATIONS } from '../../functions/src/migrations/index.js';
 import { sqlAdmin } from './sql.js';
 
 test('migrate twice applies nothing the second time', async () => {
@@ -52,4 +52,10 @@ test('v9 indexes entity tables created before it', async () => {
 
 test('v9 batch is a no-op without entities', async () => {
   await expect((await sqlAdmin()).request().batch(ENTITY_INDEXES_BATCH)).resolves.toBeDefined();
+});
+
+// Fabric mirroring skips tables without a primary key; the local database may predate this edit of v9, so check the DDL.
+test('v9 gives mdm.Bootstrap a primary key', () => {
+  const ddl = MIGRATIONS.find((x) => x.version === 9)!.batches.find((b) => b.includes('CREATE TABLE mdm.Bootstrap'))!;
+  expect(ddl).toMatch(/PRIMARY KEY/);
 });

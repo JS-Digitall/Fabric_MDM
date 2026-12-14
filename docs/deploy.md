@@ -52,15 +52,15 @@ All commands run from `app/`.
    ```
    The secret names are committed in `rayfin/rayfin.yml` and `secrets.generated.ts`. The values live only in Fabric.
 4. **Deploy again** (step 2) so the Functions pick up the secrets.
-5. **Open the app** at its URL and sign in as the bootstrap admin. On the first call the app migrates the database itself and makes `MDM_BOOTSTRAP_ADMIN` an administrator. That happens once, on a fresh database; the app records it, so later changes to the setting do nothing, and an administrator who revokes every grant is not re-granted. To recover, an existing administrator grants the role on the Security screen.
+5. **Open the app** at its URL and sign in as the bootstrap admin. On the first call the app migrates the database itself and makes `MDM_BOOTSTRAP_ADMIN` an administrator. That happens once, on a fresh database; the app records it, so later changes to the setting do nothing, and an administrator who revokes every grant is not re-granted. To recover, an existing administrator grants the role on the Security screen. If `MDM_BOOTSTRAP_ADMIN` had a typo, or the only administrator cannot sign in, the app cannot repair it: you need a fresh database, or direct SQL access as the database owner to fix the grant.
 6. **Expose publication in the Lakehouse.** This adds the schema shortcut `mdm_publication/Tables/mdm_pub` → `mdm/Tables/pub`. Fabric mirrors the SQL database's `pub` schema to OneLake, and through this shortcut every published table appears in the Lakehouse as `mdm_pub.<model>_<entity>`. Safe to rerun: an existing shortcut is left alone, and other shortcuts are kept.
    ```powershell
    npm run fabric:setup -- --workspace-id <workspace GUID> --shortcut
    ```
    It edits the Lakehouse definition, not the shortcuts API, because the Rayfin CLI sign-in has no OneLake scopes. Run it after the first deploy, so that migration 7 has created the `pub` schema.
-7. **Verify** with the Fabric suite (see below).
+7. **Verify** with the Fabric suite (see below). After the first 1.1 deploy, also check the identity binding: sign in to the UI, run `npm run test:fabric` as the same account, then confirm the bootstrap role assignment has exactly one bound `userId` (the browser and the token exchange give the same Rayfin `sub`). If it has two, or none, stop and report.
 
-To update an environment later, repeat step 2. Migrations run on the next call.
+To update an environment later, repeat step 2. Migrations run on the next call. Migration v9 builds indexes on every existing entity table at the first cold start after the upgrade, which can take a while on large tables.
 
 ## Verify a deployment
 

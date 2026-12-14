@@ -6,7 +6,7 @@ Production readiness. The 100,000-member load test and the restore rehearsal are
 
 - **CI and SDK:** GitHub Actions workflow for the checks that need no database; the Rayfin SDK is pinned to 2.1.0.
 - **Indexes:** migration v9 indexes entity tables (modified time, name, scope 1 to 3) and history.
-- **Stable identity:** role assignments are bound to the person's Rayfin user id on first sign-in, so roles follow them across email changes. Change requests store the requester's user id, so the four-eyes check survives an email change.
+- **Stable identity:** role assignments are bound to the person's Rayfin user id on first sign-in, so roles follow them across email changes. Change requests store the requester's user id, so the four-eyes check survives an email change. Requests still pending from before 1.1 get the id when the requester first signs in with an email grant; older decided requests keep none.
 - **Bootstrap:** the first administrator is granted only once, on a fresh database.
 - **Grid:** shows the member total and loads at most 5,000 rows.
 - **Import:** the preview prefilters duplicates for rules with an exact field and marks rows that were not compared as "Not checked for duplicates".
