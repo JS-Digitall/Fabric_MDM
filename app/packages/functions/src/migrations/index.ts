@@ -5,6 +5,7 @@
 export interface Migration { version: number; batches: string[] }
 
 /** Paging, search and row-scope indexes every entity table carries (v9; also created with new tables). */
+// Frozen with v9 once released: a later change to this list needs a new migration.
 export const ENTITY_INDEXES: readonly (readonly [name: string, column: string])[] = [
   ['IX_modifiedAt', 'modifiedAt'], ['IX_name', 'name'],
   ['IX_scope1', 'scope1'], ['IX_scope2', 'scope2'], ['IX_scope3', 'scope3'],
@@ -228,6 +229,9 @@ export const MIGRATIONS: Migration[] = [
       `CREATE INDEX IX_MemberHistory_changeRequestId ON mdm.MemberHistory (changeRequestId)`,
       `CREATE INDEX IX_MemberHistory_entity_changedAt ON mdm.MemberHistory (modelCode, entityCode, changedAt)`,
       ENTITY_INDEXES_BATCH,
+      // Grants are made by email; the caller's first sign-in binds them to their stable Rayfin user id (sub).
+      `ALTER TABLE mdm.RoleAssignment ADD userId nvarchar(128) NULL`,
+      `CREATE INDEX IX_RoleAssignment_userId ON mdm.RoleAssignment (userId) WHERE userId IS NOT NULL`,
     ],
   },
 ];

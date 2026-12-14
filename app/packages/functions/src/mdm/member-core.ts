@@ -6,7 +6,7 @@ import type { FieldError, MemberRow, MemberStatus, MemberValue, Result, ScopeAtt
 import { getPool, loadCaller, type SqlContext } from '../db.js';
 import { bindParams, ident, ParamBag, schemaIdent, scopePredicate, selectList, SYSTEM_FIELDS, type FieldDef, type ScopeGroup } from '../query.js';
 import {
-  bestAccess, callerEmail, fieldPolicy, inScope, readableIn, requireScope, writableIn, type AccessOp, type FieldPolicy,
+  bestAccess, callerIdentity, fieldPolicy, inScope, readableIn, requireScope, writableIn, type AccessOp, type FieldPolicy,
 } from './authz.js';
 import { loadEntity, loadRules, toField, type EntityMeta } from './catalog.js';
 import { canSeeRequest } from './change-requests.js';
@@ -37,7 +37,7 @@ export class Refusal extends Error {
 
 export async function context(ctx: SqlContext, model: string, entity: string, op: AccessOp) {
   const db = await getPool(ctx);
-  const caller = await loadCaller(db, callerEmail(ctx));
+  const caller = await loadCaller(db, callerIdentity(ctx));
   const meta = await loadEntity(db, String(model), String(entity));
   const scope = requireScope(caller, String(model), String(entity), op, meta?.scopeAttrs ?? NO_SCOPE);
   if (!meta) throw refuse(`Unknown entity ${model}.${entity}`);

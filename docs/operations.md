@@ -11,6 +11,7 @@ The deployed Functions connect to the SQL database as **the owner of the app ite
 - **Deploy prod with a dedicated service account**, not a person's account. Create an Entra account for the environment (for example `svc-mdm-prod@contoso.com`), give it a Fabric licence and the workspace Admin role, sign in the Rayfin CLI as that account and run the deploy. Keep its credentials in your vault.
 - **When the owner leaves**, the app keeps running until the account is disabled; then every call fails. Before that happens, have the new owner run `npx rayfin up … --allow-takeover`. Takeover changes the app's identity, so agree it with the product owner and run the Fabric suite afterwards.
 - MDM roles are separate from the identity: the owner account has no MDM rights unless someone grants them.
+- **Roles follow the person, not the email address.** Roles are granted by email; the person's first sign-in binds them to their Rayfin user id. After that, an email change keeps their roles (the grant shows the new address), and someone who later gets the old address does not inherit them. To move roles to a different person, revoke and grant again.
 
 ## Backup and restore (B-27)
 

@@ -4,7 +4,7 @@ import sql from 'mssql';
 import { UserDataFunctions } from '@microsoft/fabric-user-data-functions';
 import type { MdmFunctionsSchema, Result, RetentionCategory, RetentionPolicy, RetentionRun } from '@rayfin-app/shared';
 import { getPool, loadCaller, type SqlContext } from '../db.js';
-import { callerEmail, canCreateModels } from './authz.js';
+import { callerIdentity, canCreateModels } from './authz.js';
 import { fail, fe, inTx, ok } from './member-core.js';
 import { refuse } from './refuse.js';
 import { writeLog } from './security-log.js';
@@ -19,7 +19,7 @@ const BUDGET_MS = 200_000;
 
 async function begin(ctx: SqlContext) {
   const db = await getPool(ctx);
-  const caller = await loadCaller(db, callerEmail(ctx));
+  const caller = await loadCaller(db, callerIdentity(ctx));
   if (!canCreateModels(caller)) throw refuse('Forbidden: only a global administrator can manage retention');
   return { db, email: caller.email };
 }

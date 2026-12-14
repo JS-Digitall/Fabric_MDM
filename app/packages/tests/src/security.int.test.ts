@@ -1,9 +1,10 @@
 import { beforeAll, describe, expect, test } from 'vitest';
 import sql from 'mssql';
 import type { AccessGrant, FieldError, GrantInput, Result } from '@rayfin-app/shared';
-import { signInAs, type TestClient } from './client.js';
+import { loadCaller } from '../../functions/src/db.js';
+import { signInAs, userId, type TestClient } from './client.js';
 import { grant, uniqueCode } from './db.js';
-import { sqlAdmin } from './sql.js';
+import { sqlAdmin, sqlApp } from './sql.js';
 
 let m: string;     // crm-like model, administered by madmin
 let geo: string;   // dimension model madmin can't read
@@ -204,5 +205,48 @@ describe('security functions', () => {
     expect(older.entries.map((e) => e.id)).toEqual(page.entries.slice(1).map((e) => e.id));
     await expect(madmin.functions.getSecurityLog.invoke({ input: { modelCode: null } })).rejects.toThrow(/Forbidden/);
     expect((await madmin.functions.getSecurityLog.invoke({ input: { modelCode: m } })).entries.length).toBeGreaterThan(0);
+  });
+});
+
+describe('identity binding', () => {
+  const rows = async (email: string) => (await (await sqlAdmin()).request().input('e', sql.NVarChar(254), email)
+    .query<{ userId: string | null; userEmail: string }>('SELECT userId, userEmail FROM mdm.RoleAssignment WHERE userEmail = @e')).recordset;
+  // rayfin-local derives sub from the sign-in email, so email changes and reused emails call loadCaller directly.
+  const bound = async (email: string, sub: string) => {
+    await grant(email, 'readonly', { model: m });
+    await loadCaller(await sqlApp(), { email, userId: sub });
+  };
+
+  test('first sign-in binds email grants to the user id', async () => {
+    await grant('bind@example.com', 'readonly', { model: m });
+    expect(await rows('bind@example.com')).toEqual([{ userId: null, userEmail: 'bind@example.com' }]);
+    const c = await signInAs('bind@example.com');
+    await c.functions.getCatalog.invoke({ input: {} });
+    expect(await rows('bind@example.com')).toEqual([{ userId: await userId(c), userEmail: 'bind@example.com' }]);
+  });
+
+  test('roles follow the user id after an email change', async () => {
+    const sub = crypto.randomUUID();
+    await bound('before@example.com', sub);
+    const caller = await loadCaller(await sqlApp(), { email: 'after@example.com', userId: sub });
+    expect(caller).toMatchObject({ email: 'after@example.com', assignments: [{ role: 'readonly', modelCode: m }] });
+    expect(await rows('before@example.com')).toEqual([]);
+    expect(await rows('after@example.com')).toEqual([{ userId: sub, userEmail: 'after@example.com' }]);
+  });
+
+  test('a new person with a reused email does not inherit bound roles', async () => {
+    const sub = crypto.randomUUID();
+    await bound('reused@example.com', sub);
+    expect((await loadCaller(await sqlApp(), { email: 'reused@example.com', userId: crypto.randomUUID() })).assignments).toEqual([]);
+    expect(await rows('reused@example.com')).toEqual([{ userId: sub, userEmail: 'reused@example.com' }]);
+  });
+
+  test('changing a grant to another email unbinds it from the old person', async () => {
+    const sub = crypto.randomUUID();
+    await bound('moved@example.com', sub);
+    const [row] = (await admin.functions.listAccess.invoke({ input: { modelCode: m, entityCode: null } })).filter((x) => x.userEmail === 'moved@example.com');
+    value(await admin.functions.updateAccess.invoke({ input: { ...g({ userEmail: 'moved2@example.com', role: 'readonly' }), id: row.id } }));
+    expect(await rows('moved2@example.com')).toEqual([{ userId: null, userEmail: 'moved2@example.com' }]);
+    expect((await loadCaller(await sqlApp(), { email: 'moved@example.com', userId: sub })).assignments).toEqual([]);
   });
 });

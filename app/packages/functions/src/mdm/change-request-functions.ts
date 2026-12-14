@@ -9,7 +9,7 @@ import type {
 } from '@rayfin-app/shared';
 import { getPool, loadCaller, type CallerRoles, type SqlContext } from '../db.js';
 import { bindParams, ident, ParamBag, schemaIdent, scopePredicate, type FieldDef, type ScopeGroup } from '../query.js';
-import { callerEmail, fieldPolicy, inScope, readableIn, requireScope, scopeFor } from './authz.js';
+import { callerEmail, callerIdentity, fieldPolicy, inScope, readableIn, requireScope, scopeFor } from './authz.js';
 import { loadEntity, loadRules } from './catalog.js';
 import {
   addComment, canDecide, canonical, canSeeRequest, insertRequest, loadRequest, requestScope, toSummary, updateRequestRow, type Proposal, type RequestRow,
@@ -168,7 +168,7 @@ async function visibleRequest(ctx: SqlContext, id: unknown) {
   const db = await getPool(ctx);
   const row = await loadRequest(db, id, false);
   if (!row) return null;
-  const caller = await loadCaller(db, callerEmail(ctx));
+  const caller = await loadCaller(db, callerIdentity(ctx));
   const meta = await loadEntity(db, row.modelCode, row.entityCode);
   return meta && canSeeRequest(caller, meta, requestScope(row)) ? { db, caller, meta, row } : null;
 }
@@ -330,7 +330,7 @@ async function liveVersions(db: sql.ConnectionPool, rows: RequestRow[]): Promise
 
 udf.func('listChangeRequests', async (input: In<'listChangeRequests'>, ctx: SqlContext): Promise<MdmFunctionsSchema['listChangeRequests']['output']> => {
   const db = await getPool(ctx);
-  const caller = await loadCaller(db, callerEmail(ctx));
+  const caller = await loadCaller(db, callerIdentity(ctx));
   const bag = new ParamBag();
   if (input.view !== 'toDecide' && input.view !== 'mine') throw refuse('Invalid view');
   const where = input.view === 'toDecide'

@@ -26,6 +26,14 @@ export function callerEmail(ctx: SqlContext): string {
   return email;
 }
 
+/** Host-verified caller: normalized email plus the stable Rayfin user id (`sub`) that role assignments bind to. */
+export function callerIdentity(ctx: SqlContext): { email: string; userId: string } {
+  const email = callerEmail(ctx);
+  const sub = (ctx.getClaims() as { sub?: unknown }).sub;
+  if (typeof sub !== 'string' || !sub.trim()) throw refuse('Forbidden: no subject claim');
+  return { email, userId: sub };
+}
+
 export function canCreateModels(c: CallerRoles): boolean {
   return c.assignments.some((a) => a.role === 'administrator' && a.modelCode === null);
 }

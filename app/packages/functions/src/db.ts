@@ -97,11 +97,30 @@ export interface CallerRoles {
   assignments: Assignment[];
 }
 
-/** Roles for the host-verified caller (see callerEmail); never trust an email passed as input. */
-export async function loadCaller(db: sql.ConnectionPool, email: string): Promise<CallerRoles> {
-  const normalized = email.trim().toLowerCase(); // userEmail is stored normalized (CHECK), so the index applies
-  const r = await db.request().input('email', sql.NVarChar(254), normalized)
-    .query<Assignment>(`SELECT id, role, modelCode, entityCode, scope1, scope2, scope3, grantedBy, grantedAt
-                        FROM mdm.RoleAssignment WHERE userEmail = @email`);
-  return { email: normalized, assignments: r.recordset };
+/**
+ * Roles for the host-verified caller (see callerIdentity); never trust an identity passed as input.
+ * Binds unbound email grants to the caller's user id and keeps bound rows' email current, so roles
+ * follow the person, not the address. One round trip; the updates run only when something changes.
+ */
+export async function loadCaller(db: sql.ConnectionPool, who: { email: string; userId: string }): Promise<CallerRoles> {
+  const email = who.email.trim().toLowerCase(); // userEmail is stored normalized (CHECK), so the index applies
+  const r = await db.request().input('email', sql.NVarChar(254), email).input('sub', sql.NVarChar(128), who.userId)
+    .query<Assignment>(`
+      IF EXISTS (SELECT 1 FROM mdm.RoleAssignment WHERE userId IS NULL AND userEmail = @email)
+         OR EXISTS (SELECT 1 FROM mdm.RoleAssignment WHERE userId = @sub AND userEmail <> @email)
+      BEGIN
+      BEGIN TRY
+        BEGIN TRANSACTION;
+        UPDATE mdm.RoleAssignment SET userId = @sub WHERE userId IS NULL AND userEmail = @email;
+        UPDATE mdm.RoleAssignment SET userEmail = @email WHERE userId = @sub AND userEmail <> @email;
+        COMMIT;
+      END TRY
+      BEGIN CATCH
+        IF @@TRANCOUNT > 0 ROLLBACK;
+        THROW;
+      END CATCH
+      END;
+      SELECT id, role, modelCode, entityCode, scope1, scope2, scope3, grantedBy, grantedAt
+      FROM mdm.RoleAssignment WHERE userId = @sub`);
+  return { email, assignments: r.recordset };
 }
