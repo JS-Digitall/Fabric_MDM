@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import { migrate } from '../../functions/src/migrate.js';
+import { ENTITY_INDEXES, ENTITY_INDEXES_BATCH } from '../../functions/src/migrations/index.js';
 import { sqlAdmin } from './sql.js';
 
 test('migrate twice applies nothing the second time', async () => {
@@ -16,4 +17,39 @@ test('role assignment emails must be stored normalized', async () => {
   const db = await sqlAdmin();
   await expect(db.request().input('e', ' Admin@Example.com')
     .query(`INSERT INTO mdm.RoleAssignment (userEmail, role) VALUES (@e, 'administrator')`)).rejects.toThrow(/CHECK/i);
+});
+
+const indexNames = async (table: string) =>
+  (await (await sqlAdmin()).request().input('t', table).query(`SELECT name FROM sys.indexes WHERE object_id = OBJECT_ID(@t)`))
+    .recordset.map((r) => r.name as string);
+
+test('v9 adds the history indexes', async () => {
+  expect(await indexNames('mdm.MemberHistory')).toEqual(
+    expect.arrayContaining(['IX_MemberHistory_changeRequestId', 'IX_MemberHistory_entity_changedAt']));
+});
+
+// migrate() has no target version, so re-run the v9 entity batch on a table whose indexes are dropped.
+test('v9 indexes entity tables created before it', async () => {
+  const db = await sqlAdmin();
+  await db.request().batch(`IF SCHEMA_ID('v9t') IS NULL EXEC('CREATE SCHEMA v9t');
+    IF OBJECT_ID('v9t.Old') IS NOT NULL DROP TABLE v9t.Old;
+    DELETE FROM mdm.Entity WHERE code = 'Old' AND modelId IN (SELECT id FROM mdm.Model WHERE code = 'v9t');
+    DELETE FROM mdm.Model WHERE code = 'v9t';
+    CREATE TABLE v9t.Old (id uniqueidentifier NOT NULL PRIMARY KEY, name nvarchar(200) NULL, modifiedAt datetime2(3) NULL,
+      scope1 nvarchar(100) NULL, scope2 nvarchar(100) NULL, scope3 nvarchar(100) NULL);
+    INSERT INTO mdm.Model (code, name) VALUES ('v9t', 'v9t');
+    INSERT INTO mdm.Entity (modelId, code, name) SELECT id, 'Old', 'Old' FROM mdm.Model WHERE code = 'v9t';`);
+  try {
+    expect(await indexNames('v9t.Old')).not.toContain('IX_name');
+    await db.request().batch(ENTITY_INDEXES_BATCH);
+    expect(await indexNames('v9t.Old')).toEqual(expect.arrayContaining(ENTITY_INDEXES.map(([n]) => n)));
+    await db.request().batch(ENTITY_INDEXES_BATCH); // idempotent
+  } finally {
+    await db.request().batch(`DELETE FROM mdm.Entity WHERE code = 'Old' AND modelId IN (SELECT id FROM mdm.Model WHERE code = 'v9t');
+      DELETE FROM mdm.Model WHERE code = 'v9t'; DROP TABLE v9t.Old; DROP SCHEMA v9t;`);
+  }
+});
+
+test('v9 batch is a no-op without entities', async () => {
+  await expect((await sqlAdmin()).request().batch(ENTITY_INDEXES_BATCH)).resolves.toBeDefined();
 });

@@ -1,6 +1,7 @@
 // Runtime DDL from metadata + typed filter -> parameterized, keyset-paged SQL.
 import sql from 'mssql';
 import type { DataType, FilterOp, MemberQuery, OrderBy } from '@rayfin-app/shared';
+import { ENTITY_INDEXES } from './migrations/index.js';
 import { refuse } from './mdm/refuse.js';
 
 export interface FieldDef {
@@ -261,6 +262,7 @@ export async function createEntityTable(tx: sql.Transaction, model: string, enti
     });
   await tx.request().batch(`CREATE TABLE ${table} (${SYSTEM_COLUMNS_DDL});`);
   await tx.request().batch(`CREATE INDEX [IX_status] ON ${table} ([status]);`);
+  for (const [name, column] of ENTITY_INDEXES) await tx.request().batch(`CREATE INDEX [${name}] ON ${table} ([${column}]);`);
 }
 
 /**

@@ -288,3 +288,10 @@ describe('metadata functions', () => {
     expect(typeof cat.caller.assignments[0].grantedAt).toBe('string');
   });
 });
+
+test('new entity tables carry the paging and scope indexes', async () => {
+  const m = await model();
+  const r = await (await sqlAdmin()).request().query(`SELECT name FROM sys.indexes WHERE object_id = OBJECT_ID('${m}.Customer')`);
+  expect(r.recordset.map((x) => x.name)).toEqual(
+    expect.arrayContaining(['IX_modifiedAt', 'IX_name', 'IX_scope1', 'IX_scope2', 'IX_scope3']));
+});

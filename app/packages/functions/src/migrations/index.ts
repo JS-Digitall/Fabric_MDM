@@ -4,6 +4,21 @@
 
 export interface Migration { version: number; batches: string[] }
 
+/** Paging, search and row-scope indexes every entity table carries (v9; also created with new tables). */
+export const ENTITY_INDEXES: readonly (readonly [name: string, column: string])[] = [
+  ['IX_modifiedAt', 'modifiedAt'], ['IX_name', 'name'],
+  ['IX_scope1', 'scope1'], ['IX_scope2', 'scope2'], ['IX_scope3', 'scope3'],
+];
+
+/** Creates the missing ENTITY_INDEXES on every existing entity table. Idempotent; a no-op without entities. */
+export const ENTITY_INDEXES_BATCH = `DECLARE @s nvarchar(max) = N'';
+SELECT @s += N'CREATE INDEX ' + QUOTENAME(i.n) + N' ON ' + QUOTENAME(m.code) + N'.' + QUOTENAME(e.code) + N' (' + QUOTENAME(i.c) + N');'
+FROM mdm.Entity e JOIN mdm.Model m ON m.id = e.modelId
+CROSS JOIN (VALUES ${ENTITY_INDEXES.map(([n, c]) => `(N'${n}', N'${c}')`).join(', ')}) i(n, c)
+WHERE OBJECT_ID(QUOTENAME(m.code) + N'.' + QUOTENAME(e.code)) IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM sys.indexes x WHERE x.object_id = OBJECT_ID(QUOTENAME(m.code) + N'.' + QUOTENAME(e.code)) AND x.name = i.n);
+EXEC sp_executesql @s;`;
+
 export const MIGRATIONS: Migration[] = [
   {
     version: 1,
@@ -204,6 +219,15 @@ export const MIGRATIONS: Migration[] = [
          DELETE TOP (@batch) FROM mdm.SecurityLog WHERE at < @cutoff;
          SELECT @@ROWCOUNT AS deleted;
        END`,
+    ],
+  },
+  {
+    version: 9,
+    batches: [
+      // Release 1.1: indexes for change-request lookups, per-entity history, paging, search and row scope.
+      `CREATE INDEX IX_MemberHistory_changeRequestId ON mdm.MemberHistory (changeRequestId)`,
+      `CREATE INDEX IX_MemberHistory_entity_changedAt ON mdm.MemberHistory (modelCode, entityCode, changedAt)`,
+      ENTITY_INDEXES_BATCH,
     ],
   },
 ];
