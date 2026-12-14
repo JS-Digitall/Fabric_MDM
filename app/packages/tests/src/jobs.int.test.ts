@@ -117,6 +117,28 @@ describe('dispatchOutbox', () => {
     expect(await eventState(id)).toBe('done');
   });
 
+  test("one handler's dead delivery does not stop another's retries", async () => {
+    const a = fake('A');
+    const b = fake('B');
+    a.failing = true;
+    b.failing = true;
+    const id = await newEvent();
+    await dispatch([a, b]);
+    await (await sqlAdmin()).request().input('id', id)
+      .query(`UPDATE mdm.OutboxDelivery SET attempts = 9, nextAttemptAt = DATEADD(minute, -1, SYSUTCDATETIME()) WHERE eventId = @id AND handler = 'A'`);
+    await dispatch([a, b]);
+    expect((await delivery(id, 'A')).state).toBe('dead');
+    expect((await delivery(id, 'B')).state).toBe('pending');
+    expect(await eventState(id)).toBe('pending');
+    await (await sqlAdmin()).request().input('id', id)
+      .query(`UPDATE mdm.OutboxDelivery SET nextAttemptAt = DATEADD(minute, -1, SYSUTCDATETIME()) WHERE eventId = @id AND handler = 'B'`);
+    b.failing = false;
+    b.calls.length = 0;
+    await dispatch([a, b]);
+    expect(b.calls).toEqual([id]);
+    expect(await eventState(id)).toBe('dead');
+  });
+
   test('a deadline in the past processes nothing', async () => {
     const id = await newEvent();
     const r = await dispatch([], Date.now() - 1);

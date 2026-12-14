@@ -63,7 +63,8 @@ async function deliver(db: sql.ConnectionPool, hs: OutboxHandler[], ev: OutboxRo
       states.push(state);
     }
   }
-  const next = states.includes('dead') ? 'dead' : states.every((s) => s === 'done') ? 'done' : 'pending';
+  // Pending wins: a dead delivery must not stop another handler's retries.
+  const next = states.includes('pending') ? 'pending' : states.includes('dead') ? 'dead' : 'done';
   if (next !== 'pending') await db.request().input('id', sql.BigInt, ev.id).input('s', sql.NVarChar(10), next).query('UPDATE mdm.Outbox SET state = @s WHERE id = @id');
   return next;
 }
@@ -110,12 +111,12 @@ export const JOBS: JobName[] = ['outbox', 'retention'];
 /** The outbox may use this much of a run, so retention still gets its turn behind a large backlog. */
 const OUTBOX_MS = 100_000;
 
-/** Due when never started or lastStartedAt + everyMinutes <= now. */
-export function isDue(job: { everyMinutes: number; lastStartedAt: Date | null }, now: Date): boolean {
-  return job.lastStartedAt === null || job.lastStartedAt.getTime() + job.everyMinutes * 60_000 <= now.getTime();
+/** Due when never started, when the last run stopped at the time budget, or when lastStartedAt + everyMinutes <= now. */
+export function isDue(job: { everyMinutes: number; lastStartedAt: Date | null; lastOutcome?: JobOutcomeKind | null }, now: Date): boolean {
+  return job.lastStartedAt === null || job.lastOutcome === 'partial' || job.lastStartedAt.getTime() + job.everyMinutes * 60_000 <= now.getTime();
 }
 
-interface JobRow { name: JobName; everyMinutes: number; enabled: boolean; lastStartedAt: Date | null }
+interface JobRow { name: JobName; everyMinutes: number; enabled: boolean; lastStartedAt: Date | null; lastOutcome: JobOutcomeKind | null }
 
 async function work(db: sql.ConnectionPool, name: JobName, by: string, started: number): Promise<{ outcome: JobOutcomeKind; result: unknown }> {
   if (name === 'outbox') {
@@ -134,7 +135,7 @@ async function work(db: sql.ConnectionPool, name: JobName, by: string, started: 
 export async function runJobs(
   db: sql.ConnectionPool, opts: { jobs?: JobName[]; force?: boolean; by: string; started: number },
 ): Promise<JobOutcome[]> {
-  const rows = (await db.request().query<JobRow>('SELECT name, everyMinutes, enabled, lastStartedAt FROM mdm.Job')).recordset;
+  const rows = (await db.request().query<JobRow>('SELECT name, everyMinutes, enabled, lastStartedAt, lastOutcome FROM mdm.Job')).recordset;
   const now = new Date();
   const out: JobOutcome[] = [];
   for (const name of JOBS) {

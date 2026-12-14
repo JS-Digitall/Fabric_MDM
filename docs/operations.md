@@ -129,7 +129,7 @@ By default the app keeps everything. A global administrator can set how long to 
 | `releases` | Published releases older than the cutoff: their rows in the `pub` table and the release itself | Each entity's latest release |
 | `outbox` | Delivered outbox events older than the cutoff. **On by default: 30 days** | Pending and dead events |
 
-Pruning releases also removes attributes that were published before they were made sensitive.
+Pruning releases also removes attributes that were published before they were made sensitive, except from each entity's latest release: publish again to replace it.
 
 ```powershell
 npm run ops -- retention show                     # the current policies
@@ -153,9 +153,9 @@ The `runJobs` Function does the work nobody should have to start by hand. Call i
 | `outbox` | every call | Hands every new outbox event to the registered handlers (notifications and alerts, from 1.2). Without handlers, events are simply marked done |
 | `retention` | once a day | Applies the retention policies above |
 
-Each change to a member, a change request or a publish writes one **outbox event** in the same transaction, so no event is lost and none is sent for a change that was rolled back. Events carry keys only (model, entity, member, request, version, who, channel), never attribute values. A handler that fails is retried after 1, 5, 15 and then every 60 minutes; after 10 attempts its delivery is **dead** and stays until someone retries it. Other handlers are not affected.
+Each member change that adds a history version, each change request step and each publish writes one **outbox event** in the same transaction, so no event is lost and none is sent for a change that was rolled back. Events carry keys only (model, entity, member, request, version, who, channel), never attribute values. A handler that fails is retried after 1, 5, 15 and then every 60 minutes; after 10 attempts its delivery is **dead** and stays until someone retries it. Other handlers are not affected.
 
-A run stops starting work after about 200 seconds (the outbox gets at most 100 of them) and the next run continues. Two runs never work on the same job: the second one reports it `skipped`.
+A run stops starting work after about 200 seconds (the outbox gets at most 100 of them); a job that stopped there (`partial`) runs again on the next call. Two runs never work on the same job: the second one reports it `skipped`, or leaves it out when it is no longer due.
 
 ```powershell
 npm run ops -- jobs show                    # each job: enabled, due, last outcome; outbox counts
