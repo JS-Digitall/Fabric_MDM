@@ -60,6 +60,14 @@ All commands run from `app/`.
    It edits the Lakehouse definition, not the shortcuts API, because the Rayfin CLI sign-in has no OneLake scopes. Run it after the first deploy, so that migration 7 has created the `pub` schema.
 7. **Verify** with the Fabric suite (see below). After the first 1.1 deploy, also check the identity binding: sign in to the UI, run `npm run test:fabric` as the same account, then confirm the bootstrap role assignment has exactly one bound `userId` (the browser and the token exchange give the same Rayfin `sub`). If it has two, or none, stop and report.
 
+8. **Schedule the jobs** (1.2). Fabric's own schedules and pipelines cannot call the app's Functions, so a scheduled task on a machine runs them, as an account that is a global administrator in MDM and has a cached Rayfin CLI sign-in (`npx rayfin login`). On Windows:
+   ```powershell
+   schtasks /Create /TN "Fabric MDM jobs (dev)" /SC MINUTE /MO 5 /TR 'cmd /c "cd /d <checkout>\app && npm run ops -- jobs run >> <checkout>\jobs-task.log 2>&1"'
+   # schtasks skips runs on battery; allow them, and stop a run that hangs
+   Set-ScheduledTask -TaskName "Fabric MDM jobs (dev)" -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 10))
+   ```
+   Then check `npm run ops -- jobs show` after ten minutes: `lastStartedAt` of `outbox` moves with every run. The task runs only while that account is signed in to Windows, uses whatever branch the checkout is on, and stops working when the CLI sign-in needs an interactive login. See [operations.md](operations.md#jobs).
+
 To update an environment later, repeat step 2. Migrations run on the next call. Migration v9 builds indexes on every existing entity table at the first cold start after the upgrade, which can take a while on large tables.
 
 ## Verify a deployment
