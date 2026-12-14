@@ -52,6 +52,14 @@ describe('CatalogDesigner', () => {
     expect(screen.getByRole('button', { name: /create entity/i })).toBeVisible();
     expect(await axe(container)).toHaveNoViolations();
   });
+  it('offers attribute changes to admins only', () => {
+    const { unmount } = render(<CatalogDesigner catalog={catalogFixture()} model="crm" onChanged={vi.fn()} />);
+    expect(screen.getByRole('form', { name: 'Change an attribute of Customer' })).toBeVisible();
+    unmount();
+    render(<CatalogDesigner catalog={catalogFixture(false)} model="crm" onChanged={vi.fn()} />);
+    expect(screen.queryByRole('form', { name: /change an attribute/i })).toBeNull();
+  });
+
   it('switches an entity to approval, and shows a refusal', async () => {
     mdmMock.mockResolvedValueOnce({ ok: true, value: catalogFixture().models[0].entities[1] });
     const onChanged = vi.fn();
