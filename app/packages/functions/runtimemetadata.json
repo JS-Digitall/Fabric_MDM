@@ -852,6 +852,56 @@
       "capabilities": []
     },
     {
+      "functionName": "getNotifications",
+      "delegateParameters": [
+        {
+          "name": "input",
+          "type": "In<'getNotifications'>",
+          "optional": false,
+          "hasDefault": false,
+          "position": 0,
+          "isFabricParameter": false
+        },
+        {
+          "name": "ctx",
+          "type": "RayfinContext",
+          "optional": false,
+          "hasDefault": false,
+          "position": 1,
+          "isFabricParameter": false
+        }
+      ],
+      "contextAudiences": [
+        "Sql"
+      ],
+      "capabilities": []
+    },
+    {
+      "functionName": "setNotifications",
+      "delegateParameters": [
+        {
+          "name": "input",
+          "type": "In<'setNotifications'>",
+          "optional": false,
+          "hasDefault": false,
+          "position": 0,
+          "isFabricParameter": false
+        },
+        {
+          "name": "ctx",
+          "type": "RayfinContext",
+          "optional": false,
+          "hasDefault": false,
+          "position": 1,
+          "isFabricParameter": false
+        }
+      ],
+      "contextAudiences": [
+        "Sql"
+      ],
+      "capabilities": []
+    },
+    {
       "functionName": "publishEntity",
       "delegateParameters": [
         {

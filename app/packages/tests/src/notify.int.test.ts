@@ -148,3 +148,16 @@ test('without an Eventstream configured the handler sends nothing and completes'
     .query<{ n: number }>(`SELECT COUNT(*) AS n FROM mdm.Outbox WHERE modelCode = @m AND state = 'pending'`);
   expect(left.recordset[0].n).toBe(0);
 });
+
+test('a model administrator switches notifications on and off; a requestor may not', async () => {
+  await grant('madmin.nt@example.com', 'administrator', { model: off });
+  const madmin = await signInAs('madmin.nt@example.com');
+  expect(value(await madmin.functions.getNotifications.invoke({ input: { modelCode: off } }))).toEqual({ modelCode: off, enabled: false, changedBy: null, changedAt: null });
+  const on = value(await madmin.functions.setNotifications.invoke({ input: { modelCode: off, enabled: true } }));
+  expect(on).toMatchObject({ modelCode: off, enabled: true, changedBy: 'madmin.nt@example.com' });
+  expect(value(await madmin.functions.setNotifications.invoke({ input: { modelCode: off, enabled: false } })).enabled).toBe(false);
+  const log = await (await sqlAdmin()).request().input('m', off)
+    .query<{ action: string; after: string }>(`SELECT action, [after] FROM mdm.SecurityLog WHERE modelCode = @m AND action = 'notifications' ORDER BY id`);
+  expect(log.recordset.map((x) => JSON.parse(x.after).enabled)).toEqual([true, false]);
+  await expect(req1.functions.setNotifications.invoke({ input: { modelCode: off, enabled: true } })).rejects.toThrow(/Forbidden/);
+});

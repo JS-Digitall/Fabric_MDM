@@ -9,3 +9,4 @@ import './mdm/duplicate-functions.js';
 import './mdm/publication-functions.js';
 import './mdm/retention-functions.js';
 import './mdm/jobs-functions.js';
+import './mdm/notify-functions.js';

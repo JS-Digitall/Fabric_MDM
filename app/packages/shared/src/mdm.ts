@@ -267,6 +267,10 @@ export type MdmFunctionsSchema = {
   setJobEnabled: { input: { input: { name: JobName; enabled: boolean } }; output: Result<JobStatus> };
   /** Global administrators; exactly one of `id` or `dead: true`. Moves dead deliveries back to pending. Logged as `jobs`. */
   retryOutbox: { input: { input: { id?: number; dead?: boolean } }; output: Result<{ retried: number }> };
+  /** Administrators of the model. Whether change requests in the model notify by email and Teams. */
+  getNotifications: { input: { input: { modelCode: string } }; output: Result<NotificationSetting> };
+  /** Administrators of the model. Logged as `notifications`. */
+  setNotifications: { input: { input: { modelCode: string; enabled: boolean } }; output: Result<NotificationSetting> };
 } & ChangeRequestFunctionsSchema;
 
 /** E7. `changedBy` and `changedAt` are null while the model was never switched on or off (off by default). */

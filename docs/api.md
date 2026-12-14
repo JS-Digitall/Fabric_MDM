@@ -311,6 +311,15 @@ Global administrators only. See [operations.md](operations.md#jobs).
 | `setJobEnabled` | Enable or disable a job. Logged in the security log as `jobs` |
 | `retryOutbox` | Give either `id` (one event) or `dead: true` (all): moves dead deliveries back to pending. Logged as `jobs` |
 
+### Notifications
+
+Administrators of the model. Change requests in a model with notifications on are sent by email and to the model's Teams channel through Fabric Activator ([deploy.md](deploy.md)); a model is off until switched on.
+
+| Function | What it does |
+|---|---|
+| `getNotifications` | `{ modelCode }` → `{ modelCode, enabled, changedBy, changedAt }` |
+| `setNotifications` | `{ modelCode, enabled }`. Logged in the security log as `notifications` |
+
 ## 8. Limits
 
 | Limit | Value |
