@@ -110,7 +110,6 @@ Runs when a production-like workspace and a tenant with mail and Teams exist, at
 - E15 OneLake catalog endorsement ("master data") and semantic model generation. Purview Data Governance retires in November 2027, so target the OneLake catalog, not Purview.
 - E16 read-only MCP for agents over the existing API.
 - E17 German UI on top of the message codes.
-- Reference data in the ops configuration export (B-31): `config export --with-reference-data` exists; close this once `requirements.md` agrees.
 
 Dropped: chunked publication and batched scope updates. Each is already one set-based statement; revisit only if the load test says so.
 
