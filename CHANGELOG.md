@@ -9,6 +9,7 @@
 - **Alerts:** `npm run ops -- alerts check`, run by the jobs' scheduled task, emails global administrators about calls that failed with an internal error, publication included. Each failure is reported once.
 - **Attachments:** files on change requests (up to 2 MB, 5 per request), visible to whoever sees the request; the uploader removes them while the request is open. New retention category `attachments`.
 - **Scale:** search matches the start of code or name, using the indexes; a leading `*` still matches anywhere. A reference with more than 500 choices becomes a text box that searches as you type.
+- **Service principals (E6):** not possible yet. Fabric Apps does not issue a session for an app-only token; [docs/api.md](docs/api.md#2-access) documents the blocker and how to run an integration as a dedicated user account meanwhile.
 - **Whitepaper:** [docs/whitepaper/fabric-mdm.pdf](docs/whitepaper/fabric-mdm.pdf), built from Typst with `typst compile --root . docs/whitepaper/fabric-mdm.typ docs/whitepaper/fabric-mdm.pdf`.
 
 ## 1.1.0 (unreleased)

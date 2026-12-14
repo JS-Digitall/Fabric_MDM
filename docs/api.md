@@ -30,6 +30,8 @@ An integration signs in as a **user**, not as an application.
    - `approver` to decide change requests.
 5. **Sensitive fields.** These stay hidden until the account's role is given field access.
 
+**Why no service principal (E6, checked 2026-12-14).** Fabric Apps does not let a service principal request a Rayfin session yet: the Fabric Apps lifecycle guide lists "Service principal requests a Rayfin or handoff token" and "signs in as an app user" as *not yet available*, and the direct Entra exchange takes only delegated user tokens. Until that changes, an integration runs as its own user account as above. Keep that account out of interactive use: exclude it from MFA prompts only through a conditional-access policy your identity team owns, store its refresh token in the integration's secret store, and give it the narrowest MDM role. When Fabric adds service-principal sign-in, the app needs no change beyond the role assignment: roles are bound to the Rayfin user id on first sign-in.
+
 ## 3. Connect
 
 The Rayfin TypeScript SDK is the supported client. It runs in Node.js 20 or later.
