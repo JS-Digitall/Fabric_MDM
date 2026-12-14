@@ -79,3 +79,19 @@ test('v10 creates outbox, jobs and new retention categories', async () => {
     await tx.rollback().catch(() => undefined);
   }
 });
+
+test('v11 adds notification settings, bulk tracking and action ids', async () => {
+  const db = await sqlAdmin();
+  const o = await db.request().query(`SELECT OBJECT_ID('mdm.NotificationSetting') AS s, OBJECT_ID('mdm.NotificationAction') AS a,
+    COL_LENGTH('mdm.Outbox', 'actionId') AS c`);
+  expect(o.recordset[0].s).not.toBeNull();
+  expect(o.recordset[0].a).not.toBeNull();
+  expect(o.recordset[0].c).not.toBeNull();
+  const tx = db.transaction();
+  await tx.begin();
+  try {
+    await tx.request().query(`INSERT INTO mdm.SecurityLog (byEmail, action) VALUES ('x@example.com', 'notifications')`);
+  } finally {
+    await tx.rollback().catch(() => undefined);
+  }
+});

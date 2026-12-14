@@ -296,4 +296,27 @@ export const MIGRATIONS: Migration[] = [
       `CREATE INDEX IX_Release_publishedAt ON mdm.Release (publishedAt)`,
     ],
   },
+  {
+    version: 11,
+    batches: [
+      // E7 notifications: one id per bulk action, so a 500-row save sends one summary instead of 500 messages.
+      `ALTER TABLE mdm.Outbox ADD actionId uniqueidentifier NULL`,
+      // A model without a row is off.
+      `CREATE TABLE mdm.NotificationSetting (
+         modelCode nvarchar(64) NOT NULL PRIMARY KEY,
+         enabled bit NOT NULL,
+         changedBy nvarchar(254) NOT NULL,
+         changedAt datetime2(3) NOT NULL DEFAULT SYSUTCDATETIME())`,
+      // Highest outbox id a bulk summary already covered, per action and event kind.
+      `CREATE TABLE mdm.NotificationAction (
+         actionId uniqueidentifier NOT NULL,
+         kind nvarchar(30) NOT NULL,
+         coveredUpToId bigint NOT NULL,
+         PRIMARY KEY (actionId, kind))`,
+      `ALTER TABLE mdm.SecurityLog DROP CONSTRAINT CK_SecurityLog_action`,
+      `ALTER TABLE mdm.SecurityLog ALTER COLUMN action nvarchar(20) NOT NULL`,
+      `ALTER TABLE mdm.SecurityLog ADD CONSTRAINT CK_SecurityLog_action
+         CHECK (action IN ('grant','update','revoke','fieldAccess','owners','retention','jobs','notifications'))`,
+    ],
+  },
 ];

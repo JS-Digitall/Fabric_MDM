@@ -29,7 +29,7 @@ export interface AccessGrant {
 }
 export interface FieldRule { attributeCode: string; role: Role; access: FieldAccess; isDefault: boolean }
 export interface SecurityLogEntry {
-  id: number; at: string; byEmail: string; action: 'grant' | 'update' | 'revoke' | 'fieldAccess' | 'owners' | 'retention' | 'jobs';
+  id: number; at: string; byEmail: string; action: 'grant' | 'update' | 'revoke' | 'fieldAccess' | 'owners' | 'retention' | 'jobs' | 'notifications';
   modelCode: string | null; entityCode: string | null; before: unknown; after: unknown;
 }
 export interface GrantInput { userEmail: string; role: Role; modelCode: string | null; entityCode: string | null; scopes: [string | null, string | null, string | null] }
@@ -259,7 +259,7 @@ export type MdmFunctionsSchema = {
   setRetention: { input: { input: { category: RetentionCategory; keepDays: number | null } }; output: Result<RetentionPolicy | null> };
   /** Global administrators. Counts (dry run) or deletes what the policies expire; `complete: false` means run it again. */
   applyRetention: { input: { input: { dryRun: boolean } }; output: Result<RetentionRun> };
-  /** Global administrators (or the scheduler identity). Runs the named jobs, or every enabled due job; rejects when a job failed. */
+  /** Global administrators. Runs the named jobs, or every enabled due job; rejects when a job failed. */
   runJobs: { input: { input: { jobs?: JobName[]; force?: boolean } }; output: JobOutcome[] };
   /** Global administrators. */
   listJobs: { input: { input: Record<string, never> }; output: { jobs: JobStatus[]; outbox: OutboxCounts } };
@@ -268,6 +268,9 @@ export type MdmFunctionsSchema = {
   /** Global administrators; exactly one of `id` or `dead: true`. Moves dead deliveries back to pending. Logged as `jobs`. */
   retryOutbox: { input: { input: { id?: number; dead?: boolean } }; output: Result<{ retried: number }> };
 } & ChangeRequestFunctionsSchema;
+
+/** E7. `changedBy` and `changedAt` are null while the model was never switched on or off (off by default). */
+export interface NotificationSetting { modelCode: string; enabled: boolean; changedBy: string | null; changedAt: string | null }
 
 export type OutboxKind = 'member.changed' | 'request.submitted' | 'request.updated' | 'request.withdrawn'
   | 'request.decided' | 'request.commented' | 'release.published';
