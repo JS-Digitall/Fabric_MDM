@@ -103,7 +103,7 @@ export type AppFunctionsSchema = {
   };
   previewImport: {
     input: { input: EntityRef & { rows: ImportRow[] } };
-    output: { ok: false; errors: FieldError[] } | { ok: true; value: ({ code: string; action: 'create' | 'update' | 'unchanged'; baseVersion: null | number; changes: ImportChange[]; duplicates?: undefined | string[] } | { code: string; action: 'error'; errors: FieldError[] })[] };
+    output: { ok: false; errors: FieldError[] } | { ok: true; value: ({ code: string; action: 'create' | 'update' | 'unchanged'; baseVersion: null | number; changes: ImportChange[]; duplicates?: undefined | string[]; duplicatesUnchecked?: undefined | true } | { code: string; action: 'error'; errors: FieldError[] })[] };
   };
   importMembers: {
     input: { input: EntityRef & { rows: (ImportRow & { expectedVersion: null | number })[]; batchId?: undefined | string } };

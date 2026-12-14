@@ -115,8 +115,8 @@ Every save writes a new version. The *Revisions* list shows who changed what, wh
 ### Duplicate rules
 Administrators set up to 10 rules per entity in the catalog designer. A rule combines up to 5 fields (name or attributes), each compared *Exact*, *Ignore case and punctuation* or *Similar* (with a similarity threshold, 85% by default). A member matches when every field of any rule matches.
 
-- While a member is entered or edited, the form lists *Possible duplicates* with links. The import preview flags matching rows.
-- Duplicates are flagged, never blocked. Only members the user can read are compared, retired members are left out, and a rule on a field the user cannot read is skipped. At most 50,000 members are checked per entity.
+- While a member is entered or edited, the form lists *Possible duplicates* with links. The import preview flags matching rows; when every rule has an *Exact* field it reads only members that can match the file's rows.
+- Duplicates are flagged, never blocked. Only members the user can read are compared, retired members are left out, and a rule on a field the user cannot read is skipped. At most 50,000 members are checked per entity. Import rows that were not checked (more members than that, or the preview ran out of time) say *Not checked for duplicates*.
 
 ### Publication to the Lakehouse
 An administrator presses **Publish** on an entity to create a numbered, read-only release of its active members. Sensitive attributes are left out.
