@@ -24,11 +24,12 @@ const PAGE = 100;
 const LIVE: MemberStatus[] = ['draft', 'active', 'inactive', 'blocked'];
 
 type Query = { search: string; status: string; orderBy: OrderBy[] };
-type Page = { rows: MemberRow[]; nextCursor: string | null };
+type Page = { rows: MemberRow[]; nextCursor: string | null; total?: number };
 type Edits = Record<string, RowEdits>;
 type Errors = Record<string, FieldError[]>;
 type Change = [row: MemberRow, field: string, value: MemberValue];
 
+const MAX_LOADED = 5000; // beyond this the browser slows down; the steward narrows the list instead
 const BATCH = 500; // updateMembers and submitChangeRequests refuse more rows per call
 // Row-level errors (field null, e.g. a version conflict) are shown on the code cell.
 const errorCol = (e: FieldError) => e.field ?? 'code';
@@ -150,7 +151,7 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
     setBusy(true);
     try {
       const next = await request(page.nextCursor);
-      setPage((p) => p && { rows: [...p.rows, ...next.rows], nextCursor: next.nextCursor }); // a save may have replaced rows meanwhile
+      setPage((p) => p && { ...p, rows: [...p.rows, ...next.rows], nextCursor: next.nextCursor }); // a save may have replaced rows meanwhile
     } catch (e) {
       setError(message(e));
     } finally {
@@ -387,8 +388,9 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
           </div>
         )}
         <div className="flex items-center gap-3 border-t border-border px-4 py-2 text-200 text-muted-foreground">
-          <span role="status" className="tabular">{formatInt(page.rows.length)} shown{skipped > 0 && ` · ${formatInt(skipped)} ${skipped === 1 ? 'line' : 'lines'} skipped: not loaded`}</span>
-          {page.nextCursor && <Button variant="secondary" size="sm" busy={busy} onClick={() => void loadMore()}>Load more</Button>}
+          <span role="status" className="tabular">{formatInt(page.rows.length)} shown{page.total !== undefined && ` of ${formatInt(page.total)} members`}{skipped > 0 && ` · ${formatInt(skipped)} ${skipped === 1 ? 'line' : 'lines'} skipped: not loaded`}</span>
+          {page.nextCursor && page.rows.length < MAX_LOADED && <Button variant="secondary" size="sm" busy={busy} onClick={() => void loadMore()}>Load more</Button>}
+          {page.nextCursor && page.rows.length >= MAX_LOADED && <span>Showing the first 5,000. Search or filter to narrow the list.</span>}
         </div>
         </>
       )}

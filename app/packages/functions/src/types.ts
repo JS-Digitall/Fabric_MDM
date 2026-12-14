@@ -111,7 +111,7 @@ export type AppFunctionsSchema = {
   };
   queryMembers: {
     input: { input: MemberQuery };
-    output: { rows: MemberRow[]; nextCursor: null | string };
+    output: { rows: MemberRow[]; nextCursor: null | string; total?: undefined | number };
   };
   getMember: {
     input: { input: MemberKey };

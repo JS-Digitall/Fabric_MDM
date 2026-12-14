@@ -215,7 +215,7 @@ export type MdmFunctionsSchema = {
   };
   setScopeAttrs: { input: { input: EntityRef & { scopeAttrs: ScopeAttrs } }; output: Result<EntityDto> };
   setEditMode: { input: { input: EntityRef & { editMode: 'direct' | 'approval' } }; output: Result<EntityDto> };
-  queryMembers: { input: { input: MemberQuery }; output: { rows: MemberRow[]; nextCursor: string | null } };
+  queryMembers: { input: { input: MemberQuery }; output: { rows: MemberRow[]; nextCursor: string | null; total?: number } };
   getMember: { input: { input: MemberKey }; output: MemberRow | null };
   createMember: {
     input: { input: MemberKey & { name?: string | null; values: Record<string, MemberValue>; channel?: 'ui' | 'api' } };

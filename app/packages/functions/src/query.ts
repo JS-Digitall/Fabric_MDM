@@ -150,7 +150,7 @@ function decodeCursor(after: string, expected: number): (string | number | boole
 export function buildSelect(
   model: string, entity: string, readable: FieldDef[], req: Omit<MemberQuery, 'modelCode' | 'entityCode'>, scope: ScopeGroup[],
   filterable: FieldDef[] = readable,
-): { text: string; params: Record<string, SqlParam> } {
+): { text: string; params: Record<string, SqlParam>; count: string | null } {
   const table = `${schemaIdent(model)}.${ident(entity)}`;
   const byCode = new Map(readable.map((f) => [f.code, f]));
   const allowed = new Set(filterable.map((f) => f.code));
@@ -193,6 +193,10 @@ export function buildSelect(
     }
   }
 
+  // Same predicates, no cursor: the total is only asked for on the first page.
+  const whereText = () => (where.length ? ` WHERE ${where.join(' AND ')}` : '');
+  const count = req.after ? null : `SELECT COUNT_BIG(*) AS total FROM ${table}${whereText()}`;
+
   const order = [...(req.orderBy ?? []).map((o) => ({ f: field(o.field), desc: o.dir === 'desc' })), { f: SYSTEM_FIELDS[0], desc: false }];
   if (req.after) {
     const values = decodeCursor(req.after, order.length);
@@ -214,10 +218,10 @@ export function buildSelect(
 
   bag.params.top = { type: sql.Int, value: Math.min(Math.max(Math.floor(req.pageSize) || 1, 1), MAX_PAGE) };
   const text = `SELECT TOP (@top) ${selectList(readable)} FROM ${table}` +
-    (where.length ? ` WHERE ${where.join(' AND ')}` : '') +
+    whereText() +
     // Table-qualified: a bare name would bind to the select-list alias, which is text for decimals.
     ` ORDER BY ${order.map((o) => `${table}.${ident(o.f.code)} ${o.desc ? 'DESC' : 'ASC'}`).join(', ')}`;
-  return { text, params: bag.params };
+  return { text, params: bag.params, count };
 }
 
 /** Row-scope predicate shared by reads and writes; `null` means unrestricted. */

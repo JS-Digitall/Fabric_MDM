@@ -4,7 +4,7 @@ import { axe } from 'vitest-axe';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { mdm } from '@/lib/mdm';
 import { catalogFixture, memberFixture, requestFixture } from './fixtures';
-import { formatDecimal } from '@/ui';
+import { formatDecimal, formatInt } from '@/ui';
 import { MemberList } from './MemberList';
 
 vi.mock('@/lib/mdm', () => ({ mdm: vi.fn() }));
@@ -73,6 +73,21 @@ describe('MemberList', () => {
     await waitFor(() => expect(lastQuery()).toMatchObject({ after: 'cur1' }));
     expect(await screen.findByText('C2')).toBeVisible();
     expect(screen.getByText('C1')).toBeVisible();
+    expect(screen.queryByRole('button', { name: /load more/i })).toBeNull();
+  });
+
+  it('shows the total', async () => {
+    mdmMock.mockResolvedValue({ rows: [memberFixture('C1')], nextCursor: 'c', total: 12345 });
+    renderList();
+    await screen.findByText('C1');
+    expect(screen.getByRole('status')).toHaveTextContent(`${formatInt(12345)} members`);
+  });
+
+  it('stops loading at 5,000 rows and asks to refine', async () => {
+    const rows = Array.from({ length: 5000 }, (_, i) => memberFixture(`C${i}`));
+    mdmMock.mockResolvedValue({ rows, nextCursor: 'c', total: 9000 });
+    renderList();
+    expect(await screen.findByText('Showing the first 5,000. Search or filter to narrow the list.', {}, { timeout: 5000 })).toBeVisible();
     expect(screen.queryByRole('button', { name: /load more/i })).toBeNull();
   });
 

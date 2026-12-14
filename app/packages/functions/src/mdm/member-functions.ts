@@ -46,7 +46,7 @@ async function applyUpdate(
   return directUpdate(c, String(key.code), expectedVersion, channelOf(channel), given, change);
 }
 
-udf.func('queryMembers', async (input: In<'queryMembers'>, ctx: SqlContext): Promise<{ rows: MemberRow[]; nextCursor: string | null }> => {
+udf.func('queryMembers', async (input: In<'queryMembers'>, ctx: SqlContext): Promise<{ rows: MemberRow[]; nextCursor: string | null; total?: number }> => {
   const c = await context(ctx, input.modelCode, input.entityCode, 'read');
   const { db, meta, scope, policy } = c;
   const req = { search: input.search, filters: input.filters ?? [], orderBy: input.orderBy ?? [], pageSize: input.pageSize, after: input.after };
@@ -55,9 +55,11 @@ udf.func('queryMembers', async (input: In<'queryMembers'>, ctx: SqlContext): Pro
   const q = buildSelect(meta.modelCode, meta.code, meta.fields, req, scope, filterable);
   const rows = (await bindParams(db.request(), q.params).query(q.text)).recordset as Record<string, unknown>[];
   const last = rows.at(-1);
+  const total = q.count ? Number((await bindParams(db.request(), q.params).query(q.count)).recordset[0].total) : undefined;
   return {
     rows: await withPending(c, rows.map((r) => maskMember(meta, policy, toMember(meta, r)))),
     nextCursor: last && rows.length === q.params.top.value ? cursorFor(last, req.orderBy) : null,
+    ...(total === undefined ? {} : { total }),
   };
 }, []);
 
