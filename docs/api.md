@@ -310,6 +310,7 @@ Global administrators only. See [operations.md](operations.md#jobs).
 | `listJobs` | Each job's state (enabled, running, due at, last outcome and result, last run by) and outbox counts by state |
 | `setJobEnabled` | Enable or disable a job. Logged in the security log as `jobs` |
 | `retryOutbox` | Give either `id` (one event) or `dead: true` (all): moves dead deliveries back to pending. Logged as `jobs` |
+| `raiseAlerts` | `{ failures: { ref, functionName, at }[] }`, at most 500, from the app's telemetry (`npm run ops -- alerts check`). Notifies global administrators of failures not reported before; returns `{ received, new, notified }` |
 
 ### Notifications
 

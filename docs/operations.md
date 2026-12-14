@@ -115,7 +115,7 @@ npx rayfin telemetry query "union traces, requests | where operation_Id == '<ope
 
 Functions time out after 240 seconds. A first call after a deploy is slower, because it migrates the database.
 
-**Alerts** on failing Functions need access to the app's Application Insights resource, which the Rayfin CLI sign-in does not give. Until then, run the error query on a schedule, or ask the Fabric admin for access.
+**Alerts (E4b).** `npm run ops -- alerts check` looks for calls that failed with an internal error in the last hour (refusals do not count; publication failures do) and hands them to `raiseAlerts`, which emails every global administrator through the notification Eventstream ([deploy.md](deploy.md) step 9): for example "3 failed calls in Fabric MDM: publishEntity". Each call is reported once, however often the check runs. The message names the Functions only; find the error with the "Errors in the last hour" query above. The scheduled task of deploy.md step 8 runs the check after the jobs. Without the Eventstream the check records the failures and sends nothing. Telemetry comes from the Rayfin CLI's active deployment. With access to the app's Application Insights resource, an Azure Monitor alert rule on the same query is the better choice.
 
 ## Retention (B-18)
 

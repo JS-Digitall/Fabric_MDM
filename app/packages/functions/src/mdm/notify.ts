@@ -13,9 +13,10 @@ export interface NotifyRequest extends RequestScope {
 }
 export interface UserRoles { email: string; userId: string | null; assignments: Assignment[] }
 
+/** Model fields are null only for alerts (`alert.raised`). */
 export interface NotifyMessage {
-  id: string; audience: 'person' | 'channel'; to: string | null; kind: OutboxKind; requestId: string | null;
-  modelCode: string; modelName: string; entityCode: string; entityName: string; memberCode: string | null;
+  id: string; audience: 'person' | 'channel'; to: string | null; kind: OutboxKind | 'alert.raised'; requestId: string | null;
+  modelCode: string | null; modelName: string | null; entityCode: string | null; entityName: string | null; memberCode: string | null;
   actor: string; subject: string; link: string; occurredAt: string;
 }
 

@@ -62,7 +62,7 @@ All commands run from `app/`.
 
 8. **Schedule the jobs** (1.2). Fabric's own schedules and pipelines cannot call the app's Functions, so a scheduled task on a machine runs them, as an account that is a global administrator in MDM and has a cached Rayfin CLI sign-in (`npx rayfin login`). On Windows:
    ```powershell
-   schtasks /Create /TN "Fabric MDM jobs (dev)" /SC MINUTE /MO 5 /TR 'cmd /c "cd /d <checkout>\app && npm run ops -- jobs run >> <checkout>\jobs-task.log 2>&1"'
+   schtasks /Create /TN "Fabric MDM jobs (dev)" /SC MINUTE /MO 5 /TR 'cmd /c "cd /d <checkout>\app && (npm run ops -- jobs run & npm run ops -- alerts check) >> <checkout>\jobs-task.log 2>&1"'
    # schtasks skips runs on battery; allow them, and stop a run that hangs
    Set-ScheduledTask -TaskName "Fabric MDM jobs (dev)" -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 10))
    ```

@@ -319,4 +319,15 @@ export const MIGRATIONS: Migration[] = [
          CHECK (action IN ('grant','update','revoke','fieldAccess','owners','retention','jobs','notifications'))`,
     ],
   },
+  {
+    version: 12,
+    batches: [
+      // E4b: failed calls already reported (telemetry operation_Id), so overlapping checks alert once. Kept 7 days.
+      `CREATE TABLE mdm.Alert (
+         ref nvarchar(64) NOT NULL PRIMARY KEY,
+         functionName nvarchar(128) NOT NULL,
+         occurredAt datetime2(3) NOT NULL,
+         raisedAt datetime2(3) NOT NULL DEFAULT SYSUTCDATETIME())`,
+    ],
+  },
 ];

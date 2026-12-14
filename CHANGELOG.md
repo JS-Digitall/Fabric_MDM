@@ -6,6 +6,7 @@
 - **Jobs:** `runJobs` dispatches outbox events and runs retention once a day, within the Function time limit; `listJobs`, `setJobEnabled` and `retryOutbox` manage them. The ops CLI has `jobs` and `outbox` commands.
 - **Retention:** new categories `releases` (keeps each entity's latest release) and `outbox` (30 days by default).
 - **Notifications:** change requests notify approvers and requesters by email and post to a Teams channel per model, through an Eventstream and Fabric Activator. Model administrators switch it on per model; bulk actions send one summary. Messages carry names and links, never values.
+- **Alerts:** `npm run ops -- alerts check`, run by the jobs' scheduled task, emails global administrators about calls that failed with an internal error, publication included. Each failure is reported once.
 - **Whitepaper:** [docs/whitepaper/fabric-mdm.pdf](docs/whitepaper/fabric-mdm.pdf), built from Typst with `typst compile --root . docs/whitepaper/fabric-mdm.typ docs/whitepaper/fabric-mdm.pdf`.
 
 ## 1.1.0 (unreleased)

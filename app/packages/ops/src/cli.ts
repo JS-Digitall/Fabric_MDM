@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { JobName, RetentionCategory } from '@rayfin-app/shared';
+import { queryFailures } from './alerts.js';
 import { exportConfig, importConfig, type Fns } from './runner.js';
 import { signInDeployment } from './target.js';
 
@@ -18,6 +19,7 @@ const USAGE = `Usage (from app/): npm run ops -- <command>
   jobs run [--job <outbox|retention>] [--force]
   jobs enable|disable <outbox|retention>
   outbox retry <event id> | --dead
+  alerts check [--timespan PT1H]
 
 Every command takes --deployment <name> (an entry in rayfin/.deployments.json; default: the active one,
 or MDM_FABRIC_API_URL and MDM_FABRIC_PUBLISHABLE_KEY). Sign-in uses the Rayfin CLI's cached Entra token,
@@ -35,7 +37,7 @@ async function main(argv: string[]): Promise<void> {
       out: { type: 'string' }, file: { type: 'string' }, deployment: { type: 'string' },
       apply: { type: 'boolean', default: false }, 'allow-conflicts': { type: 'boolean', default: false },
       'with-reference-data': { type: 'boolean', default: false }, help: { type: 'boolean', short: 'h', default: false },
-      job: { type: 'string' }, force: { type: 'boolean', default: false }, dead: { type: 'boolean', default: false },
+      job: { type: 'string' }, timespan: { type: 'string', default: 'PT1H' }, force: { type: 'boolean', default: false }, dead: { type: 'boolean', default: false },
     },
   });
   if (o.help || !area) { console.log(USAGE); return; }
@@ -114,6 +116,14 @@ async function main(argv: string[]): Promise<void> {
     const r = await (await connect()).retryOutbox.invoke({ input: o.dead ? { dead: true } : { id: Number(id) } });
     if (!r.ok) throw new Error(r.errors.map((e) => e.message).join('; '));
     console.log(`${r.value.retried} dead deliveries moved back to pending`);
+    return;
+  }
+  if (area === 'alerts' && cmd === 'check') {
+    // Telemetry comes from the active deployment of the Rayfin CLI, whatever --deployment says.
+    const failures = await queryFailures(o.timespan);
+    const r = await (await connect()).raiseAlerts.invoke({ input: { failures } });
+    if (!r.ok) throw new Error(r.errors.map((e) => e.message).join('; '));
+    console.log(`${r.value.received} failed calls in ${o.timespan}, ${r.value.new} new, ${r.value.notified} messages sent`);
     return;
   }
   throw new Error(`Unknown command '${[area, cmd].filter(Boolean).join(' ')}'\n\n${USAGE}`);

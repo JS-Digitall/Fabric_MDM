@@ -95,3 +95,8 @@ test('v11 adds notification settings, bulk tracking and action ids', async () =>
     await tx.rollback().catch(() => undefined);
   }
 });
+
+test('v12 adds the alert record', async () => {
+  const o = await (await sqlAdmin()).request().query(`SELECT OBJECT_ID('mdm.Alert') AS a`);
+  expect(o.recordset[0].a).not.toBeNull();
+});

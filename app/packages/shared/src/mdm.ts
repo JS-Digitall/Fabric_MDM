@@ -268,12 +268,17 @@ export type MdmFunctionsSchema = {
   /** Global administrators; exactly one of `id` or `dead: true`. Moves dead deliveries back to pending. Logged as `jobs`. */
   retryOutbox: { input: { input: { id?: number; dead?: boolean } }; output: Result<{ retried: number }> };
   /** Administrators of the model. Whether change requests in the model notify by email and Teams. */
+  /** Global administrators; the ops CLI's `alerts check`. Notifies global administrators of failed calls not reported before. At most 500. */
+  raiseAlerts: { input: { input: { failures: AlertFailure[] } }; output: Result<{ received: number; new: number; notified: number }> };
   getNotifications: { input: { input: { modelCode: string } }; output: Result<NotificationSetting> };
   /** Administrators of the model. Logged as `notifications`. */
   setNotifications: { input: { input: { modelCode: string; enabled: boolean } }; output: Result<NotificationSetting> };
 } & ChangeRequestFunctionsSchema;
 
 /** E7. `changedBy` and `changedAt` are null while the model was never switched on or off (off by default). */
+/** A failed call from telemetry: its operation_Id, Function and time. */
+export interface AlertFailure { ref: string; functionName: string; at: string }
+
 export interface NotificationSetting { modelCode: string; enabled: boolean; changedBy: string | null; changedAt: string | null }
 
 export type OutboxKind = 'member.changed' | 'request.submitted' | 'request.updated' | 'request.withdrawn'
