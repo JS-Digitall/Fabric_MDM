@@ -30,7 +30,7 @@ udf.func('getRetention', async (input: In<'getRetention'>, ctx: SqlContext): Pro
 udf.func('setRetention', async (input: In<'setRetention'>, ctx: SqlContext): Promise<Result<RetentionPolicy | null>> => {
   const { db, email } = await begin(ctx);
   const { category, keepDays } = input;
-  if (!CATEGORIES.includes(category)) return fail([fe('category', 'invalid', `Category is one of ${CATEGORIES.join(', ')}`)]);
+  if (!CATEGORIES.includes(category)) return fail([fe('category', 'invalid', 'Category is one of {p}', { p: CATEGORIES.join(', ') })]);
   if (keepDays !== null && !(Number.isInteger(keepDays) && keepDays >= 30 && keepDays <= 36500)) {
     return fail([fe('keepDays', 'invalid', 'Keep at least 30 and at most 36500 days, or nothing to keep forever')]);
   }

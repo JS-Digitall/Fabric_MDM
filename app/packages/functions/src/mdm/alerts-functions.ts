@@ -23,7 +23,7 @@ udf.func('raiseAlerts', async (input: In<'raiseAlerts'>, ctx: SqlContext): Promi
   const caller = await loadCaller(db, callerIdentity(ctx));
   if (!canCreateModels(caller)) throw refuse('Forbidden: global administrators only');
   const fs: unknown[] = Array.isArray(input.failures) ? input.failures : [];
-  if (fs.length > MAX) return fail([fe('failures', 'invalid', `At most ${MAX} failures`)]);
+  if (fs.length > MAX) return fail([fe('failures', 'invalid', 'At most {MAX} failures', { MAX })]);
   if (!fs.every(valid)) return fail([fe('failures', 'invalid', 'Each failure needs ref, functionName and an ISO time at')]);
   const cs = setting(ctx, 'MDM_NOTIFY_EVENTSTREAM');
   return ok(await raiseAlerts(db, fs, { send: cs ? eventstreamSender(cs) : undefined, appUrl: setting(ctx, 'MDM_APP_URL') ?? '' }));

@@ -454,7 +454,7 @@ udf.func('addChangeRequestAttachment', async (input: In<'addChangeRequestAttachm
     if (row.state !== 'pending') return fail([fe(null, 'invalid', 'This request is closed')]);
     const n = await tx.request().input('id', sql.UniqueIdentifier, key)
       .query<{ n: number }>('SELECT COUNT(*) AS n FROM mdm.ChangeRequestAttachment WHERE changeRequestId = @id');
-    if (n.recordset[0].n >= MAX_FILES) return fail([fe(null, 'invalid', `At most ${MAX_FILES} files per request`)]);
+    if (n.recordset[0].n >= MAX_FILES) return fail([fe(null, 'invalid', 'At most {MAX_FILES} files per request', { MAX_FILES })]);
     const r = await tx.request().input('id', sql.UniqueIdentifier, key).input('f', sql.NVarChar(255), fileName).input('t', sql.NVarChar(100), contentType)
       .input('s', sql.Int, bytes.length).input('c', sql.VarBinary(sql.MAX), bytes).input('by', sql.NVarChar(254), v.caller.email)
       .query<AttachmentRow>(`INSERT INTO mdm.ChangeRequestAttachment (changeRequestId, fileName, contentType, size, content, uploadedBy)

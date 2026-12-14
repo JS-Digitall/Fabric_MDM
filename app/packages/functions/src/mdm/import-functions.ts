@@ -94,7 +94,7 @@ const refuse = (errors: FieldError[]) => { if (errors.length) throw new Refusal(
 function staged(c: Ctx, raw: Record<string, unknown>, row: ImportRow): { stored: MemberRow; left: Left } {
   const stored = toMember(c.meta, raw);
   if (row.version !== undefined && row.version !== stored.version) {
-    throw new Refusal([fe(null, 'conflict', `Changed since your export (version ${row.version}, now ${stored.version})`)]);
+    throw new Refusal([fe(null, 'conflict', 'Changed since your export (version {version}, now {version2})', { version: row.version, version2: stored.version })]);
   }
   return { stored, left: dropEqual(c.meta, c.policy, stored, row) };
 }

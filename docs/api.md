@@ -81,10 +81,10 @@ const res = await client.functions.updateMember.invoke({ input: { modelCode, ent
 
 ```ts
 type Result<T> = { ok: true; value: T } | { ok: false; errors: FieldError[] };
-interface FieldError { field: string | null; code: FieldErrorCode; message: string }
+interface FieldError { field: string | null; code: FieldErrorCode; message: string; template?: string; params?: Record<string, string | number | null> }
 ```
 
-`field` is the attribute code, `name`, `status`, `code`, or `null` when the error is about the whole member. The `message` is plain English and can be shown to a person.
+`field` is the attribute code, `name`, `status`, `code`, or `null` when the error is about the whole member. The `message` is plain English and can be shown to a person. `template` is the same text with `{placeholders}` (for example `At most {MAX_FILES} files per request`) and `params` their values: use the template as the key to show the message in another language. Templates may be reworded between releases, so treat a missing translation as a fallback to `message`.
 
 | Code | Meaning |
 |---|---|

@@ -79,10 +79,12 @@ describe('buildSelect (pure)', () => {
   test('decimals are read back as strings', () => {
     expect(buildSelect('s2b', 'Customer', readable, base, [{}]).text).toContain('CONVERT(nvarchar(60), [num01]) AS [num01]');
   });
-  test('search adds escaped code/name LIKE predicates', () => {
+  test('search adds escaped code/name prefix predicates; a leading * matches anywhere', () => {
     const q = buildSelect('s2b', 'Customer', readable, { ...base, search: '50%_off' }, [{}]);
     expect(q.text).toMatch(/\(\[code\] LIKE @p\d+ ESCAPE '\\' OR \[name\] LIKE @p\d+ ESCAPE '\\'\)/);
-    expect(Object.values(q.params).map((p) => p.value)).toContain('%50\\%\\_off%');
+    expect(Object.values(q.params).map((p) => p.value)).toContain('50\\%\\_off%');
+    const anywhere = buildSelect('s2b', 'Customer', readable, { ...base, search: '*50%' }, [{}]);
+    expect(Object.values(anywhere.params).map((p) => p.value)).toContain('%50\\%%');
   });
   test('attribute codes colliding with system columns are reserved', () => {
     expect(RESERVED_ATTRIBUTE_CODES.has('modifiedat')).toBe(true);

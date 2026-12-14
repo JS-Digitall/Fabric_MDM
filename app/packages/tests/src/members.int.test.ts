@@ -212,7 +212,7 @@ describe('updateMembers', () => {
 
   test('stale version is a row conflict', async () => {
     const r = await batch(steward, [{ code: 'B1', expectedVersion: 1, values: { segment: 'X' } }]);
-    expect(r.ok && r.value).toEqual([{ code: 'B1', ok: false, errors: [{ field: null, code: 'conflict', message: 'Someone else changed this member' }] }]);
+    expect(r.ok && r.value).toMatchObject([{ code: 'B1', ok: false, errors: [{ field: null, code: 'conflict', message: 'Someone else changed this member' }] }]);
   });
 
   test("row outside the caller's scope is a row error, not a rejection", async () => {
@@ -226,7 +226,7 @@ describe('updateMembers', () => {
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     const [outOfScope, missing, good] = r.value;
-    expect(outOfScope).toEqual({ code: 'B3', ok: false, errors: [{ field: null, code: 'invalid', message: 'You cannot change this member' }] });
+    expect(outOfScope).toMatchObject({ code: 'B3', ok: false, errors: [{ field: null, code: 'invalid', message: 'You cannot change this member' }] });
     expect(missing).toEqual({ ...outOfScope, code: 'NOPE' }); // no existence oracle
     expect(good).toMatchObject({ code: 'B1', ok: true, member: { version: 3 } });
   });

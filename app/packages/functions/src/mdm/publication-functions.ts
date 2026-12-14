@@ -25,7 +25,7 @@ udf.func('publishEntity', async (input: In<'publishEntity'>, ctx: SqlContext): P
   const c = await context(ctx, input.modelCode, input.entityCode, 'admin');
   const note = typeof input.note === 'string' && input.note.trim() ? input.note.trim() : null;
   if (input.note !== undefined && input.note !== null && typeof input.note !== 'string') return fail([fe('note', 'invalid', 'Note must be text')]);
-  if (note && note.length > MAX_NOTE) return fail([fe('note', 'invalid', `Note is at most ${MAX_NOTE} characters`)]);
+  if (note && note.length > MAX_NOTE) return fail([fe('note', 'invalid', 'Note is at most {MAX_NOTE} characters', { MAX_NOTE })]);
   const { modelCode: model, code: entity } = c.meta;
   const target = publicationTableName(model, entity);
   const cols = publicationColumns(c.meta.attributes);
@@ -41,7 +41,7 @@ udf.func('publishEntity', async (input: In<'publishEntity'>, ctx: SqlContext): P
        WHERE modelCode + '_' + entityCode = @t AND NOT (modelCode = @m AND entityCode = @e)`);
     if (clash.recordset.length) {
       const o = clash.recordset[0];
-      return fail<ReleaseDto>([fe('entityCode', 'conflict', `Table pub.${model}_${entity} already holds releases of ${o.modelCode}.${o.entityCode}`)]);
+      return fail<ReleaseDto>([fe('entityCode', 'conflict', 'Table pub.{model}_{entity} already holds releases of {modelCode}.{entityCode}', { model, entity, modelCode: o.modelCode, entityCode: o.entityCode })]);
     }
     const { n: number, at } = head.recordset[0];
     const exists = await tx.request().input('t', sql.NVarChar(300), target).query<{ name: string }>('SELECT name FROM sys.columns WHERE object_id = OBJECT_ID(@t)');

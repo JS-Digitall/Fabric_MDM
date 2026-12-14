@@ -16,6 +16,9 @@ export interface FieldError {
   code: 'required' | 'type' | 'tooLong' | 'precision' | 'range' | 'reference' | 'conflict'
     | 'transition' | 'duplicate' | 'invalid' | 'notSupported' | 'forbiddenField' | 'lastAdmin' | 'approvalRequired' | 'pending';
   message: string;
+  /** The English message with {placeholders}, and their values: the key for a translated UI (1.2). Absent on errors made in the browser. */
+  template?: string;
+  params?: Record<string, string | number | null>;
 }
 
 export type Result<T> = { ok: true; value: T } | { ok: false; errors: FieldError[] };

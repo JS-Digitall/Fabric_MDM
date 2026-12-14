@@ -71,7 +71,7 @@ udf.func('listJobs', async (input: In<'listJobs'>, ctx: SqlContext): Promise<{ j
 
 udf.func('setJobEnabled', async (input: In<'setJobEnabled'>, ctx: SqlContext): Promise<Result<JobStatus>> => {
   const { db, email } = await begin(ctx);
-  if (!JOBS.includes(input.name)) return fail([fe('name', 'invalid', `Jobs are ${JOBS.join(', ')}`)]);
+  if (!JOBS.includes(input.name)) return fail([fe('name', 'invalid', 'Jobs are {p}', { p: JOBS.join(', ') })]);
   if (typeof input.enabled !== 'boolean') return fail([fe('enabled', 'invalid', 'Enabled is true or false')]);
   return inTx(db, async (tx) => {
     await tx.request().input('n', sql.NVarChar(30), input.name).input('e', sql.Bit, input.enabled).query('UPDATE mdm.Job SET enabled = @e WHERE name = @n');
