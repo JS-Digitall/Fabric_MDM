@@ -145,6 +145,12 @@ describe.skipIf(!fabricEnabled)('Fabric dev deployment', () => {
   }, 12 * 60_000);
 
   // Phase 6: the ops commands work against the deployment and change nothing when dry.
+  test('runJobs runs the outbox and retention without failing', async () => {
+    const out = await c.functions.runJobs.invoke({ input: { force: true } });
+    expect(out.map((j) => j.name)).toEqual(['outbox', 'retention']);
+    expect(out.filter((j) => j.outcome === 'failed')).toEqual([]);
+  });
+
   test('a retention dry run deletes nothing', async () => {
     const run = ok(await c.functions.applyRetention.invoke({ input: { dryRun: true } }));
     expect(run.dryRun).toBe(true);

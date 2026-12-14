@@ -126,12 +126,15 @@ By default the app keeps everything. A global administrator can set how long to 
 | `history` | Member versions older than the cutoff, including import versions | A member's latest version |
 | `changeRequests` | Approved, rejected and withdrawn requests older than the cutoff, with their comments | Pending requests, and requests a kept version refers to |
 | `securityLog` | Security log entries older than the cutoff | — |
+| `releases` | Published releases older than the cutoff: their rows in the `pub` table and the release itself | Each entity's latest release |
+| `outbox` | Delivered outbox events older than the cutoff. **On by default: 30 days** | Pending and dead events |
 
-Published releases in the Lakehouse are not touched; their owners manage them.
+Pruning releases also removes attributes that were published before they were made sensitive.
 
 ```powershell
 npm run ops -- retention show                     # the current policies
 npm run ops -- retention set history 730          # keep 2 years (30 to 36500 days)
+npm run ops -- retention set releases 365         # keep a year of releases
 npm run ops -- retention set securityLog off      # keep forever again
 npm run ops -- retention run                      # dry run: what would be deleted
 npm run ops -- retention run --apply              # delete
@@ -139,9 +142,36 @@ npm run ops -- retention run --apply              # delete
 
 Every policy change and every real run goes to the security log. A run deletes in batches and stops after about 200 seconds with "not complete"; run it again to continue.
 
-**Scheduling.** Retention does not run by itself. Run `retention run --apply` from a scheduler (a pipeline, a scheduled task) as a service account that is a global administrator. Without a cached CLI sign-in, give it:
+**Scheduling.** Retention runs once a day as a job; see [Jobs](#jobs).
+
+## Jobs
+
+The `runJobs` Function does the work nobody should have to start by hand. Call it every 5 minutes; it runs what is due:
+
+| Job | Runs | Does |
+|---|---|---|
+| `outbox` | every call | Hands every new outbox event to the registered handlers (notifications and alerts, from 1.2). Without handlers, events are simply marked done |
+| `retention` | once a day | Applies the retention policies above |
+
+Each change to a member, a change request or a publish writes one **outbox event** in the same transaction, so no event is lost and none is sent for a change that was rolled back. Events carry keys only (model, entity, member, request, version, who, channel), never attribute values. A handler that fails is retried after 1, 5, 15 and then every 60 minutes; after 10 attempts its delivery is **dead** and stays until someone retries it. Other handlers are not affected.
+
+A run stops starting work after about 200 seconds (the outbox gets at most 100 of them) and the next run continues. Two runs never work on the same job: the second one reports it `skipped`.
+
+```powershell
+npm run ops -- jobs show                    # each job: enabled, due, last outcome; outbox counts
+npm run ops -- jobs run                     # run what is due
+npm run ops -- jobs run --job retention --force
+npm run ops -- jobs disable retention       # and: jobs enable retention
+npm run ops -- outbox retry 1234            # retry one dead event; or: outbox retry --dead
+```
+
+Enabling, disabling and retrying are logged in the security log as `jobs`; retention runs as `retention`.
+
+**What calls it.** *Set by spike S1, see [deploy.md](deploy.md).* Until then: run `npm run ops -- jobs run` from a scheduled task every 5 minutes as a service account that is a global administrator. Without a cached CLI sign-in, give it:
 - `MDM_FABRIC_API_URL` and `MDM_FABRIC_PUBLISHABLE_KEY`: the app's API URL and publishable key, from `rayfin/.deployments.json`;
 - `MDM_ENTRA_TOKEN`: a delegated Entra access token of that account for the scope `https://analysis.windows.net/powerbi/api/Item.Execute.All`.
+
+**When a run fails** the call is rejected with `Jobs failed: <names>`, so the scheduler marks the run failed. `jobs show` prints the error; the log line `[mdm] job <name> failed …` is in the error query above.
 
 ## Data visibility
 
