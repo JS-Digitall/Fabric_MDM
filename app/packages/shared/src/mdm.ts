@@ -225,7 +225,8 @@ export type MdmFunctionsSchema = {
     output: Result<AttributeDto>;
   };
   updateAttribute: {
-    input: { input: EntityRef & { code: string; name?: string; description?: string; displayOrder?: number; displayWidth?: number | null; isSensitive?: boolean; retired?: boolean } };
+    input: { input: EntityRef & { code: string; name?: string; description?: string; displayOrder?: number; displayWidth?: number | null; isSensitive?: boolean; retired?: boolean;
+      mandatory?: boolean; length?: number | null; precision?: number; scale?: number; defaultValue?: string | null } };
     output: Result<AttributeDto>;
   };
   setScopeAttrs: { input: { input: EntityRef & { scopeAttrs: ScopeAttrs } }; output: Result<EntityDto> };

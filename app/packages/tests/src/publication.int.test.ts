@@ -116,3 +116,19 @@ describe('listReleases', () => {
     expect(list[4]).toMatchObject({ memberCount: 2, note: 'first', table: `pub.${m}_Item` });
   });
 });
+
+describe('publication after an attribute change', () => {
+  test('publishing after widening an attribute carries the longer value', async () => {
+    const ref = { modelCode: m, entityCode: 'Wide' };
+    value(await admin.functions.createEntity.invoke({ input: { modelCode: m, code: 'Wide', name: 'Wide', isReference: false } }));
+    value(await admin.functions.addAttribute.invoke({ input: { ...ref, attribute: attr({ code: 'label', dataType: 'text', length: 5 }) } }));
+    value(await admin.functions.createMember.invoke({ input: { ...ref, code: 'W1', values: { label: 'short' } } }));
+    value(await admin.functions.setMemberStatus.invoke({ input: { ...ref, code: 'W1', expectedVersion: 1, status: 'active' } }));
+    await publish(admin, 'Wide');
+    value(await admin.functions.updateAttribute.invoke({ input: { ...ref, code: 'label', length: 20 } as never }));
+    value(await admin.functions.updateMember.invoke({ input: { ...ref, code: 'W1', expectedVersion: 2, values: { label: 'x'.repeat(20) } } }));
+    const r = await publish(admin, 'Wide');
+    const pub = (await (await sqlAdmin()).request().query<{ label: string }>(`SELECT label FROM [pub].[${m}_Wide] WHERE releaseNumber = ${r.number}`)).recordset;
+    expect(pub).toEqual([{ label: 'x'.repeat(20) }]);
+  });
+});

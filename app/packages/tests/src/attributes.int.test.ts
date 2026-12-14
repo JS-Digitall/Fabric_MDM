@@ -116,3 +116,84 @@ describe('retire and restore', () => {
     expect(entries.find((x) => x.action === 'attribute')).toMatchObject({ after: { attributeCode: 'note', retired: true } });
   });
 });
+
+describe('mandatory, size and default', () => {
+  const retire = (f: Awaited<ReturnType<typeof fixture>>, code: string) =>
+    admin.functions.setMemberStatus.invoke({ input: { ...f.ref, code, expectedVersion: 1, status: 'retired' } });
+
+  test('mandatory is refused while a live member lacks a value, allowed when only retired ones do', async () => {
+    const f = await fixture([{ code: 'segment', dataType: 'text', length: 10 }]);
+    value(await f.create('C1', {}));
+    expect(errorsOf(await f.update({ code: 'segment', mandatory: true }))).toEqual(['mandatory:required']);
+    value(await retire(f, 'C1'));
+    expect(errorsOf(await f.update({ code: 'segment', mandatory: true }))).toEqual([]);
+    expect(errorsOf(await f.create('C2', {}))).toEqual(['segment:required']);
+    expect(errorsOf(await f.update({ code: 'segment', mandatory: false }))).toEqual([]);
+    expect(errorsOf(await f.create('C2', {}))).toEqual([]);
+  });
+
+  test('making an attribute optional works for a column created as mandatory', async () => {
+    const f = await fixture([{ code: 'segment', dataType: 'text', length: 10, mandatory: true, defaultValue: 'A' }]);
+    value(await f.create('C1', {}));
+    expect(errorsOf(await f.update({ code: 'segment', mandatory: false }))).toEqual([]);
+    expect(errorsOf(await f.create('C2', { segment: null }))).toEqual([]);
+    expect((await f.get('C2'))!.values.segment).toBeNull();
+  });
+
+  test('making a reference optional keeps its link check', async () => {
+    const f = await fixture([{ code: 'region', dataType: 'reference', mandatory: true, defaultValue: 'R1' }]);
+    expect(errorsOf(await f.update({ code: 'region', mandatory: false }))).toEqual([]);
+    expect(errorsOf(await f.create('C1', { region: null }))).toEqual([]);
+    expect(errorsOf(await f.create('C2', { region: 'NOPE' }))).toEqual(['region:reference']);
+  });
+
+  test('length and precision only grow', async () => {
+    const f = await fixture([{ code: 'note', dataType: 'text', length: 5 }, { code: 'amount', dataType: 'decimal', precision: 10, scale: 2 }]);
+    expect(errorsOf(await f.update({ code: 'note', length: 20 }))).toEqual([]);
+    expect(errorsOf(await f.create('C1', { note: 'x'.repeat(20) }))).toEqual([]);
+    expect(errorsOf(await f.update({ code: 'note', length: 10 }))).toEqual(['length:range']);
+    expect(errorsOf(await f.update({ code: 'note', length: null }))).toEqual([]);
+    expect(errorsOf(await f.create('C2', { note: 'x'.repeat(5000) }))).toEqual([]);
+    expect(errorsOf(await f.update({ code: 'note', length: 100 }))).toEqual(['length:range']);
+    expect(errorsOf(await f.update({ code: 'amount', precision: 14, scale: 4 }))).toEqual([]);
+    expect(errorsOf(await f.create('C3', { amount: '1234567890.1234' }))).toEqual([]);
+    expect(errorsOf(await f.update({ code: 'amount', precision: 14, scale: 6 }))).toEqual(['precision:range']);
+    expect(errorsOf(await f.update({ code: 'amount', scale: 3 }))).toEqual(['scale:range']);
+    expect(errorsOf(await f.update({ code: 'amount', precision: 39, scale: 4 }))).toEqual(['precision:range']);
+    expect(errorsOf(await f.update({ code: 'amount', length: 5 }))).toEqual(['length:invalid']);
+    const e = await f.entity();
+    expect(e.attributes.find((a) => a.code === 'note')!.length).toBeNull();
+    expect(e.attributes.find((a) => a.code === 'amount')).toMatchObject({ precision: 14, scale: 4 });
+  });
+
+  test('widening a mandatory text column keeps it mandatory', async () => {
+    const f = await fixture([{ code: 'segment', dataType: 'text', length: 5, mandatory: true, defaultValue: 'A' }]);
+    expect(errorsOf(await f.update({ code: 'segment', length: 50 }))).toEqual([]);
+    expect(errorsOf(await f.create('C1', { segment: null }))).toEqual(['segment:required']);
+    expect(errorsOf(await f.create('C2', { segment: 'y'.repeat(50) }))).toEqual([]);
+  });
+
+  test('default is validated and applies to new members only', async () => {
+    const f = await fixture([{ code: 'amount', dataType: 'decimal', precision: 10, scale: 2 }, { code: 'region', dataType: 'reference' }]);
+    value(await f.create('C1', {}));
+    expect(errorsOf(await f.update({ code: 'amount', defaultValue: 'abc' }))).toEqual(['defaultValue:type']);
+    expect(errorsOf(await f.update({ code: 'amount', defaultValue: '1.50' }))).toEqual([]);
+    expect((await f.get('C1'))!.values.amount).toBeNull();
+    value(await f.create('C2', {}));
+    expect((await f.get('C2'))!.values.amount).toBe('1.50');
+    expect(errorsOf(await f.update({ code: 'amount', defaultValue: null }))).toEqual([]);
+    value(await f.create('C3', {}));
+    expect((await f.get('C3'))!.values.amount).toBeNull();
+    expect(errorsOf(await f.update({ code: 'region', defaultValue: 'NOPE' }))).toEqual(['defaultValue:reference']);
+    expect(errorsOf(await f.update({ code: 'region', defaultValue: 'R1' }))).toEqual([]);
+  });
+
+  test('mandatory, size and default changes are in the security log', async () => {
+    const f = await fixture([{ code: 'note', dataType: 'text', length: 5 }]);
+    value(await f.update({ code: 'note', length: 10, defaultValue: 'x' }));
+    const log = await admin.functions.getSecurityLog.invoke({ input: { modelCode: f.m } });
+    expect(log.entries.find((x) => x.action === 'attribute')).toMatchObject({
+      before: { attributeCode: 'note', length: 5, defaultValue: null }, after: { attributeCode: 'note', length: 10, defaultValue: 'x' },
+    });
+  });
+});

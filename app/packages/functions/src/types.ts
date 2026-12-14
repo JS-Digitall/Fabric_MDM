@@ -38,7 +38,7 @@ export type AppFunctionsSchema = {
     output: { ok: false; errors: FieldError[] } | { ok: true; value: AttributeDto };
   };
   updateAttribute: {
-    input: { input: EntityRef & { code: string; name?: undefined | string; description?: undefined | string; displayOrder?: undefined | number; displayWidth?: undefined | null | number; isSensitive?: undefined | false | true; retired?: undefined | false | true } };
+    input: { input: EntityRef & { code: string; name?: undefined | string; description?: undefined | string; displayOrder?: undefined | number; displayWidth?: undefined | null | number; isSensitive?: undefined | false | true; retired?: undefined | false | true; mandatory?: undefined | false | true; length?: undefined | null | number; precision?: undefined | number; scale?: undefined | number; defaultValue?: undefined | null | string } };
     output: { ok: false; errors: FieldError[] } | { ok: true; value: AttributeDto };
   };
   setScopeAttrs: {

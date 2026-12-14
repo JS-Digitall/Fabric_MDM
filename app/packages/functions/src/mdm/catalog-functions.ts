@@ -2,15 +2,16 @@
 import sql from 'mssql';
 import { UserDataFunctions } from '@microsoft/fabric-user-data-functions';
 import type {
-  AccessGrant, AttributeDto, CatalogDto, DataType, EntityDto, FieldError, MdmFunctionsSchema, ModelDto, Result, ScopeAttrs,
+  AccessGrant, AttributeDto, CatalogDto, DataType, EntityDto, EntityRef, FieldError, MdmFunctionsSchema, ModelDto, Result, ScopeAttrs,
 } from '@rayfin-app/shared';
 import { getPool, loadCaller, type CallerRoles, type SqlContext } from '../db.js';
-import { addColumn, alterColumn, createEntityTable, ident, RESERVED_ATTRIBUTE_CODES, RESERVED_SCHEMAS, schemaIdent } from '../query.js';
+import { addColumn, alterColumn, columnType, createEntityTable, ident, type FieldDef, RESERVED_ATTRIBUTE_CODES, RESERVED_SCHEMAS, schemaIdent } from '../query.js';
 import { adminReach, bestAccess, canCreateModels, canManage, callerIdentity, fieldPolicy, requireScope, scopeFor, type AttributeRule } from './authz.js';
 import { openRequestCount } from './member-core.js';
 import { loadAll, loadEntity, loadRules, parseOwners, toField, type EntityMeta } from './catalog.js';
 import { writeLog } from './security-log.js';
-import { coerce } from './validate.js';
+import { coerce, type Coerced } from './validate.js';
+import { publicationTableName } from './publication.js';
 import { refuse } from './refuse.js';
 import { fe } from './errors.js';
 
@@ -140,6 +141,18 @@ udf.func('createEntity', async (input: In<'createEntity'>, ctx: SqlContext): Pro
   return ok(await entityDto(db, (await loadEntity(db, modelCode, input.code))!, caller));
 }, []);
 
+/** The default coerced to the attribute's type; a reference default must name an active member of the target. */
+async function checkDefault(db: sql.ConnectionPool, f: FieldDef, raw: string, target: EntityRef | null): Promise<Coerced> {
+  const c = coerce(f, raw);
+  if (!c.ok) return { ok: false, error: { ...c.error, field: 'defaultValue' } };
+  if (target) {
+    const exists = await db.request().input('c', sql.NVarChar(100), c.value)
+      .query(`SELECT 1 AS x FROM ${schemaIdent(target.modelCode)}.${ident(target.entityCode)} WHERE code = @c AND status <> 'retired'`);
+    if (!exists.recordset.length) return { ok: false, error: fe('defaultValue', 'reference', 'No active {code} with code {p}', { code: target.entityCode, p: String(c.value) }) };
+  }
+  return c;
+}
+
 function attributeErrors(a: In<'addAttribute'>['attribute'], meta: EntityMeta): FieldError[] {
   const errors: FieldError[] = [];
   const ce = codeError(a.code, (c) => RESERVED_ATTRIBUTE_CODES.has(c.toLowerCase()));
@@ -191,14 +204,9 @@ udf.func('addAttribute', async (input: In<'addAttribute'>, ctx: SqlContext): Pro
   const field = toField(attr);
   let backfill: unknown;
   if (attr.defaultValue !== null) {
-    const c = coerce(field, attr.defaultValue);
-    if (!c.ok) return fail([{ ...c.error, field: 'defaultValue' }]);
+    const c = await checkDefault(db, field, attr.defaultValue, attr.reference);
+    if (!c.ok) return fail([c.error]);
     backfill = c.value;
-    if (target) {
-      const exists = await db.request().input('c', sql.NVarChar(100), backfill)
-        .query(`SELECT 1 AS x FROM ${schemaIdent(target.modelCode)}.${ident(target.code)} WHERE code = @c AND status <> 'retired'`);
-      if (!exists.recordset.length) return fail([fe('defaultValue', 'reference', 'No active {code} with code {p}', { code: target.code, p: String(backfill) })]);
-    }
   }
   const table = `${schemaIdent(meta.modelCode)}.${ident(meta.code)}`;
   const populated = (await db.request().query(`SELECT TOP (1) 1 AS x FROM ${table}`)).recordset.length > 0;
@@ -220,6 +228,35 @@ udf.func('addAttribute', async (input: In<'addAttribute'>, ctx: SqlContext): Pro
   });
   return ok(withAccess({ ...meta, attributes: [...meta.attributes, attr] }, caller, await loadRules(db, meta.modelCode, meta.code)).find((x) => x.code === attr.code)!);
 }, []);
+
+/** Sizes only grow: a text length (null is unlimited), and a decimal's scale and its digits before the point. */
+function sizeErrors(current: AttributeDto, next: AttributeDto, has: (k: string) => boolean): FieldError[] {
+  const own = current.dataType === 'text' ? ['length'] : current.dataType === 'decimal' ? ['precision', 'scale'] : [];
+  const stray = ['length', 'precision', 'scale'].filter((k) => has(k) && !own.includes(k));
+  if (stray.length) return stray.map((k) => fe(k, 'invalid', 'A {dataType} attribute has no {p}', { dataType: current.dataType, p: k }));
+  const int = (v: unknown, min: number, max: number) => Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
+  if (current.dataType === 'text') {
+    const [was, len] = [current.length ?? null, next.length ?? null];
+    if (len !== null && !int(len, 1, 4000)) return [fe('length', 'range', 'Length must be 1–4000, or empty for unlimited')];
+    if (len !== null && (was === null || len < was)) return [fe('length', 'range', 'Length can only grow (now {was})', { was: was ?? 'unlimited' })];
+  }
+  if (current.dataType === 'decimal') {
+    const [p, s, p0, s0] = [next.precision ?? 18, next.scale ?? 2, current.precision ?? 18, current.scale ?? 2];
+    if (!int(p, 1, 38)) return [fe('precision', 'range', 'Precision must be 1–38')];
+    if (!int(s, 0, p)) return [fe('scale', 'range', 'Scale must be 0–{p}', { p })];
+    if (s < s0) return [fe('scale', 'range', 'Scale can only grow (now {s0})', { s0 })];
+    if (p - s < p0 - s0) return [fe('precision', 'range', 'Digits before the decimal point can only grow (now {n})', { n: p0 - s0 })];
+  }
+  return [];
+}
+
+/** A published release table follows a widened column, so the next publish fits the longer values. */
+async function widenPublished(tx: sql.Transaction, meta: EntityMeta, f: FieldDef): Promise<void> {
+  const pub = publicationTableName(meta.modelCode, meta.code);
+  const r = await tx.request().input('t', sql.NVarChar(300), pub).input('c', sql.NVarChar(64), f.code)
+    .query('SELECT 1 AS x FROM sys.columns WHERE object_id = OBJECT_ID(@t) AND name = @c');
+  if (r.recordset.length) await tx.request().batch(`ALTER TABLE ${pub} ALTER COLUMN ${ident(f.code)} ${columnType(f)} NULL;`);
+}
 
 /** Every updateAttribute input except the key and `retired`: retiring or restoring takes none of them. */
 const CHANGES = ['name', 'description', 'displayOrder', 'displayWidth', 'isSensitive', 'mandatory', 'length', 'precision', 'scale', 'defaultValue'] as const;
@@ -265,6 +302,8 @@ udf.func('updateAttribute', async (input: In<'updateAttribute'>, ctx: SqlContext
   if (!meta || (!current && !retired)) return fail([fe('code', 'invalid', 'Attribute does not exist')]);
   if (input.retired !== undefined) return setRetired(db, caller, meta, (current ?? retired)!, input);
   if (!current) return fail([fe('retired', 'invalid', 'Restore the attribute first')]);
+  const given = input as unknown as Record<string, unknown>;
+  const has = (k: string) => given[k] !== undefined; // null is a value: no length, no default
   const next: AttributeDto = {
     ...current,
     name: input.name !== undefined ? input.name.trim() : current.name,
@@ -272,6 +311,11 @@ udf.func('updateAttribute', async (input: In<'updateAttribute'>, ctx: SqlContext
     displayOrder: input.displayOrder ?? current.displayOrder,
     displayWidth: input.displayWidth !== undefined ? input.displayWidth : current.displayWidth,
     isSensitive: input.isSensitive ?? current.isSensitive,
+    mandatory: input.mandatory ?? current.mandatory,
+    length: has('length') ? input.length : current.length,
+    precision: input.precision ?? current.precision,
+    scale: input.scale ?? current.scale,
+    defaultValue: has('defaultValue') ? input.defaultValue! : current.defaultValue,
   };
   const errors = [nameError(next.name)].filter((e): e is FieldError => !!e);
   if (!Number.isInteger(next.displayOrder) || next.displayOrder < 0) errors.push(fe('displayOrder', 'range', 'Order must be a whole number ≥ 0'));
@@ -279,18 +323,50 @@ udf.func('updateAttribute', async (input: In<'updateAttribute'>, ctx: SqlContext
   if (typeof next.isSensitive !== 'boolean') errors.push(fe('isSensitive', 'invalid', 'Sensitive must be true or false'));
   // A hidden scope value would still leak through scope errors, so scope dimensions stay readable.
   else if (next.isSensitive && isScopeAttr(meta, current.code)) errors.push(fe('isSensitive', 'invalid', 'A scope dimension cannot be sensitive'));
+  if (typeof next.mandatory !== 'boolean') errors.push(fe('mandatory', 'invalid', 'Mandatory must be true or false'));
+  if (next.defaultValue !== null && typeof next.defaultValue !== 'string') errors.push(fe('defaultValue', 'invalid', 'The default must be text'));
+  errors.push(...sizeErrors(current, next, has));
   if (errors.length) return fail(errors);
-  await inTx(db, async (tx) => {
+  const field = toField(next);
+  if (has('defaultValue') && next.defaultValue !== null) {
+    const c = await checkDefault(db, field, next.defaultValue, next.reference);
+    if (!c.ok) return fail([c.error]);
+  }
+  const table = `${schemaIdent(meta.modelCode)}.${ident(meta.code)}`;
+  const LOGGED = ['mandatory', 'length', 'precision', 'scale', 'defaultValue'] as const;
+  const changed = LOGGED.filter((k) => (next[k] ?? null) !== (current[k] ?? null));
+  const resized = changed.some((k) => k === 'length' || k === 'precision' || k === 'scale');
+  return inTx(db, async (tx) => {
+    if (next.mandatory && !current.mandatory) {
+      // The table lock keeps a member without a value from appearing between the count and the switch.
+      const r = await tx.request().query<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table} WITH (TABLOCKX, HOLDLOCK)
+        WHERE ${ident(current.code)} IS NULL AND [status] <> 'retired'`);
+      if (r.recordset[0].n > 0) return fail<AttributeDto>([fe('mandatory', 'required', '{n} members have no value', { n: r.recordset[0].n })]);
+    }
+    const col = await tx.request().input('t', sql.NVarChar(300), table).input('c', sql.NVarChar(64), current.code)
+      .query<{ nullable: boolean }>('SELECT is_nullable AS nullable FROM sys.columns WHERE object_id = OBJECT_ID(@t) AND name = @c');
+    const notNull = !col.recordset[0].nullable;
+    // Mandatory is enforced by the Functions; a column created NOT NULL loosens when the attribute becomes optional.
+    if (resized || (notNull && !next.mandatory)) await alterColumn(tx, meta.modelCode, meta.code, field, notNull && next.mandatory);
+    if (resized) await widenPublished(tx, meta, field);
     await tx.request().input('eid', sql.UniqueIdentifier, meta.id).input('c', sql.NVarChar(64), current.code)
       .input('n', sql.NVarChar(200), next.name).input('d', sql.NVarChar(2000), next.description)
       .input('o', sql.Int, next.displayOrder).input('w', sql.Int, next.displayWidth).input('sens', sql.Bit, next.isSensitive)
-      .query('UPDATE mdm.Attribute SET name = @n, description = @d, displayOrder = @o, displayWidth = @w, isSensitive = @sens WHERE entityId = @eid AND code = @c');
+      .input('mand', sql.Bit, next.mandatory).input('len', sql.Int, next.length ?? null).input('p', sql.Int, next.precision ?? null)
+      .input('s', sql.Int, next.scale ?? null).input('def', sql.NVarChar(4000), next.defaultValue)
+      .query(`UPDATE mdm.Attribute SET name = @n, description = @d, displayOrder = @o, displayWidth = @w, isSensitive = @sens,
+                mandatory = @mand, length = @len, precision = @p, scale = @s, defaultValue = @def WHERE entityId = @eid AND code = @c`);
     if (next.isSensitive !== current.isSensitive) {
       await writeLog(tx, { byEmail: caller.email, action: 'fieldAccess', modelCode: meta.modelCode, entityCode: meta.code,
         before: { attributeCode: current.code, isSensitive: current.isSensitive }, after: { attributeCode: current.code, isSensitive: next.isSensitive } });
     }
+    if (changed.length) {
+      const pick = (a: AttributeDto) => ({ attributeCode: current.code, ...Object.fromEntries(changed.map((k) => [k, a[k] ?? null])) });
+      await writeLog(tx, { byEmail: caller.email, action: 'attribute', modelCode: meta.modelCode, entityCode: meta.code, before: pick(current), after: pick(next) });
+    }
+    return ok(withAccess({ ...meta, attributes: meta.attributes.map((x) => (x === current ? next : x)) }, caller, await loadRules(tx, meta.modelCode, meta.code))
+      .find((x) => x.code === next.code)!);
   });
-  return ok(withAccess({ ...meta, attributes: meta.attributes.map((x) => (x === current ? next : x)) }, caller, await loadRules(db, meta.modelCode, meta.code)).find((x) => x.code === next.code)!);
 }, []);
 
 udf.func('setScopeAttrs', async (input: In<'setScopeAttrs'>, ctx: SqlContext): Promise<Result<EntityDto>> => {
