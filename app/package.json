@@ -38,8 +38,8 @@
     "fabric:setup": "npm run -w rayfin-functions build && node packages/functions/dist/src/cli/fabric-setup.js"
   },
   "devDependencies": {
-    "@microsoft/rayfin-cli": "^2.1.0",
-    "@microsoft/rayfin-guide": "^2.1.0",
+    "@microsoft/rayfin-cli": "2.1.0",
+    "@microsoft/rayfin-guide": "2.1.0",
     "typescript": "~6.0.2"
   },
   "rayfinScriptBases": {

@@ -7,8 +7,9 @@ import { writeLog } from './mdm/security-log.js';
 const LOCK_TIMEOUT_MS = 120_000;
 
 /**
- * Applies pending migrations and, when `bootstrapAdmin` is set and no administrator exists yet, grants
- * that email the global administrator role (logged as granted by `bootstrap`). Serialized across
+ * Applies pending migrations and, when `bootstrapAdmin` is set and the database was never bootstrapped, grants
+ * that email the global administrator role (logged as granted by `bootstrap`) and records it in mdm.Bootstrap,
+ * so revoking every administrator later does not re-grant. Serialized across
  * instances with an app lock, so concurrent cold starts migrate and grant once.
  */
 export async function prepareDatabase(db: sql.ConnectionPool, bootstrapAdmin: string | undefined): Promise<{ migrated: number[]; bootstrapped: boolean }> {
@@ -26,9 +27,10 @@ export async function prepareDatabase(db: sql.ConnectionPool, bootstrapAdmin: st
         INSERT INTO mdm.RoleAssignment (userEmail, role, grantedBy, grantedAt)
         OUTPUT inserted.id, inserted.userEmail, inserted.role, inserted.modelCode, inserted.entityCode, inserted.scope1, inserted.scope2, inserted.scope3
         SELECT @e, 'administrator', 'bootstrap', SYSUTCDATETIME()
-        WHERE NOT EXISTS (SELECT 1 FROM mdm.RoleAssignment WHERE role = 'administrator')`);
+        WHERE NOT EXISTS (SELECT 1 FROM mdm.Bootstrap)`);
       if (g.recordset.length) {
         await writeLog(lock, { byEmail: 'bootstrap', action: 'grant', modelCode: null, entityCode: null, before: null, after: g.recordset[0] });
+        await lock.request().query(`INSERT INTO mdm.Bootstrap DEFAULT VALUES`);
         bootstrapped = true;
       }
     }

@@ -115,8 +115,8 @@ Every save writes a new version. The *Revisions* list shows who changed what, wh
 ### Duplicate rules
 Administrators set up to 10 rules per entity in the catalog designer. A rule combines up to 5 fields (name or attributes), each compared *Exact*, *Ignore case and punctuation* or *Similar* (with a similarity threshold, 85% by default). A member matches when every field of any rule matches.
 
-- While a member is entered or edited, the form lists *Possible duplicates* with links. The import preview flags matching rows.
-- Duplicates are flagged, never blocked. Only members the user can read are compared, retired members are left out, and a rule on a field the user cannot read is skipped. At most 50,000 members are checked per entity.
+- While a member is entered or edited, the form lists *Possible duplicates* with links. The import preview flags matching rows; when every rule has an *Exact* field it reads only members that can match the file's rows.
+- Duplicates are flagged, never blocked. Only members the user can read are compared, retired members are left out, and a rule on a field the user cannot read is skipped. At most 50,000 members are checked per entity. Import rows that were not checked (more members than that, or the preview ran out of time) say *Not checked for duplicates*.
 
 ### Publication to the Lakehouse
 An administrator presses **Publish** on an entity to create a numbered, read-only release of its active members. Sensitive attributes are left out.
@@ -186,6 +186,7 @@ The full design is in [the master design](docs/superpowers/specs/2026-12-06-fabr
 ## Known limits
 
 - So far run on a Fabric dev workspace, not yet in production. Rayfin and Fabric Apps are in preview.
+- The member grid loads at most 5,000 rows; it shows the total and asks you to refine the search beyond that.
 - Published releases keep attributes that field rules hide from some roles; only sensitive attributes are left out. See [Data visibility](docs/operations.md#data-visibility).
 - Retention runs when someone starts it (`npm run ops -- retention run --apply`); schedule it yourself.
 - No admin screens for retention and configuration promotion; the ops CLI covers them.
@@ -199,7 +200,7 @@ The full design is in [the master design](docs/superpowers/specs/2026-12-06-fabr
 
 | You see | What to do |
 |---|---|
-| The app shows nothing after sign-in | Your account has no role. An administrator grants one on the Security screen. If you are the first administrator, check that the `MDM_BOOTSTRAP_ADMIN` secret matches your sign-in email ([deploy.md](docs/deploy.md#deploy-an-environment)) |
+| The app shows nothing after sign-in | Your account has no role. An administrator grants one on the Security screen. The `MDM_BOOTSTRAP_ADMIN` secret only grants the first administrator on a fresh database, once; if that was already done, an existing administrator must grant you the role ([deploy.md](docs/deploy.md#deploy-an-environment)) |
 | *This entity needs approval; submit a change request* | The entity has *Changes need approval* on. Submit the change for approval instead of saving |
 | *Someone else changed this member* | Another user saved first. Reload the member, check their change and edit again |
 | *A change is already pending for this member* | Only one open request per member. Edit or withdraw the open request, or wait for the decision |

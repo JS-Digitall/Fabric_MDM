@@ -10,10 +10,11 @@ import type { SqlContext } from '../db.js';
 import { readableIn, requireScope, type FieldPolicy } from './authz.js';
 import { toField, type EntityMeta } from './catalog.js';
 import { propose, submitOne } from './change-request-functions.js';
+import { mineSql } from './change-requests.js';
 import {
   checkCreate, checkUpdate, context, editMember, fail, fe, inTx, insertMember, maskMember, ok, readRow, Refusal, scopeOf, toMember, writeUpdate, type Ctx,
 } from './member-core.js';
-import { decimalKey, matchDuplicates, type Candidate } from './duplicates.js';
+import { decimalKey, matchDuplicates, type Candidate, type PoolRow } from './duplicates.js';
 import { keyTypes, loadPool, visibleRules } from './duplicate-functions.js';
 import { coerce } from './validate.js';
 import { refuse as userError } from './refuse.js';
@@ -215,9 +216,9 @@ const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** A passed batch id is the caller's own import run in this entity: at least one request, all theirs and here. */
 async function batchOk(c: Ctx, batchId: unknown): Promise<boolean> {
   if (typeof batchId !== 'string' || !GUID.test(batchId)) return false;
-  const r = await c.db.request().input('b', sql.UniqueIdentifier, batchId).input('me', sql.NVarChar(254), c.caller.email)
+  const r = await c.db.request().input('b', sql.UniqueIdentifier, batchId).input('me', sql.NVarChar(254), c.caller.email).input('meId', sql.NVarChar(128), c.caller.userId)
     .input('m', sql.NVarChar(64), c.meta.modelCode).input('e', sql.NVarChar(64), c.meta.code)
-    .query<{ n: number; foreign: number }>(`SELECT COUNT(*) AS n, COUNT(CASE WHEN requestedBy <> @me OR modelCode <> @m OR entityCode <> @e THEN 1 END) AS [foreign]
+    .query<{ n: number; foreign: number }>(`SELECT COUNT(*) AS n, COUNT(CASE WHEN NOT ${mineSql('@meId', '@me')} OR modelCode <> @m OR entityCode <> @e THEN 1 END) AS [foreign]
             FROM mdm.ChangeRequest WHERE batchId = @b`);
   return r.recordset[0].n > 0 && r.recordset[0].foreign === 0;
 }
@@ -253,23 +254,48 @@ udf.func('previewImport', async (input: In<'previewImport'>, ctx: SqlContext): P
   return ok(results);
 }, []);
 
-/** Marks create/update rows with up to MAX_FLAGGED codes of possible duplicates; one pool read for the whole file. */
-async function flagDuplicates(c: Ctx, candidates: Map<ImportPreviewRow, Candidate>): Promise<void> {
+/** Candidates per prefiltered pool read: each adds up to MAX_RULES x fields parameters, and a request takes at most 2,100. */
+const CHUNK = 100;
+
+/**
+ * Marks create/update rows with up to MAX_FLAGGED codes of possible duplicates. Rows the check did not reach (pool truncated,
+ * budget spent) are marked `duplicatesUnchecked`. shortcut: similar-only rules still scan up to SCAN_CAP members; set-based fuzzy blocking comes with match and merge in 3.0.
+ */
+export async function flagDuplicates(c: Ctx, candidates: Map<ImportPreviewRow, Candidate>, budgetMs = FLAG_BUDGET_MS): Promise<void> {
   const rules = visibleRules(c);
   if (!rules.length || !candidates.size) return;
+  const entries = [...candidates].filter(([row]) => row.action !== 'error');
   try {
-    const pool = (await loadPool(c, rules, null)).rows;
+    let pool: PoolRow[];
+    let truncated = false;
+    if (rules.every((r) => r.fields.some((f) => f.method === 'exact'))) {
+      const exactFields = rules.reduce((n, r) => n + r.fields.filter((f) => f.method === 'exact').length, 0);
+      const size = Math.max(1, Math.min(CHUNK, Math.floor(1500 / exactFields)));
+      const byCode = new Map<string, PoolRow>();
+      for (let i = 0; i < entries.length; i += size) {
+        const part = await loadPool(c, rules, entries.slice(i, i + size).map(([, cand]) => cand));
+        truncated ||= part.truncated;
+        for (const r of part.rows) byCode.set(r.code, r);
+      }
+      pool = [...byCode.values()];
+    } else {
+      ({ rows: pool, truncated } = await loadPool(c, rules, null));
+    }
     const types = keyTypes(c.meta);
-    const deadline = Date.now() + FLAG_BUDGET_MS;
-    for (const [row, candidate] of candidates) {
-      // Flags are advice: past the budget the remaining rows go unflagged rather than failing the preview.
-      if (Date.now() > deadline) break;
+    const deadline = Date.now() + budgetMs;
+    for (const [row, candidate] of entries) {
+      if (row.action === 'error') continue;
+      // Flags are advice: past the budget the remaining rows are marked unchecked rather than failing the preview.
+      const late = Date.now() > deadline;
+      if (late || truncated) row.duplicatesUnchecked = true;
+      if (late) continue;
       const found = matchDuplicates(rules, types, candidate, pool);
-      if (found.length && row.action !== 'error') row.duplicates = found.slice(0, MAX_FLAGGED).map((x) => x.code);
+      if (found.length) row.duplicates = found.slice(0, MAX_FLAGGED).map((x) => x.code);
     }
   } catch (e) {
-    // Flags are advice: the preview stands without them.
+    // Flags are advice: the preview stands without them, and says so.
     console.error(`previewImport duplicates ${c.meta.modelCode}.${c.meta.code}:`, e);
+    for (const [row] of entries) if (row.action !== 'error') row.duplicatesUnchecked = true;
   }
 }
 

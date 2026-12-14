@@ -13,7 +13,7 @@
     "build": "tsc -b"
   },
   "dependencies": {
-    "@microsoft/rayfin-core": "^2.1.0",
+    "@microsoft/rayfin-core": "2.1.0",
     "@rayfin-app/shared": "*"
   },
   "devDependencies": {

@@ -8,7 +8,7 @@ import type {
 } from '@rayfin-app/shared';
 import { getPool, loadCaller, type SqlContext } from '../db.js';
 import { ident, schemaIdent } from '../query.js';
-import { adminReach, callerEmail, canManage, defaultAccess, type AdminReach } from './authz.js';
+import { adminReach, callerIdentity, canManage, defaultAccess, type AdminReach } from './authz.js';
 import { loadEntity, loadRules, type EntityMeta } from './catalog.js';
 import { writeLog } from './security-log.js';
 import { refuse } from './refuse.js';
@@ -51,7 +51,7 @@ const codeOrNull = (x: unknown): string | null => (x === null || x === undefined
 /** Pool, caller email and admin reach; each Function then checks reach on its target with requireManage. */
 async function begin(ctx: SqlContext) {
   const db = await getPool(ctx);
-  const caller = await loadCaller(db, callerEmail(ctx));
+  const caller = await loadCaller(db, callerIdentity(ctx));
   return { db, email: caller.email, reach: adminReach(caller) };
 }
 
@@ -193,7 +193,7 @@ udf.func('updateAccess', async (input: In<'updateAccess'>, ctx: SqlContext): Pro
       .input('m', sql.NVarChar(64), g.modelCode).input('n', sql.NVarChar(64), g.entityCode)
       .input('s1', sql.NVarChar(100), g.scope1).input('s2', sql.NVarChar(100), g.scope2).input('s3', sql.NVarChar(100), g.scope3)
       .input('by', sql.NVarChar(254), email)
-      .query<Row>(`UPDATE mdm.RoleAssignment SET userEmail = @e, role = @r, modelCode = @m, entityCode = @n,
+      .query<Row>(`UPDATE mdm.RoleAssignment SET userId = CASE WHEN userEmail = @e THEN userId END, userEmail = @e, role = @r, modelCode = @m, entityCode = @n,
           scope1 = @s1, scope2 = @s2, scope3 = @s3, grantedBy = @by, grantedAt = SYSUTCDATETIME()
         OUTPUT ${INSERTED}
         WHERE id = @id`);

@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'vitest';
 import type { ScopeAttrs } from '@rayfin-app/shared';
-import { adminReach, bestAccess, callerEmail, canCreateModels, canManage, defaultAccess, fieldPolicy, readableIn, requireScope, scopeFor, writableIn } from '../../functions/src/mdm/authz.js';
+import { adminReach, bestAccess, callerEmail, callerIdentity, canCreateModels, canManage, defaultAccess, fieldPolicy, readableIn, requireScope, scopeFor, writableIn } from '../../functions/src/mdm/authz.js';
 import type { Assignment, CallerRoles, SqlContext } from '../../functions/src/db.js';
 
 const a = (x: Partial<Assignment> & Pick<Assignment, 'role'>): Assignment =>
   ({ modelCode: null, entityCode: null, scope1: null, scope2: null, scope3: null, ...x });
-const caller = (...assignments: Assignment[]): CallerRoles => ({ email: 'u@example.com', assignments });
+const caller = (...assignments: Assignment[]): CallerRoles => ({ email: 'u@example.com', userId: 'u-1', assignments });
 const NO_SCOPE: ScopeAttrs = [null, null, null];
 const REGION_SCOPE: ScopeAttrs = ['region', null, null];
 
@@ -63,6 +63,13 @@ describe('callerEmail', () => {
     expect(callerEmail(ctx({ email: '  Steward@Example.COM ' }))).toBe('steward@example.com');
     // Every Function resolves its caller through callerEmail first, so this refuses them all.
     for (const claims of [{}, { email: '   ' }, { email: null }, { email: 42 }]) expect(() => callerEmail(ctx(claims))).toThrow('Forbidden: no email claim');
+  });
+  test('callerIdentity reads sub and a normalized email', () => {
+    expect(callerIdentity(ctx({ sub: 'u-1', email: ' A@Example.com ' }))).toEqual({ email: 'a@example.com', userId: 'u-1' });
+  });
+  test('refuses a token without sub', () => {
+    for (const sub of [undefined, '', '  ', null, 42]) expect(() => callerIdentity(ctx({ sub, email: 'a@example.com' }))).toThrow('Forbidden: no subject claim');
+    expect(() => callerIdentity(ctx({ sub: 'u-1' }))).toThrow('Forbidden: no email claim');
   });
 });
 

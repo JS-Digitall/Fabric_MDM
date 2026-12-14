@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, test } from 'vitest';
 import type { FieldError, MdmFunctionsSchema, Result } from '@rayfin-app/shared';
-import { signInAs, type TestClient } from './client.js';
+import { signInAs, userId, type TestClient } from './client.js';
 import { grant, uniqueCode } from './db.js';
 import { sqlAdmin } from './sql.js';
 
@@ -424,5 +424,32 @@ describe('comments', () => {
     const closed = await requestor.functions.addChangeRequestComment.invoke({ input: { id: e1.id, body: 'Late' } });
     expect(errorsOf(closed)).toEqual(['null:invalid']);
     expect(!closed.ok && closed.errors[0].message).toBe('This request is closed');
+  });
+});
+
+describe('ownership follows the user id', () => {
+  test('after an email change the requester still cannot approve, and keeps the request as theirs', async () => {
+    for (const e of ['owner.new@example.com', 'owner.old@example.com']) {
+      await grant(e, 'requestor', { model: m, scope1: 'EMEA' });
+      await grant(e, 'approver', { model: m, scope1: 'EMEA' });
+    }
+    const owner = await signInAs('owner.new@example.com'); // sub A, email now Y
+    const id = idOf(await submit(owner, { code: 'OWN1', kind: 'create', values: { region: 'EMEA' } }));
+    const db = await sqlAdmin();
+    const stored = (await db.request().input('id', id).query<{ requestedById: string }>('SELECT requestedById FROM mdm.ChangeRequest WHERE id = @id')).recordset[0];
+    expect(stored.requestedById).toBe(await userId(owner));
+    // As if the request was made under the old email X before the change.
+    await db.request().input('id', id).query(`UPDATE mdm.ChangeRequest SET requestedBy = 'owner.old@example.com' WHERE id = @id`);
+
+    await expect(decide(owner, id, 1, 'approve')).rejects.toThrow(/forbidden/i);
+    expect((await list(owner, { view: 'mine', pageSize: 200 })).rows.map((r) => r.id)).toContain(id);
+    expect((await list(owner, { view: 'toDecide', pageSize: 200 })).rows.map((r) => r.id)).not.toContain(id);
+    expect(await owner.functions.getChangeRequest.invoke({ input: { id } })).toMatchObject({ canEdit: true, canDecide: false });
+
+    const other = await signInAs('owner.old@example.com'); // sub B, holds email X now
+    expect((await list(other, { view: 'mine', pageSize: 200 })).rows.map((r) => r.id)).not.toContain(id);
+    expect((await list(other, { view: 'toDecide', pageSize: 200 })).rows.map((r) => r.id)).toContain(id);
+    expect(await other.functions.getChangeRequest.invoke({ input: { id } })).toMatchObject({ canEdit: false, canDecide: true });
+    await expect(other.functions.withdrawChangeRequest.invoke({ input: { id, expectedRevision: 1 } })).rejects.toThrow(/forbidden/i);
   });
 });

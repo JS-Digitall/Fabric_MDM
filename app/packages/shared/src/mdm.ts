@@ -174,7 +174,7 @@ export interface ImportRow { code: string; name?: string; version?: number; valu
 /** `field` is `'name'` or an attribute code; `from` is null for creates and for values the caller can't read. */
 export interface ImportChange { field: string; from: MemberValue; to: MemberValue }
 export type ImportPreviewRow =
-  | { code: string; action: 'create' | 'update' | 'unchanged'; baseVersion: number | null; changes: ImportChange[]; duplicates?: string[] }
+  | { code: string; action: 'create' | 'update' | 'unchanged'; baseVersion: number | null; changes: ImportChange[]; duplicates?: string[]; duplicatesUnchecked?: true }
   | { code: string; action: 'error'; errors: FieldError[] };
 /** `expectedVersion` null means create. */
 export type ImportCommitRow = ImportRow & { expectedVersion: number | null };
@@ -215,7 +215,7 @@ export type MdmFunctionsSchema = {
   };
   setScopeAttrs: { input: { input: EntityRef & { scopeAttrs: ScopeAttrs } }; output: Result<EntityDto> };
   setEditMode: { input: { input: EntityRef & { editMode: 'direct' | 'approval' } }; output: Result<EntityDto> };
-  queryMembers: { input: { input: MemberQuery }; output: { rows: MemberRow[]; nextCursor: string | null } };
+  queryMembers: { input: { input: MemberQuery }; output: { rows: MemberRow[]; nextCursor: string | null; total?: number } };
   getMember: { input: { input: MemberKey }; output: MemberRow | null };
   createMember: {
     input: { input: MemberKey & { name?: string | null; values: Record<string, MemberValue>; channel?: 'ui' | 'api' } };

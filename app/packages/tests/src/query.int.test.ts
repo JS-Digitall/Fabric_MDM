@@ -56,6 +56,24 @@ describe('query layer against SQL Server', () => {
     }
   });
 
+  test('first page returns the scoped total; later pages omit it', async () => {
+    const model = await entityWith([]);
+    const db = await sqlAdmin();
+    for (let i = 0; i < 5; i++) {
+      await db.request().input('c', `M${i}`).input('s', i < 3 ? 'EMEA' : 'APAC').query(`INSERT INTO [${model}].[E] (code, scope1) VALUES (@c, @s)`);
+    }
+    const run = async (after?: string) => {
+      const q = buildSelect(model, 'E', SYSTEM_FIELDS, { filters: [], orderBy: [], pageSize: 2, after }, [{ scope1: 'EMEA' }]);
+      const rows = (await bindParams(db.request(), q.params).query(q.text)).recordset as Record<string, unknown>[];
+      const total = q.count ? Number((await bindParams(db.request(), q.params).query(q.count)).recordset[0].total) : undefined;
+      return { rows, total };
+    };
+    const first = await run();
+    expect(first.rows).toHaveLength(2);
+    expect(first.total).toBe(3);
+    expect((await run(cursorFor(first.rows[1], []))).total).toBeUndefined();
+  });
+
   test('38-digit decimal round-trips exactly', async () => {
     const amt: FieldDef = { code: 'amt', type: 'decimal', precision: 38, scale: 4, mandatory: false };
     const model = await entityWith([amt]);

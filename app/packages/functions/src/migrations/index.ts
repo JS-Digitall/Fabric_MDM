@@ -4,6 +4,27 @@
 
 export interface Migration { version: number; batches: string[] }
 
+/** Paging, search and row-scope indexes every entity table carries (v9; also created with new tables). */
+// Frozen with v9 once released: a later change to this list needs a new migration.
+export const ENTITY_INDEXES: readonly (readonly [name: string, column: string])[] = [
+  ['IX_modifiedAt', 'modifiedAt'], ['IX_name', 'name'],
+  ['IX_scope1', 'scope1'], ['IX_scope2', 'scope2'], ['IX_scope3', 'scope3'],
+];
+
+/** Creates the missing ENTITY_INDEXES on every existing entity table. Idempotent; a no-op without entities. */
+export const ENTITY_INDEXES_BATCH = `DECLARE @s nvarchar(max) = N'';
+SELECT @s += N'CREATE INDEX ' + QUOTENAME(i.n) + N' ON ' + QUOTENAME(m.code) + N'.' + QUOTENAME(e.code) + N' (' + QUOTENAME(i.c) + N');'
+FROM mdm.Entity e JOIN mdm.Model m ON m.id = e.modelId
+CROSS JOIN (VALUES ${ENTITY_INDEXES.map(([n, c]) => `(N'${n}', N'${c}')`).join(', ')}) i(n, c)
+WHERE OBJECT_ID(QUOTENAME(m.code) + N'.' + QUOTENAME(e.code)) IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM sys.indexes x WHERE x.object_id = OBJECT_ID(QUOTENAME(m.code) + N'.' + QUOTENAME(e.code)) AND x.name = i.n);
+EXEC sp_executesql @s;`;
+
+/** Marks a database that already has grants or a security log as bootstrapped, so the secret never re-grants there. */
+export const BOOTSTRAP_BACKFILL_BATCH = `INSERT INTO mdm.Bootstrap (doneAt)
+SELECT SYSUTCDATETIME()
+WHERE EXISTS (SELECT 1 FROM mdm.RoleAssignment) OR EXISTS (SELECT 1 FROM mdm.SecurityLog)`;
+
 export const MIGRATIONS: Migration[] = [
   {
     version: 1,
@@ -204,6 +225,24 @@ export const MIGRATIONS: Migration[] = [
          DELETE TOP (@batch) FROM mdm.SecurityLog WHERE at < @cutoff;
          SELECT @@ROWCOUNT AS deleted;
        END`,
+    ],
+  },
+  {
+    version: 9,
+    batches: [
+      // Release 1.1: indexes for change-request lookups, per-entity history, paging, search and row scope.
+      `CREATE INDEX IX_MemberHistory_changeRequestId ON mdm.MemberHistory (changeRequestId)`,
+      `CREATE INDEX IX_MemberHistory_entity_changedAt ON mdm.MemberHistory (modelCode, entityCode, changedAt)`,
+      ENTITY_INDEXES_BATCH,
+      // Grants are made by email; the caller's first sign-in binds them to their stable Rayfin user id (sub).
+      `ALTER TABLE mdm.RoleAssignment ADD userId nvarchar(128) NULL`,
+      `CREATE INDEX IX_RoleAssignment_userId ON mdm.RoleAssignment (userId) WHERE userId IS NOT NULL`,
+      // The requester's user id, so ownership (four-eyes, "mine") survives an email change. NULL on pre-1.1 rows.
+      `ALTER TABLE mdm.ChangeRequest ADD requestedById nvarchar(128) NULL`,
+      `CREATE INDEX IX_ChangeRequest_requestedById ON mdm.ChangeRequest (requestedById, requestedAt DESC) WHERE requestedById IS NOT NULL`,
+      // The first administrator is bootstrapped once; a later revoke of every administrator must not re-grant.
+      `CREATE TABLE mdm.Bootstrap (id int IDENTITY(1,1) NOT NULL PRIMARY KEY, doneAt datetime2(3) NOT NULL DEFAULT SYSUTCDATETIME())`,
+      BOOTSTRAP_BACKFILL_BATCH,
     ],
   },
 ];

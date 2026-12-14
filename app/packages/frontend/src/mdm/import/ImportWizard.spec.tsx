@@ -216,4 +216,13 @@ describe('ImportWizard', () => {
     expect(screen.getByRole('button', { name: 'Import 3 rows' })).toBeEnabled();
     expect(await axe(container)).toHaveNoViolations();
   });
+
+  it('shows Not checked for duplicates', async () => {
+    server((r) => (r.code === 'C1' ? { ...createAll(r), duplicatesUnchecked: true } : createAll(r)), okAll());
+    open(customer());
+    await upload('Code,Name\nC1,A\nC2,B\n');
+    next(); next();
+    expect(await screen.findByText('Not checked for duplicates')).toBeVisible();
+    expect(screen.getAllByText('Not checked for duplicates')).toHaveLength(1);
+  });
 });

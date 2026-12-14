@@ -144,6 +144,17 @@ describe('duplicate rule Functions', () => {
     expect(codes(prefiltered.matches)).toEqual(['C1']);
   });
 
+  test('prefilter with several candidates returns only rows matching one of them', async () => {
+    await setRules(['City', [{ field: 'city', method: 'exact' }]]);
+    const r = await admin.functions.previewImport.invoke({ input: { modelCode: m, entityCode: 'Customer', rows: [
+      { code: 'P1', name: 'x', values: { region: 'R1', city: 'berlin' } },
+      { code: 'P2', name: 'x', values: { region: 'R1', city: 'PARIS' } },
+      { code: 'P3', name: 'x', values: { region: 'R1', city: 'Nowhere' } },
+    ] } });
+    if (!r.ok) throw new Error(errorsOf(r).join());
+    expect(r.value.map((x) => ('duplicates' in x ? x.duplicates : null))).toEqual([['C1'], ['C2'], null]);
+  });
+
   test('own code and retired members are not returned', async () => {
     await setRules(['Same name', [{ field: 'name', method: 'exact' }]]);
     expect((await find(admin, 'Acme Trading GmbH', {}, 'c1')).matches).toEqual([]);

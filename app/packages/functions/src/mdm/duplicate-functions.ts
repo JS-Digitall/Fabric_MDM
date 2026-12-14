@@ -49,9 +49,9 @@ function candidateOf(meta: EntityMeta, input: { code?: unknown; name?: unknown; 
 
 /**
  * Members in the caller's read scope, retired and `excludeCode` left out, at most SCAN_CAP. With `prefilter`
- * (every rule has an exact field), only members equal on the exact fields of some rule are read.
+ * (every rule has an exact field), only members equal on the exact fields of some rule for some candidate are read.
  */
-export async function loadPool(c: Ctx, rules: DuplicateRuleDto[], prefilter: Candidate | null, excludeCode?: string): Promise<{ rows: PoolRow[]; truncated: boolean }> {
+export async function loadPool(c: Ctx, rules: DuplicateRuleDto[], prefilter: Candidate[] | null, excludeCode?: string): Promise<{ rows: PoolRow[]; truncated: boolean }> {
   const bag = new ParamBag();
   const where = [`[status] <> 'retired'`];
   const sp = scopePredicate(c.scope, bag);
@@ -59,15 +59,20 @@ export async function loadPool(c: Ctx, rules: DuplicateRuleDto[], prefilter: Can
   if (excludeCode) where.push(`[code] <> ${bag.add(CODE_FIELD, excludeCode)}`);
   if (prefilter) {
     const defs = new Map<string, FieldDef>([['name', NAME_FIELD], ...c.meta.attributes.map((a) => [a.code, toField(a)] as [string, FieldDef])]);
-    const anyRule = rules.map((r) => r.fields.filter((f) => f.method === 'exact').map((f) => {
-      const def = defs.get(f.field)!;
-      const v = f.field === 'name' ? prefilter.name : prefilter.values[f.field];
-      // Text compares trimmed of the same whitespace JS trim() drops most often; the DB collation ignores case like valueKey does.
-      return def.type === 'text'
-        ? `TRIM(${WS} FROM ${ident(f.field)}) = ${bag.add({ ...def, length: null }, String(v).trim())}`
-        : `${ident(f.field)} = ${bag.add(def, v)}`;
-    }).join(' AND '));
-    where.push(`((${anyRule.join(') OR (')}))`);
+    const types = keyTypes(c.meta);
+    const anyRule = prefilter.flatMap((cand) => {
+      const valueOf = (f: DuplicateRuleField) => (f.field === 'name' ? cand.name : cand.values[f.field]);
+      // A rule with a blank field never matches this candidate.
+      return rules.filter((r) => !r.fields.some((f) => valueKey(types[f.field], f.method, valueOf(f)) === null)).map((r) => r.fields.filter((f) => f.method === 'exact').map((f) => {
+        const def = defs.get(f.field)!;
+        const v = valueOf(f);
+        // Text compares trimmed of the same whitespace JS trim() drops most often; the DB collation ignores case like valueKey does.
+        return def.type === 'text'
+          ? `TRIM(${WS} FROM ${ident(f.field)}) = ${bag.add({ ...def, length: null }, String(v).trim())}`
+          : `${ident(f.field)} = ${bag.add(def, v)}`;
+      }).join(' AND '));
+    });
+    where.push(anyRule.length ? `((${anyRule.join(') OR (')}))` : '1 = 0');
   }
   bag.params.top = { type: sql.Int, value: SCAN_CAP + 1 };
   const text = `SELECT TOP (@top) ${selectList(c.meta.fields)} FROM ${table(c.meta)} WHERE ${where.join(' AND ')} ORDER BY [code]`;
@@ -86,7 +91,7 @@ export async function duplicatesOf(c: Ctx, candidate: Candidate): Promise<Duplic
   const rules = visibleRules(c).filter((r) => !r.fields.some(blank));
   if (!rules.length) return { matches: [], truncated: false };
   const prefilter = rules.every((r) => r.fields.some((f) => f.method === 'exact')) ? candidate : null;
-  const pool = await loadPool(c, rules, prefilter, candidate.code);
+  const pool = await loadPool(c, rules, prefilter && [prefilter], candidate.code);
   return { matches: matchDuplicates(rules, types, candidate, pool.rows).slice(0, MAX_MATCHES), truncated: pool.truncated };
 }
 

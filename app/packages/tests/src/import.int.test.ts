@@ -325,3 +325,21 @@ test('a preview writes nothing', async () => {
   expect({ versions: await versions(), requests: await requestCount(), s2: (await member('S2', 'Supplier'))!.version }).toEqual(before);
   expect(await member('NEW2')).toBeNull();
 });
+
+describe('preview duplicate pool', () => {
+  test('preview prefilters the pool when every rule has an exact field', async () => {
+    const db = await sqlAdmin();
+    const rule = await admin.functions.saveDuplicateRule.invoke({ input: { modelCode: m, entityCode: 'Customer', name: 'Same city', fields: [{ field: 'city', method: 'exact' }] } });
+    expect(rule.ok).toBe(true);
+    await db.request().query(`INSERT INTO [${m}].[Customer] (code, name, status, region, city)
+      SELECT 'BULK' + CAST(n AS varchar(10)), 'Bulk', 'active', 'EMEA', 'City' + CAST(n AS varchar(10))
+      FROM (SELECT TOP (600) ROW_NUMBER() OVER (ORDER BY (SELECT 1)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b) t`);
+    const rows = await previewRows(admin, [
+      { code: 'Q1', values: { region: 'EMEA', city: 'city7' } },
+      { code: 'Q2', values: { region: 'EMEA', city: 'City600' } },
+      { code: 'Q3', values: { region: 'EMEA', city: 'Nowhere' } },
+    ]);
+    expect(rows.map((r) => ('duplicates' in r ? r.duplicates : undefined))).toEqual([['BULK7'], ['BULK600'], undefined]);
+    expect(rows.some((r) => 'duplicatesUnchecked' in r)).toBe(false);
+  });
+});

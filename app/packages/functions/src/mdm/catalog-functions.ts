@@ -6,7 +6,7 @@ import type {
 } from '@rayfin-app/shared';
 import { getPool, loadCaller, type CallerRoles, type SqlContext } from '../db.js';
 import { addColumn, createEntityTable, ident, RESERVED_ATTRIBUTE_CODES, RESERVED_SCHEMAS, schemaIdent } from '../query.js';
-import { adminReach, bestAccess, canCreateModels, canManage, callerEmail, fieldPolicy, requireScope, scopeFor, type AttributeRule } from './authz.js';
+import { adminReach, bestAccess, canCreateModels, canManage, callerIdentity, fieldPolicy, requireScope, scopeFor, type AttributeRule } from './authz.js';
 import { openRequestCount } from './member-core.js';
 import { loadAll, loadEntity, loadRules, parseOwners, toField, type EntityMeta } from './catalog.js';
 import { writeLog } from './security-log.js';
@@ -28,7 +28,7 @@ const fe = (field: string | null, code: FieldError['code'], message: string): Fi
 
 async function begin(ctx: SqlContext): Promise<{ db: sql.ConnectionPool; caller: CallerRoles }> {
   const db = await getPool(ctx);
-  return { db, caller: await loadCaller(db, callerEmail(ctx)) };
+  return { db, caller: await loadCaller(db, callerIdentity(ctx)) };
 }
 
 async function inTx<T>(db: sql.ConnectionPool, fn: (tx: sql.Transaction) => Promise<T>): Promise<T> {
