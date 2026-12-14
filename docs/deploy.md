@@ -67,6 +67,17 @@ All commands run from `app/`.
    Set-ScheduledTask -TaskName "Fabric MDM jobs (dev)" -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 10))
    ```
    Then check `npm run ops -- jobs show` after ten minutes: `lastStartedAt` of `outbox` moves with every run. The task runs only while that account is signed in to Windows, uses whatever branch the checkout is on, and stops working when the CLI sign-in needs an interactive login. See [operations.md](operations.md#jobs).
+9. **Notifications** (1.2, optional). Change requests can notify approvers and requesters by email and post to a Teams channel per model. The app sends each message to an Eventstream; a Fabric Activator rule turns it into an email or a Teams post. Without this step nothing is sent.
+   1. In the workspace, create an **Eventstream** `mdm-notify` with a **Custom endpoint** source. On the source's *Event Hub* tab, *SAS Key Authentication*, copy the **connection string–primary key**.
+   2. Set the secrets and deploy again (step 2):
+      ```powershell
+      Get-Clipboard | npx rayfin secret set MDM_NOTIFY_EVENTSTREAM --stdin
+      'https://<app URL>' | npx rayfin secret set MDM_APP_URL --stdin
+      ```
+   3. Add an **Activator** destination to the Eventstream. In Activator, make one rule for people: filter `audience` is `person`; action *Send email*; recipient `to`; subject `subject`; body with `link`. For each model with a Teams channel, one rule: filter `audience` is `channel` and `modelCode` is the model; action *Teams message* to that channel, with `subject` and `link`.
+   4. A model administrator switches notifications on for the model on the Security screen (whole model). Models are off until then.
+
+   Each message carries `{ id, audience, to, kind, requestId, modelCode, modelName, entityCode, entityName, memberCode, actor, subject, link, occurredAt }`: names and keys, never attribute values or comment text. Activator limits apply (about 30 messages per rule and recipient per hour, recipients inside the tenant only), which is why bulk actions send one summary per person. Activator delivery has not been tested on a tenant with mail and Teams; check it with one request before you rely on it.
 
 To update an environment later, repeat step 2. Migrations run on the next call. Migration v9 builds indexes on every existing entity table at the first cold start after the upgrade, which can take a while on large tables.
 

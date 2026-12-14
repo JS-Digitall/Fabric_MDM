@@ -6,7 +6,7 @@ import { NotificationsToggle } from './NotificationsToggle';
 
 vi.mock('@/lib/mdm', () => ({ mdm: vi.fn() }));
 const mdmMock = vi.mocked(mdm);
-const setting = (enabled: boolean) => ({ ok: true, value: { modelCode: 'crm', enabled, changedBy: null, changedAt: null } });
+const setting = (enabled: boolean) => ({ ok: true as const, value: { modelCode: 'crm', enabled, changedBy: null, changedAt: null } });
 
 describe('NotificationsToggle', () => {
   beforeEach(() => mdmMock.mockReset());

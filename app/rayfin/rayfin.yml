@@ -45,3 +45,7 @@ secrets:
     description: Fabric SQL database name (from npm run fabric:setup)
   - name: MDM_BOOTSTRAP_ADMIN
     description: UPN made MDM admin on first start
+  - name: MDM_NOTIFY_EVENTSTREAM
+    description: Optional. Connection string of the Eventstream custom endpoint for notifications (Event Hubs, SAS key)
+  - name: MDM_APP_URL
+    description: Optional. The app's URL, used for links in notifications

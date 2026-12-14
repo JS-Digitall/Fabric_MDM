@@ -171,6 +171,8 @@ Enabling, disabling and retrying are logged in the security log as `jobs`; reten
 - `MDM_FABRIC_API_URL` and `MDM_FABRIC_PUBLISHABLE_KEY`: the app's API URL and publishable key, from `rayfin/.deployments.json`;
 - `MDM_ENTRA_TOKEN`: a delegated Entra access token of that account for the scope `https://analysis.windows.net/powerbi/api/Item.Execute.All`.
 
+**Notifications (E7).** The `notify` handler sends change-request events of models with notifications on to the Eventstream in `MDM_NOTIFY_EVENTSTREAM` ([deploy.md](deploy.md) step 9). Approvers who can decide a request hear when it is submitted or revised (global administrators only when nobody else can decide it); the requester hears of the decision; a comment goes to the other side; nobody hears of their own action or of a withdrawal. A grid save, an import or a bulk decision sends one summary per person and one channel post. When the Eventstream refuses or does not answer within 10 seconds, the delivery is retried like any other, so a message may arrive twice but is not lost. Without the secret, events are marked done and nothing is sent.
+
 **When a run fails** the call is rejected with `Jobs failed: <names>`, so the scheduler marks the run failed. `jobs show` prints the error; the log line `[mdm] job <name> failed …` is in the error query above.
 
 ## Data visibility

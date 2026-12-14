@@ -146,6 +146,12 @@ describe.skipIf(!fabricEnabled)('Fabric dev deployment', () => {
 
   // Phase 6: the ops commands work against the deployment and change nothing when dry.
   // Outbox only: a forced retention run would really delete what the environment's policies expire.
+  test('a model administrator switches notifications on and off', async () => {
+    expect(ok(await c.functions.setNotifications.invoke({ input: { modelCode: m, enabled: true } })).enabled).toBe(true);
+    expect(ok(await c.functions.getNotifications.invoke({ input: { modelCode: m } })).changedBy).toBe(me);
+    ok(await c.functions.setNotifications.invoke({ input: { modelCode: m, enabled: false } }));
+  });
+
   test('runJobs dispatches the outbox', async () => {
     const out = await c.functions.runJobs.invoke({ input: { jobs: ['outbox'], force: true } });
     expect(out.map((j) => [j.name, j.outcome === 'failed'])).toEqual([['outbox', false]]);
