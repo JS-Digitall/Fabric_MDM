@@ -13,4 +13,17 @@ describe('ValueInput', () => {
     fireEvent.change(screen.getByRole('textbox'), { target: { value: v } });
     expect(onChange).toHaveBeenCalledWith(v);
   });
+
+  it('a reference with more than one page of choices becomes a searchable text box', () => {
+    const region = { ...revenue, code: 'region', dataType: 'reference' as const, reference: { modelCode: 'crm', entityCode: 'Region' } };
+    const onChange = vi.fn();
+    const onSearch = vi.fn();
+    render(<ValueInput id="g" attr={region} value="EMEA" onChange={onChange} more onSearch={onSearch} options={[{ code: 'EMEA', name: 'Europe' }]} />);
+    const box = screen.getByRole('combobox');
+    expect(box).toHaveValue('EMEA');
+    fireEvent.change(box, { target: { value: 'AP' } });
+    expect(onChange).toHaveBeenCalledWith('AP');
+    expect(onSearch).toHaveBeenCalledWith('AP');
+    expect(document.querySelector('datalist option')?.getAttribute('value')).toBe('EMEA');
+  });
 });

@@ -8,6 +8,7 @@
 - **Notifications:** change requests notify approvers and requesters by email and post to a Teams channel per model, through an Eventstream and Fabric Activator. Model administrators switch it on per model; bulk actions send one summary. Messages carry names and links, never values.
 - **Alerts:** `npm run ops -- alerts check`, run by the jobs' scheduled task, emails global administrators about calls that failed with an internal error, publication included. Each failure is reported once.
 - **Attachments:** files on change requests (up to 2 MB, 5 per request), visible to whoever sees the request; the uploader removes them while the request is open. New retention category `attachments`.
+- **Scale:** search matches the start of code or name, using the indexes; a leading `*` still matches anywhere. A reference with more than 500 choices becomes a text box that searches as you type.
 - **Whitepaper:** [docs/whitepaper/fabric-mdm.pdf](docs/whitepaper/fabric-mdm.pdf), built from Typst with `typst compile --root . docs/whitepaper/fabric-mdm.typ docs/whitepaper/fabric-mdm.pdf`.
 
 ## 1.1.0 (unreleased)

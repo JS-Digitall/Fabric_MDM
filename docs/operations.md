@@ -68,7 +68,7 @@ This does not include history, change requests, roles or the security log.
 
 ## Load test
 
-`app/packages/tests/src/fabric/load.fabric.test.ts` measures `queryMembers` at scale against a deployed app: 20 runs each of the first page, a search for `4711`, a status filter and (optionally) a scoped caller's first page, plus `previewImport` of 500 rows against the seeded entity (printed only). It asserts p95 ≤ 2,000 ms for the queries and prints a table with p50, p95, member count and capacity.
+`app/packages/tests/src/fabric/load.fabric.test.ts` measures `queryMembers` at scale against a deployed app: 20 runs each of the first page, a prefix search and a match-anywhere search (`*4711`), a status filter and (optionally) a scoped caller's first page, plus `previewImport` of 500 rows against the seeded entity (printed only). It asserts p95 ≤ 2,000 ms for the queries and prints a table with p50, p95, member count and capacity.
 
 ```powershell
 $env:MDM_LOAD_MEMBERS = '100000'   # without it the test is skipped

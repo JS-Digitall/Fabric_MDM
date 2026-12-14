@@ -59,7 +59,8 @@ describe.skipIf(!fabricEnabled || N <= 0)('Fabric load test', () => {
   test('latency of queryMembers and previewImport', async () => {
     try {
       await measure('first page', () => c.functions.queryMembers.invoke({ input: q() }));
-      await measure('search "4711"', () => c.functions.queryMembers.invoke({ input: q({ search: '4711' }) }));
+      await measure('search "M00047" (prefix)', () => c.functions.queryMembers.invoke({ input: q({ search: 'M00047' }) }));
+      await measure('search "*4711" (anywhere)', () => c.functions.queryMembers.invoke({ input: q({ search: '*4711' }) }));
       await measure('status filter', () => c.functions.queryMembers.invoke({ input: q({ filters: [{ field: 'status', op: 'eq', value: 'draft' }] }) }));
 
       // A scoped caller needs its own identity: a second Entra token for an account the test may grant a scope to.

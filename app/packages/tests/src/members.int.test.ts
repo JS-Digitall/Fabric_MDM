@@ -134,6 +134,18 @@ describe('member functions', () => {
     expect(page.nextCursor).toBeNull();
   });
 
+  test('search matches the start of code or name; a leading * matches anywhere', async () => {
+    const tok = uniqueCode('pfx');
+    await create(steward, `${tok}-A`, { region: 'EMEA' }, 'Plain name');
+    await create(steward, 'PX2', { region: 'EMEA' }, `${tok} Holding`);
+    await create(steward, 'PX3', { region: 'EMEA' }, `Müller ${tok}`);
+    const codes = async (search: string) => (await steward.functions.queryMembers.invoke({ input: {
+      modelCode: m, entityCode: 'Customer', search, filters: [], orderBy: [{ field: 'code', dir: 'asc' }], pageSize: 50 } })).rows.map((r) => r.code);
+    expect((await codes(tok)).sort()).toEqual([`${tok}-A`, 'PX2'].sort());
+    expect((await codes(`*${tok}`)).sort()).toEqual([`${tok}-A`, 'PX2', 'PX3'].sort());
+    expect(await codes('*')).toContain('PX3');
+  });
+
   test('reader can query but not write', async () => {
     const page = await reader.functions.queryMembers.invoke({ input: { modelCode: m, entityCode: 'Customer', filters: [], orderBy: [], pageSize: 500 } });
     expect(page.rows.map((r) => r.values.region)).toEqual(expect.arrayContaining(['EMEA', 'APAC']));

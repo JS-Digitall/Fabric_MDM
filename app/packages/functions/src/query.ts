@@ -166,7 +166,10 @@ export function buildSelect(
   if (sp) where.push(sp);
 
   if (req.search) {
-    const pattern = `%${likeEscape(req.search)}%`;
+    // A prefix uses the code and name indexes; a leading * asks for a match anywhere, which scans (E2b).
+    const anywhere = req.search.startsWith('*');
+    const term = anywhere ? req.search.slice(1) : req.search;
+    const pattern = `${anywhere ? '%' : ''}${likeEscape(term)}%`;
     const text = SYSTEM_FIELDS[1];
     where.push(`([code] LIKE ${bag.add(text, pattern)} ESCAPE '\\' OR [name] LIKE ${bag.add(text, pattern)} ESCAPE '\\')`);
   }

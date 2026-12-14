@@ -144,7 +144,7 @@ Read the catalog at the start of each run, not once at build time, because admin
 - Pass the previous `nextCursor` as `after`. It is `null` on the last page.
 - Paging is keyset based: the cursor holds the last row's sort values plus `id`. With the default order (`id`) or a sort on a field that does not change during the run, it never skips or repeats a member while other people edit. When you sort on a field that can change (`name`, `modifiedAt`, an attribute), a member edited mid-run can come back on a later page or, if it moves before the cursor, be missed until the next run. Make your downstream upsert idempotent.
 - Filter operators: `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `contains`, `startsWith`, `in` (at most 500 values) and `isNull` (`value: false` means "is not null").
-- `search` matches `code` or `name`.
+- `search` matches the start of `code` or `name`, which uses their indexes. Start it with `*` to match anywhere (`*GmbH`); that reads the whole entity, so it is slower on large ones.
 - Besides attributes, you can filter and sort on the system fields `code`, `name`, `status`, `version`, `modifiedBy` and `modifiedAt`.
 
 **A `MemberRow`** has these fields:

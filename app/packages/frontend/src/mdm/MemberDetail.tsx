@@ -53,6 +53,8 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
   const [form, setForm] = useState<Form>(blank);
   const [reloads, setReloads] = useState(0);
   const [options, setOptions] = useState<Record<string, RefOption[]>>({});
+  const [more, setMore] = useState<Record<string, boolean>>({}); // more than one page of choices: search instead of a list
+  const searchSeq = useRef(0);
   const { busy, run, errors, clear, fieldError, otherErrors } = useAction();
   const formRef = useRef<HTMLFormElement>(null);
   const heldSave = useRef<HTMLButtonElement>(null);
@@ -138,7 +140,11 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
     for (const a of refAttrs) {
       mdm('queryMembers', {
         ...a.reference!, filters: [{ field: 'status', op: 'ne', value: 'retired' }], orderBy: [{ field: 'code', dir: 'asc' }], pageSize: 500,
-      }).then((p) => { if (live) setOptions((o) => ({ ...o, [a.code]: p.rows.map((r) => ({ code: r.code, name: r.name })) })); }, () => {});
+      }).then((p) => {
+        if (!live) return;
+        setOptions((o) => ({ ...o, [a.code]: p.rows.map((r) => ({ code: r.code, name: r.name })) }));
+        setMore((m) => ({ ...m, [a.code]: p.nextCursor !== null }));
+      }, () => {});
     }
     return () => { live = false; };
     // refKey captures refAttrs' identity
@@ -330,7 +336,13 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
             const capacity = a.dataType === 'text' && a.length ? { used: typeof v === 'string' ? v.length : 0, max: a.length } : undefined;
             return (
               <Field key={a.code} label={a.name} error={fieldError(a.code)} inline={a.dataType === 'bool'} required={a.mandatory} capacity={fixed ? undefined : capacity}>
-                {(p) => <ValueInput {...p} attr={a} readOnly={fixed} options={options[a.code]} value={v ?? null}
+                {(p) => <ValueInput {...p} attr={a} readOnly={fixed} options={options[a.code]} value={v ?? null} more={more[a.code]}
+                  onSearch={(q) => {
+                    const seq = ++searchSeq.current;
+                    mdm('queryMembers', {
+                      ...a.reference!, search: q, filters: [{ field: 'status', op: 'ne', value: 'retired' }], orderBy: [{ field: 'code', dir: 'asc' }], pageSize: 20,
+                    }).then((r) => { if (seq === searchSeq.current) setOptions((o) => ({ ...o, [a.code]: r.rows.map((x) => ({ code: x.code, name: x.name })) })); }, () => {});
+                  }}
                   onChange={(nv) => setForm((f) => ({ ...f, values: { ...f.values, [a.code]: nv } }))} />}
               </Field>
             );
