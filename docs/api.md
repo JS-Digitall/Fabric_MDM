@@ -296,9 +296,20 @@ Global administrators only. See [operations.md](operations.md#retention-b-18).
 
 | Function | What |
 |---|---|
-| `getRetention` | The retention policies, one per category that has one (`history`, `changeRequests`, `securityLog`) |
+| `getRetention` | The retention policies, one per category that has one (`history`, `changeRequests`, `securityLog`, `releases`, `outbox`). `outbox` keeps 30 days unless changed |
 | `setRetention` | Set `keepDays` (30 to 36500) for a category, or `null` to keep it forever. Logged in the security log |
-| `applyRetention` | Delete what the policies allow. `dryRun` (default `true`) only counts. Never deletes a member's latest version, a pending change request, or a request a kept version refers to. Returns per-category counts and `complete: false` when it ran out of time; run it again to continue |
+| `applyRetention` | Delete what the policies allow. `dryRun` (default `true`) only counts. Never deletes a member's latest version, a pending change request, a request a kept version refers to, an entity's latest release, or an outbox event that is not done. Returns per-category counts and `complete: false` when it ran out of time; run it again to continue |
+
+### Jobs
+
+Global administrators only. See [operations.md](operations.md#jobs).
+
+| Function | What |
+|---|---|
+| `runJobs` | Run the jobs that are due (`outbox` on every run, `retention` once a day). `jobs` names which to consider; `force: true` ignores due times. Returns one outcome per job run: `ok`, `partial` (out of time; the next run continues), `failed` or `skipped` (another run holds it). Rejects with `Jobs failed: …` when a job failed, after recording it |
+| `listJobs` | Each job's state (enabled, running, due at, last outcome and result, last run by) and outbox counts by state |
+| `setJobEnabled` | Enable or disable a job. Logged in the security log as `jobs` |
+| `retryOutbox` | Give either `id` (one event) or `dead: true` (all): moves dead deliveries back to pending. Logged as `jobs` |
 
 ## 8. Limits
 

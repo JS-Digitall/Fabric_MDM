@@ -1,9 +1,11 @@
-// E5 job runner: the outbox dispatcher. Each handler's delivery of an event is tracked on its own,
+// E5 job runner and outbox dispatcher. Each handler's delivery of an event is tracked on its own,
 // so one failing handler never resends another's message. Delivery is at least once: handlers tolerate a repeat.
 import sql from 'mssql';
-import type { OutboxKind } from '@rayfin-app/shared';
-import type { Channel } from './member-core.js';
+import type { JobName, JobOutcome, JobOutcomeKind, OutboxKind } from '@rayfin-app/shared';
+import { inTx, ok, type Channel } from './member-core.js';
 import type { OutboxEvent } from './outbox.js';
+import { BUDGET_MS, runRetention } from './retention.js';
+import { writeLog } from './security-log.js';
 
 export interface OutboxRow extends OutboxEvent { id: number; at: Date }
 export interface OutboxHandler { name: string; handle(event: OutboxRow): Promise<void> }
@@ -102,4 +104,62 @@ export async function retryDead(db: sql.ConnectionPool, target: { id: number } |
     COMMIT;
     SELECT @n AS n;`);
   return r.recordset[0].n;
+}
+
+export const JOBS: JobName[] = ['outbox', 'retention'];
+/** The outbox may use this much of a run, so retention still gets its turn behind a large backlog. */
+const OUTBOX_MS = 100_000;
+
+/** Due when never started or lastStartedAt + everyMinutes <= now. */
+export function isDue(job: { everyMinutes: number; lastStartedAt: Date | null }, now: Date): boolean {
+  return job.lastStartedAt === null || job.lastStartedAt.getTime() + job.everyMinutes * 60_000 <= now.getTime();
+}
+
+interface JobRow { name: JobName; everyMinutes: number; enabled: boolean; lastStartedAt: Date | null }
+
+async function work(db: sql.ConnectionPool, name: JobName, by: string, started: number): Promise<{ outcome: JobOutcomeKind; result: unknown }> {
+  if (name === 'outbox') {
+    const r = await dispatchOutbox(db, handlers, Math.min(started + OUTBOX_MS, started + BUDGET_MS));
+    return { outcome: r.complete ? 'ok' : 'partial', result: r };
+  }
+  const run = await runRetention(db, false, started + BUDGET_MS);
+  await inTx(db, async (tx) => {
+    await writeLog(tx, { byEmail: by, action: 'retention', modelCode: null, entityCode: null, before: null, after: run });
+    return ok(null);
+  });
+  return { outcome: run.complete ? 'ok' : 'partial', result: run };
+}
+
+/** Runs the named (or all enabled, due) jobs in order outbox, retention; never throws for a job failure. */
+export async function runJobs(
+  db: sql.ConnectionPool, opts: { jobs?: JobName[]; force?: boolean; by: string; started: number },
+): Promise<JobOutcome[]> {
+  const rows = (await db.request().query<JobRow>('SELECT name, everyMinutes, enabled, lastStartedAt FROM mdm.Job')).recordset;
+  const now = new Date();
+  const out: JobOutcome[] = [];
+  for (const name of JOBS) {
+    const job = rows.find((j) => j.name === name);
+    if (!job) continue;
+    if (opts.jobs ? !opts.jobs.includes(name) : !job.enabled) continue;
+    if (!opts.force && !isDue(job, now)) continue;
+    const lease = await db.request().input('n', sql.NVarChar(30), name).input('by', sql.NVarChar(254), opts.by)
+      .query(`UPDATE mdm.Job SET leaseUntil = DATEADD(minute, 5, SYSUTCDATETIME()), lastStartedAt = SYSUTCDATETIME(), lastRunBy = @by
+        WHERE name = @n AND (leaseUntil IS NULL OR leaseUntil < SYSUTCDATETIME())`);
+    if (!lease.rowsAffected[0]) {
+      out.push({ name, outcome: 'skipped', result: null });
+      continue;
+    }
+    let done: { outcome: JobOutcomeKind; result: unknown };
+    try {
+      done = await work(db, name, opts.by, opts.started);
+    } catch (e) {
+      done = { outcome: 'failed', result: { error: e instanceof Error ? e.message : String(e) } };
+    }
+    await db.request().input('n', sql.NVarChar(30), name).input('o', sql.NVarChar(10), done.outcome)
+      .input('r', sql.NVarChar(sql.MAX), JSON.stringify(done.result))
+      .query('UPDATE mdm.Job SET lastFinishedAt = SYSUTCDATETIME(), lastOutcome = @o, lastResult = @r, leaseUntil = NULL WHERE name = @n');
+    console.log(`[mdm] job ${name} ${done.outcome} ${JSON.stringify(done.result)}`);
+    out.push({ name, ...done });
+  }
+  return out;
 }

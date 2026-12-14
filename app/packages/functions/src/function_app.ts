@@ -8,3 +8,4 @@ import './mdm/import-functions.js';
 import './mdm/duplicate-functions.js';
 import './mdm/publication-functions.js';
 import './mdm/retention-functions.js';
+import './mdm/jobs-functions.js';
