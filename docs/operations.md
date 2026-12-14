@@ -48,6 +48,16 @@ A restore always creates a **new** database next to the old one; nothing is over
 4. Verify: `npm run test:fabric` on a non-prod environment, or on prod sign in, open a few members and their history, and check `npm run ops -- retention show`.
 5. Once you are sure, delete the old database.
 
+### Restore rehearsal
+
+Rehearse on a production-like test environment before prod goes live, and again after a change to the restore steps. Use the runbook above and time each step with a stopwatch: the restore itself (step 1), repointing and `rayfin up` (step 2), the shortcut (step 3), the check (step 4). RTO is the total; RPO is the gap between the last change you made before picking the point in time and the newest change you find in the restored database.
+
+Results (nothing rehearsed yet; release 1.1 is not yet run on a production-like environment):
+
+| Date | Capacity | Database size | RPO | RTO | Steps that surprised |
+|---|---|---|---|---|---|
+| not yet run | | | | | |
+
 ### Export-based backup
 
 For a copy outside Fabric, or to rebuild an environment from scratch:
@@ -55,6 +65,26 @@ For a copy outside Fabric, or to rebuild an environment from scratch:
 - the members of each entity: **Export** in the member grid (CSV or Excel).
 
 This does not include history, change requests, roles or the security log.
+
+## Load test
+
+`app/packages/tests/src/fabric/load.fabric.test.ts` measures `queryMembers` at scale against a deployed app: 20 runs each of the first page, a search for `4711`, a status filter and (optionally) a scoped caller's first page, plus `previewImport` of 500 rows against the seeded entity (printed only). It asserts p95 ≤ 2,000 ms for the queries and prints a table with p50, p95, member count and capacity.
+
+```powershell
+$env:MDM_LOAD_MEMBERS = '100000'   # without it the test is skipped
+$env:MDM_CAPACITY = 'F64'          # printed as given; record the real capacity SKU
+npm run test:fabric -- load
+```
+
+- Run it on a production-like test environment only, never on prod. It creates the model `load_<yyyymmdd>` and **leaves it behind**, like the verify suite does; delete it in the app when you are done. Seeding 100,000 members takes a while (500 rows per call).
+- The scoped-caller row needs a second identity: set `MDM_SCOPED_EMAIL` and `MDM_SCOPED_ENTRA_TOKEN` for an account that is not an administrator. The test grants it read-only on region `R1` and signs in as it. Without both, that row is left out.
+- If a p95 is over 2,000 ms, record the numbers below and stop; tuning is a separate task.
+
+Results (not yet run; the 1.1 exit still needs a run on a production-like environment):
+
+| Date | Capacity | Members | First page p50 / p95 | Search p50 / p95 | Status filter p50 / p95 | Scoped first page p50 / p95 | previewImport 500 rows p50 / p95 |
+|---|---|---|---|---|---|---|---|
+| not yet run | | | | | | | |
 
 ## Observability (B-28)
 

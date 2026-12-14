@@ -186,6 +186,7 @@ The full design is in [the master design](docs/superpowers/specs/2026-12-06-fabr
 ## Known limits
 
 - So far run on a Fabric dev workspace, not yet in production. Rayfin and Fabric Apps are in preview.
+- The member grid loads at most 5,000 rows; it shows the total and asks you to refine the search beyond that.
 - Published releases keep attributes that field rules hide from some roles; only sensitive attributes are left out. See [Data visibility](docs/operations.md#data-visibility).
 - Retention runs when someone starts it (`npm run ops -- retention run --apply`); schedule it yourself.
 - No admin screens for retention and configuration promotion; the ops CLI covers them.

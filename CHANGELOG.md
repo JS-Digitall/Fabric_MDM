@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.1.0 (unreleased)
+
+Production readiness. The 100,000-member load test and the restore rehearsal are written up in [docs/operations.md](docs/operations.md) but not yet run on a production-like environment, so the app is still not declared production-ready.
+
+- **CI and SDK:** GitHub Actions workflow for the checks that need no database; the Rayfin SDK is pinned to 2.1.0.
+- **Indexes:** migration v9 indexes entity tables (modified time, name, scope 1 to 3) and history.
+- **Stable identity:** role assignments are bound to the person's Rayfin user id on first sign-in, so roles follow them across email changes. Change requests store the requester's user id, so the four-eyes check survives an email change.
+- **Bootstrap:** the first administrator is granted only once, on a fresh database.
+- **Grid:** shows the member total and loads at most 5,000 rows.
+- **Import:** the preview prefilters duplicates for rules with an exact field and marks rows that were not compared as "Not checked for duplicates".
+- **Errors:** internal errors show a support reference.
+- **Load test and restore rehearsal:** a Fabric load test at 100,000 members and a restore runbook with a results table.
+
 ## 1.0.0 (2026-12-09)
 
 First complete release. Built in seven phases, each with a design spec in [docs/superpowers/specs](docs/superpowers/specs/) and a plan in [docs/superpowers/plans](docs/superpowers/plans/).
