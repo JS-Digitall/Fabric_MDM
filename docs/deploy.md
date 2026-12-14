@@ -60,6 +60,25 @@ All commands run from `app/`.
    It edits the Lakehouse definition, not the shortcuts API, because the Rayfin CLI sign-in has no OneLake scopes. Run it after the first deploy, so that migration 7 has created the `pub` schema.
 7. **Verify** with the Fabric suite (see below). After the first 1.1 deploy, also check the identity binding: sign in to the UI, run `npm run test:fabric` as the same account, then confirm the bootstrap role assignment has exactly one bound `userId` (the browser and the token exchange give the same Rayfin `sub`). If it has two, or none, stop and report.
 
+8. **Schedule the jobs** (1.2). Fabric's own schedules and pipelines cannot call the app's Functions, so a scheduled task on a machine runs them, as an account that is a global administrator in MDM and has a cached Rayfin CLI sign-in (`npx rayfin login`). On Windows:
+   ```powershell
+   schtasks /Create /TN "Fabric MDM jobs (dev)" /SC MINUTE /MO 5 /TR 'cmd /c "cd /d <checkout>\app && (npm run ops -- jobs run & npm run ops -- alerts check) >> <checkout>\jobs-task.log 2>&1"'
+   # schtasks skips runs on battery; allow them, and stop a run that hangs
+   Set-ScheduledTask -TaskName "Fabric MDM jobs (dev)" -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 10))
+   ```
+   Then check `npm run ops -- jobs show` after ten minutes: `lastStartedAt` of `outbox` moves with every run. The task runs only while that account is signed in to Windows, uses whatever branch the checkout is on, and stops working when the CLI sign-in needs an interactive login. See [operations.md](operations.md#jobs).
+9. **Notifications** (1.2, optional). Change requests can notify approvers and requesters by email and post to a Teams channel per model. The app sends each message to an Eventstream; a Fabric Activator rule turns it into an email or a Teams post. Without this step nothing is sent.
+   1. In the workspace, create an **Eventstream** `mdm-notify` with a **Custom endpoint** source. On the source's *Event Hub* tab, *SAS Key Authentication*, copy the **connection string–primary key**.
+   2. Set the secrets and deploy again (step 2):
+      ```powershell
+      Get-Clipboard | npx rayfin secret set MDM_NOTIFY_EVENTSTREAM --stdin
+      'https://<app URL>' | npx rayfin secret set MDM_APP_URL --stdin
+      ```
+   3. Add an **Activator** destination to the Eventstream. In Activator, make one rule for people: filter `audience` is `person`; action *Send email*; recipient `to`; subject `subject`; body with `link`. For each model with a Teams channel, one rule: filter `audience` is `channel` and `modelCode` is the model; action *Teams message* to that channel, with `subject` and `link`.
+   4. A model administrator switches notifications on for the model on the Security screen (whole model). Models are off until then.
+
+   Each message carries `{ id, audience, to, kind, requestId, modelCode, modelName, entityCode, entityName, memberCode, actor, subject, link, occurredAt }`: names and keys, never attribute values or comment text. Activator limits apply (about 30 messages per rule and recipient per hour, recipients inside the tenant only), which is why bulk actions send one summary per person. Activator delivery has not been tested on a tenant with mail and Teams; check it with one request before you rely on it.
+
 To update an environment later, repeat step 2. Migrations run on the next call. Migration v9 builds indexes on every existing entity table at the first cold start after the upgrade, which can take a while on large tables.
 
 ## Verify a deployment

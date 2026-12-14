@@ -12,6 +12,7 @@ import { loadAll, loadEntity, loadRules, parseOwners, toField, type EntityMeta }
 import { writeLog } from './security-log.js';
 import { coerce } from './validate.js';
 import { refuse } from './refuse.js';
+import { fe } from './errors.js';
 
 type In<K extends keyof MdmFunctionsSchema> = MdmFunctionsSchema[K]['input']['input'];
 
@@ -24,7 +25,6 @@ const MAX_OWNERS = 20;
 
 const ok = <T>(value: T): Result<T> => ({ ok: true, value });
 const fail = <T>(errors: FieldError[]): Result<T> => ({ ok: false, errors });
-const fe = (field: string | null, code: FieldError['code'], message: string): FieldError => ({ field, code, message });
 
 async function begin(ctx: SqlContext): Promise<{ db: sql.ConnectionPool; caller: CallerRoles }> {
   const db = await getPool(ctx);
@@ -46,7 +46,7 @@ async function inTx<T>(db: sql.ConnectionPool, fn: (tx: sql.Transaction) => Prom
 
 function codeError(code: unknown, reserved: (c: string) => boolean): FieldError | null {
   if (typeof code !== 'string' || !IDENT.test(code)) return fe('code', 'invalid', 'Use a letter, then letters, digits or _ (max 64)');
-  if (reserved(code)) return fe('code', 'invalid', `"${code}" is reserved`);
+  if (reserved(code)) return fe('code', 'invalid', '"{code}" is reserved', { code });
   return null;
 }
 
@@ -111,7 +111,7 @@ udf.func('createModel', async (input: In<'createModel'>, ctx: SqlContext): Promi
   const errors = [codeError(input.code, (c) => RESERVED_SCHEMAS.has(c.toLowerCase())), nameError(input.name)].filter((e): e is FieldError => !!e);
   if (errors.length) return fail(errors);
   const dup = await db.request().input('c', sql.NVarChar(64), input.code).query('SELECT 1 AS x FROM mdm.Model WHERE code = @c');
-  if (dup.recordset.length) return fail([fe('code', 'duplicate', `Model ${input.code} already exists`)]);
+  if (dup.recordset.length) return fail([fe('code', 'duplicate', 'Model {code} already exists', { code: input.code })]);
   await db.request().input('c', sql.NVarChar(64), input.code).input('n', sql.NVarChar(200), input.name.trim())
     .input('d', sql.NVarChar(2000), input.description ?? null).input('by', sql.NVarChar(254), caller.email)
     .query('INSERT INTO mdm.Model (code, name, description, createdBy) VALUES (@c, @n, @d, @by)');
@@ -125,9 +125,9 @@ udf.func('createEntity', async (input: In<'createEntity'>, ctx: SqlContext): Pro
   if (input.scopeAttrs?.some((s) => s !== null)) errors.push(fe('scopeAttrs', 'invalid', 'Add the reference attributes first, then set scope dimensions'));
   if (errors.length) return fail(errors);
   const model = await db.request().input('m', sql.NVarChar(64), input.modelCode).query<{ id: string; code: string }>('SELECT id, code FROM mdm.Model WHERE code = @m');
-  if (!model.recordset[0]) return fail([fe('modelCode', 'invalid', `Model ${input.modelCode} does not exist`)]);
+  if (!model.recordset[0]) return fail([fe('modelCode', 'invalid', 'Model {modelCode} does not exist', { modelCode: input.modelCode })]);
   const { id: modelId, code: modelCode } = model.recordset[0];
-  if (await loadEntity(db, modelCode, input.code)) return fail([fe('code', 'duplicate', `Entity ${input.code} already exists`)]);
+  if (await loadEntity(db, modelCode, input.code)) return fail([fe('code', 'duplicate', 'Entity {code} already exists', { code: input.code })]);
   await inTx(db, async (tx) => {
     await tx.request().input('mid', sql.UniqueIdentifier, modelId).input('c', sql.NVarChar(64), input.code)
       .input('n', sql.NVarChar(200), input.name.trim()).input('d', sql.NVarChar(2000), input.description ?? null)
@@ -142,7 +142,7 @@ function attributeErrors(a: In<'addAttribute'>['attribute'], meta: EntityMeta): 
   const errors: FieldError[] = [];
   const ce = codeError(a.code, (c) => RESERVED_ATTRIBUTE_CODES.has(c.toLowerCase()));
   if (ce) errors.push(ce);
-  else if (meta.attributes.some((x) => x.code.toLowerCase() === a.code.toLowerCase())) errors.push(fe('code', 'duplicate', `Attribute ${a.code} already exists`));
+  else if (meta.attributes.some((x) => x.code.toLowerCase() === a.code.toLowerCase())) errors.push(fe('code', 'duplicate', 'Attribute {code} already exists', { code: a.code }));
   const ne = nameError(a.name);
   if (ne) errors.push(ne);
   if (!DATA_TYPES.has(a.dataType)) errors.push(fe('dataType', 'invalid', 'Unknown data type'));
@@ -153,7 +153,7 @@ function attributeErrors(a: In<'addAttribute'>['attribute'], meta: EntityMeta): 
   if (a.dataType === 'decimal') {
     const p = a.precision ?? 18, s = a.scale ?? 2;
     if (!int(p, 1, 38)) errors.push(fe('precision', 'range', 'Precision must be 1–38'));
-    else if (!int(s, 0, p)) errors.push(fe('scale', 'range', `Scale must be 0–${p}`));
+    else if (!int(s, 0, p)) errors.push(fe('scale', 'range', 'Scale must be 0–{p}', { p }));
   }
   if (a.displayWidth !== null && a.displayWidth !== undefined && !int(a.displayWidth, 1, 2000)) errors.push(fe('displayWidth', 'range', 'Width must be 1–2000'));
   return errors;
@@ -163,7 +163,7 @@ udf.func('addAttribute', async (input: In<'addAttribute'>, ctx: SqlContext): Pro
   const { db, caller } = await begin(ctx);
   const meta = await loadEntity(db, String(input.modelCode), String(input.entityCode));
   requireScope(caller, String(input.modelCode), String(input.entityCode), 'admin', meta?.scopeAttrs ?? NO_SCOPE);
-  if (!meta) return fail([fe('entityCode', 'invalid', `Entity ${input.modelCode}.${input.entityCode} does not exist`)]);
+  if (!meta) return fail([fe('entityCode', 'invalid', 'Entity {modelCode}.{entityCode} does not exist', { modelCode: input.modelCode, entityCode: input.entityCode })]);
   const a = input.attribute;
   const errors = attributeErrors(a, meta);
   if (errors.length) return fail(errors);
@@ -195,7 +195,7 @@ udf.func('addAttribute', async (input: In<'addAttribute'>, ctx: SqlContext): Pro
     if (target) {
       const exists = await db.request().input('c', sql.NVarChar(100), backfill)
         .query(`SELECT 1 AS x FROM ${schemaIdent(target.modelCode)}.${ident(target.code)} WHERE code = @c AND status <> 'retired'`);
-      if (!exists.recordset.length) return fail([fe('defaultValue', 'reference', `No active ${target.code} with code ${String(backfill)}`)]);
+      if (!exists.recordset.length) return fail([fe('defaultValue', 'reference', 'No active {code} with code {p}', { code: target.code, p: String(backfill) })]);
     }
   }
   const table = `${schemaIdent(meta.modelCode)}.${ident(meta.code)}`;
@@ -266,7 +266,7 @@ udf.func('setScopeAttrs', async (input: In<'setScopeAttrs'>, ctx: SqlContext): P
   if (resolved.some((a) => a?.isSensitive)) return fail([fe('scopeAttrs', 'invalid', 'A sensitive attribute cannot be a scope dimension')]);
   const codes = resolved.map((a) => a?.code ?? null) as ScopeAttrs;
   const open = await openRequestCount(db, meta.modelCode, meta.code);
-  if (open > 0) return fail([fe('scopeAttrs', 'invalid', `${open} change requests are still open`)]);
+  if (open > 0) return fail([fe('scopeAttrs', 'invalid', '{open} change requests are still open', { open })]);
   const table = `${schemaIdent(meta.modelCode)}.${ident(meta.code)}`;
   await inTx(db, async (tx) => {
     await tx.request().input('id', sql.UniqueIdentifier, meta.id)
@@ -286,7 +286,7 @@ udf.func('setEditMode', async (input: In<'setEditMode'>, ctx: SqlContext): Promi
   if (input.editMode !== 'direct' && input.editMode !== 'approval') return fail([fe('editMode', 'invalid', 'Edit mode must be direct or approval')]);
   if (input.editMode === 'direct' && meta.editMode !== 'direct') {
     const open = await openRequestCount(db, meta.modelCode, meta.code);
-    if (open > 0) return fail([fe('editMode', 'invalid', `${open} change requests are still open`)]);
+    if (open > 0) return fail([fe('editMode', 'invalid', '{open} change requests are still open', { open })]);
   }
   await db.request().input('id', sql.UniqueIdentifier, meta.id).input('v', sql.NVarChar(10), input.editMode)
     .query('UPDATE mdm.Entity SET editMode = @v WHERE id = @id');
@@ -303,7 +303,7 @@ udf.func('setOwners', async (input: In<'setOwners'>, ctx: SqlContext): Promise<R
   const emails = raw.map((x) => (typeof x === 'string' ? x.trim().toLowerCase() : ''));
   const owners = [...new Set(emails)];
   if (emails.some((x) => !EMAIL.test(x) || x.length > 254)) return fail([fe('owners', 'invalid', 'Each owner must be an email address')]);
-  if (owners.length > MAX_OWNERS || owners.join(';').length > 1000) return fail([fe('owners', 'invalid', `At most ${MAX_OWNERS} owners`)]);
+  if (owners.length > MAX_OWNERS || owners.join(';').length > 1000) return fail([fe('owners', 'invalid', 'At most {MAX_OWNERS} owners', { MAX_OWNERS })]);
   const target = entityCode === null
     ? 'FROM mdm.Model m WHERE m.code = @m'
     : 'FROM mdm.Entity t JOIN mdm.Model m ON m.id = t.modelId WHERE m.code = @m AND t.code = @e';

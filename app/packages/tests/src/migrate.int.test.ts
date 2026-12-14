@@ -59,3 +59,54 @@ test('v9 gives mdm.Bootstrap a primary key', () => {
   const ddl = MIGRATIONS.find((x) => x.version === 9)!.batches.find((b) => b.includes('CREATE TABLE mdm.Bootstrap'))!;
   expect(ddl).toMatch(/PRIMARY KEY/);
 });
+
+test('v10 creates outbox, jobs and new retention categories', async () => {
+  const db = await sqlAdmin();
+  const o = await db.request().query(`SELECT OBJECT_ID('mdm.Outbox') AS o, OBJECT_ID('mdm.OutboxDelivery') AS d, OBJECT_ID('mdm.Job') AS j`);
+  expect(o.recordset[0].o).not.toBeNull();
+  expect(o.recordset[0].d).not.toBeNull();
+  expect(o.recordset[0].j).not.toBeNull();
+  const jobs = await db.request().query('SELECT name, everyMinutes FROM mdm.Job ORDER BY name');
+  expect(jobs.recordset).toEqual([{ name: 'outbox', everyMinutes: 0 }, { name: 'retention', everyMinutes: 1440 }]);
+  const keep = await db.request().query(`SELECT keepDays FROM mdm.RetentionPolicy WHERE category = 'outbox'`);
+  expect(keep.recordset[0]?.keepDays).toBe(30);
+  const tx = db.transaction();
+  await tx.begin();
+  try {
+    await tx.request().query(`DELETE FROM mdm.RetentionPolicy WHERE category = 'releases'; INSERT INTO mdm.RetentionPolicy (category, keepDays, updatedBy) VALUES ('releases', 90, 'x')`);
+    await expect(tx.request().query(`INSERT INTO mdm.Outbox (kind, modelCode, entityCode) VALUES ('nope', 'm', 'e')`)).rejects.toThrow(/CHECK/i);
+  } finally {
+    await tx.rollback().catch(() => undefined);
+  }
+});
+
+test('v11 adds notification settings, bulk tracking and action ids', async () => {
+  const db = await sqlAdmin();
+  const o = await db.request().query(`SELECT OBJECT_ID('mdm.NotificationSetting') AS s, OBJECT_ID('mdm.NotificationAction') AS a,
+    COL_LENGTH('mdm.Outbox', 'actionId') AS c`);
+  expect(o.recordset[0].s).not.toBeNull();
+  expect(o.recordset[0].a).not.toBeNull();
+  expect(o.recordset[0].c).not.toBeNull();
+  const tx = db.transaction();
+  await tx.begin();
+  try {
+    await tx.request().query(`INSERT INTO mdm.SecurityLog (byEmail, action) VALUES ('x@example.com', 'notifications')`);
+  } finally {
+    await tx.rollback().catch(() => undefined);
+  }
+});
+
+test('v12 adds the alert record', async () => {
+  const o = await (await sqlAdmin()).request().query(`SELECT OBJECT_ID('mdm.Alert') AS a`);
+  expect(o.recordset[0].a).not.toBeNull();
+});
+
+test('v13 adds change request attachments and their retention category', async () => {
+  const o = await (await sqlAdmin()).request().query(`SELECT OBJECT_ID('mdm.ChangeRequestAttachment') AS a`);
+  expect(o.recordset[0].a).not.toBeNull();
+});
+
+test('v14 keys bulk notification marks by model and entity', async () => {
+  const c = await (await sqlAdmin()).request().query(`SELECT COL_LENGTH('mdm.NotificationAction', 'modelCode') AS m`);
+  expect(c.recordset[0].m).not.toBeNull();
+});

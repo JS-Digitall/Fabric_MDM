@@ -2,6 +2,31 @@
   "schemaVersion": "3.0",
   "functions": [
     {
+      "functionName": "raiseAlerts",
+      "delegateParameters": [
+        {
+          "name": "input",
+          "type": "In<'raiseAlerts'>",
+          "optional": false,
+          "hasDefault": false,
+          "position": 0,
+          "isFabricParameter": false
+        },
+        {
+          "name": "ctx",
+          "type": "RayfinContext",
+          "optional": false,
+          "hasDefault": false,
+          "position": 1,
+          "isFabricParameter": false
+        }
+      ],
+      "contextAudiences": [
+        "Sql"
+      ],
+      "capabilities": []
+    },
+    {
       "functionName": "getCatalog",
       "delegateParameters": [
         {
@@ -452,6 +477,81 @@
       "capabilities": []
     },
     {
+      "functionName": "addChangeRequestAttachment",
+      "delegateParameters": [
+        {
+          "name": "input",
+          "type": "In<'addChangeRequestAttachment'>",
+          "optional": false,
+          "hasDefault": false,
+          "position": 0,
+          "isFabricParameter": false
+        },
+        {
+          "name": "ctx",
+          "type": "RayfinContext",
+          "optional": false,
+          "hasDefault": false,
+          "position": 1,
+          "isFabricParameter": false
+        }
+      ],
+      "contextAudiences": [
+        "Sql"
+      ],
+      "capabilities": []
+    },
+    {
+      "functionName": "getChangeRequestAttachment",
+      "delegateParameters": [
+        {
+          "name": "input",
+          "type": "In<'getChangeRequestAttachment'>",
+          "optional": false,
+          "hasDefault": false,
+          "position": 0,
+          "isFabricParameter": false
+        },
+        {
+          "name": "ctx",
+          "type": "RayfinContext",
+          "optional": false,
+          "hasDefault": false,
+          "position": 1,
+          "isFabricParameter": false
+        }
+      ],
+      "contextAudiences": [
+        "Sql"
+      ],
+      "capabilities": []
+    },
+    {
+      "functionName": "deleteChangeRequestAttachment",
+      "delegateParameters": [
+        {
+          "name": "input",
+          "type": "In<'deleteChangeRequestAttachment'>",
+          "optional": false,
+          "hasDefault": false,
+          "position": 0,
+          "isFabricParameter": false
+        },
+        {
+          "name": "ctx",
+          "type": "RayfinContext",
+          "optional": false,
+          "hasDefault": false,
+          "position": 1,
+          "isFabricParameter": false
+        }
+      ],
+      "contextAudiences": [
+        "Sql"
+      ],
+      "capabilities": []
+    },
+    {
       "functionName": "findDuplicates",
       "delegateParameters": [
         {
@@ -557,6 +657,106 @@
         {
           "name": "input",
           "type": "In<'importMembers'>",
+          "optional": false,
+          "hasDefault": false,
+          "position": 0,
+          "isFabricParameter": false
+        },
+        {
+          "name": "ctx",
+          "type": "RayfinContext",
+          "optional": false,
+          "hasDefault": false,
+          "position": 1,
+          "isFabricParameter": false
+        }
+      ],
+      "contextAudiences": [
+        "Sql"
+      ],
+      "capabilities": []
+    },
+    {
+      "functionName": "runJobs",
+      "delegateParameters": [
+        {
+          "name": "input",
+          "type": "In<'runJobs'>",
+          "optional": false,
+          "hasDefault": false,
+          "position": 0,
+          "isFabricParameter": false
+        },
+        {
+          "name": "ctx",
+          "type": "RayfinContext",
+          "optional": false,
+          "hasDefault": false,
+          "position": 1,
+          "isFabricParameter": false
+        }
+      ],
+      "contextAudiences": [
+        "Sql"
+      ],
+      "capabilities": []
+    },
+    {
+      "functionName": "listJobs",
+      "delegateParameters": [
+        {
+          "name": "input",
+          "type": "In<'listJobs'>",
+          "optional": false,
+          "hasDefault": false,
+          "position": 0,
+          "isFabricParameter": false
+        },
+        {
+          "name": "ctx",
+          "type": "RayfinContext",
+          "optional": false,
+          "hasDefault": false,
+          "position": 1,
+          "isFabricParameter": false
+        }
+      ],
+      "contextAudiences": [
+        "Sql"
+      ],
+      "capabilities": []
+    },
+    {
+      "functionName": "setJobEnabled",
+      "delegateParameters": [
+        {
+          "name": "input",
+          "type": "In<'setJobEnabled'>",
+          "optional": false,
+          "hasDefault": false,
+          "position": 0,
+          "isFabricParameter": false
+        },
+        {
+          "name": "ctx",
+          "type": "RayfinContext",
+          "optional": false,
+          "hasDefault": false,
+          "position": 1,
+          "isFabricParameter": false
+        }
+      ],
+      "contextAudiences": [
+        "Sql"
+      ],
+      "capabilities": []
+    },
+    {
+      "functionName": "retryOutbox",
+      "delegateParameters": [
+        {
+          "name": "input",
+          "type": "In<'retryOutbox'>",
           "optional": false,
           "hasDefault": false,
           "position": 0,
@@ -732,6 +932,56 @@
         {
           "name": "input",
           "type": "In<'setMemberStatus'>",
+          "optional": false,
+          "hasDefault": false,
+          "position": 0,
+          "isFabricParameter": false
+        },
+        {
+          "name": "ctx",
+          "type": "RayfinContext",
+          "optional": false,
+          "hasDefault": false,
+          "position": 1,
+          "isFabricParameter": false
+        }
+      ],
+      "contextAudiences": [
+        "Sql"
+      ],
+      "capabilities": []
+    },
+    {
+      "functionName": "getNotifications",
+      "delegateParameters": [
+        {
+          "name": "input",
+          "type": "In<'getNotifications'>",
+          "optional": false,
+          "hasDefault": false,
+          "position": 0,
+          "isFabricParameter": false
+        },
+        {
+          "name": "ctx",
+          "type": "RayfinContext",
+          "optional": false,
+          "hasDefault": false,
+          "position": 1,
+          "isFabricParameter": false
+        }
+      ],
+      "contextAudiences": [
+        "Sql"
+      ],
+      "capabilities": []
+    },
+    {
+      "functionName": "setNotifications",
+      "delegateParameters": [
+        {
+          "name": "input",
+          "type": "In<'setNotifications'>",
           "optional": false,
           "hasDefault": false,
           "position": 0,

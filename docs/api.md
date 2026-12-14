@@ -30,6 +30,8 @@ An integration signs in as a **user**, not as an application.
    - `approver` to decide change requests.
 5. **Sensitive fields.** These stay hidden until the account's role is given field access.
 
+**Why no service principal (E6, checked 2026-12-14).** Fabric Apps does not let a service principal request a Rayfin session yet: the Fabric Apps lifecycle guide lists "Service principal requests a Rayfin or handoff token" and "signs in as an app user" as *not yet available*, and the direct Entra exchange takes only delegated user tokens. Until that changes, an integration runs as its own user account as above. Keep that account out of interactive use: exclude it from MFA prompts only through a conditional-access policy your identity team owns, store its refresh token in the integration's secret store, and give it the narrowest MDM role. When Fabric adds service-principal sign-in, the app needs no change beyond the role assignment: roles are bound to the Rayfin user id on first sign-in.
+
 ## 3. Connect
 
 The Rayfin TypeScript SDK is the supported client. It runs in Node.js 20 or later.
@@ -79,10 +81,10 @@ const res = await client.functions.updateMember.invoke({ input: { modelCode, ent
 
 ```ts
 type Result<T> = { ok: true; value: T } | { ok: false; errors: FieldError[] };
-interface FieldError { field: string | null; code: FieldErrorCode; message: string }
+interface FieldError { field: string | null; code: FieldErrorCode; message: string; template?: string; params?: Record<string, string | number | null> }
 ```
 
-`field` is the attribute code, `name`, `status`, `code`, or `null` when the error is about the whole member. The `message` is plain English and can be shown to a person.
+`field` is the attribute code, `name`, `status`, `code`, or `null` when the error is about the whole member. The `message` is plain English and can be shown to a person. `template` is the same text with `{placeholders}` (for example `At most {MAX_FILES} files per request`) and `params` their values: use the template as the key to show the message in another language. Templates may be reworded between releases, so treat a missing translation as a fallback to `message`.
 
 | Code | Meaning |
 |---|---|
@@ -144,7 +146,7 @@ Read the catalog at the start of each run, not once at build time, because admin
 - Pass the previous `nextCursor` as `after`. It is `null` on the last page.
 - Paging is keyset based: the cursor holds the last row's sort values plus `id`. With the default order (`id`) or a sort on a field that does not change during the run, it never skips or repeats a member while other people edit. When you sort on a field that can change (`name`, `modifiedAt`, an attribute), a member edited mid-run can come back on a later page or, if it moves before the cursor, be missed until the next run. Make your downstream upsert idempotent.
 - Filter operators: `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `contains`, `startsWith`, `in` (at most 500 values) and `isNull` (`value: false` means "is not null").
-- `search` matches `code` or `name`.
+- `search` matches the start of `code` or `name`, which uses their indexes. Start it with `*` to match anywhere (`*GmbH`); that reads the whole entity, so it is slower on large ones.
 - Besides attributes, you can filter and sort on the system fields `code`, `name`, `status`, `version`, `modifiedBy` and `modifiedAt`.
 
 **A `MemberRow`** has these fields:
@@ -244,6 +246,9 @@ Some changes do not touch `modifiedAt`, so the watermark does not see them. Run 
 | `listChangeRequests` | Any role | `view: 'mine'` or `'toDecide'`; `pageSize` up to 200 (default 50); returns `{ rows, nextCursor, total }` |
 | `getChangeRequest` | Requester, approvers in scope, administrators | One request with the current and proposed values, and comments |
 | `addChangeRequestComment` | Same as `getChangeRequest` | Add a comment |
+| `addChangeRequestAttachment` | Same as `getChangeRequest`, while pending | Attach a file: `{ id, fileName, contentType, content }`, `content` in base64. At most 2 MB per file and 5 files per request. `getChangeRequest` lists the files in `attachments` |
+| `getChangeRequestAttachment` | Same as `getChangeRequest` | `{ id, attachmentId }` → `{ fileName, contentType, content }` (base64), or null |
+| `deleteChangeRequestAttachment` | The person who attached it, while pending | Remove a file |
 | `decideChangeRequest` | Approver in scope, not the requester | Approve or reject one request |
 | `decideChangeRequests` | Approver in scope, not the requester | Approve or reject several requests, per-item results |
 | `rollbackMember` | Steward | Restore an earlier version. This applies directly, or becomes a change request on approval entities: `{ applied }` or `{ request }` |
@@ -296,9 +301,30 @@ Global administrators only. See [operations.md](operations.md#retention-b-18).
 
 | Function | What |
 |---|---|
-| `getRetention` | The retention policies, one per category that has one (`history`, `changeRequests`, `securityLog`) |
+| `getRetention` | The retention policies, one per category that has one (`history`, `changeRequests`, `securityLog`, `releases`, `outbox`). `outbox` keeps 30 days unless changed |
 | `setRetention` | Set `keepDays` (30 to 36500) for a category, or `null` to keep it forever. Logged in the security log |
-| `applyRetention` | Delete what the policies allow. `dryRun` (default `true`) only counts. Never deletes a member's latest version, a pending change request, or a request a kept version refers to. Returns per-category counts and `complete: false` when it ran out of time; run it again to continue |
+| `applyRetention` | Delete what the policies allow. `dryRun` (default `true`) only counts. Never deletes a member's latest version, a pending change request, a request a kept version refers to, an entity's latest release, or an outbox event that is not done. Returns per-category counts and `complete: false` when it ran out of time; run it again to continue |
+
+### Jobs
+
+Global administrators only. See [operations.md](operations.md#jobs).
+
+| Function | What |
+|---|---|
+| `runJobs` | Run the jobs that are due (`outbox` on every run, `retention` once a day). `jobs` names which to consider; `force: true` ignores due times. Returns one outcome per job run: `ok`, `partial` (out of time; the next run continues), `failed` or `skipped` (another run holds it). Rejects with `Jobs failed: …` when a job failed, after recording it |
+| `listJobs` | Each job's state (enabled, running, due at, last outcome and result, last run by) and outbox counts by state |
+| `setJobEnabled` | Enable or disable a job. Logged in the security log as `jobs` |
+| `retryOutbox` | Give either `id` (one event) or `dead: true` (all): moves dead deliveries back to pending. Logged as `jobs` |
+| `raiseAlerts` | `{ failures: { ref, functionName, at }[] }`, at most 500, from the app's telemetry (`npm run ops -- alerts check`). Notifies global administrators of failures not reported before; returns `{ received, new, notified }` |
+
+### Notifications
+
+Administrators of the model. Change requests in a model with notifications on are sent by email and to the model's Teams channel through Fabric Activator ([deploy.md](deploy.md)); a model is off until switched on.
+
+| Function | What it does |
+|---|---|
+| `getNotifications` | `{ modelCode }` → `{ modelCode, enabled, changedBy, changedAt }` |
+| `setNotifications` | `{ modelCode, enabled }`. Logged in the security log as `notifications` |
 
 ## 8. Limits
 

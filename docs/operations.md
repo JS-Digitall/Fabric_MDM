@@ -68,7 +68,7 @@ This does not include history, change requests, roles or the security log.
 
 ## Load test
 
-`app/packages/tests/src/fabric/load.fabric.test.ts` measures `queryMembers` at scale against a deployed app: 20 runs each of the first page, a search for `4711`, a status filter and (optionally) a scoped caller's first page, plus `previewImport` of 500 rows against the seeded entity (printed only). It asserts p95 ≤ 2,000 ms for the queries and prints a table with p50, p95, member count and capacity.
+`app/packages/tests/src/fabric/load.fabric.test.ts` measures `queryMembers` at scale against a deployed app: 20 runs each of the first page, a prefix search and a match-anywhere search (`*4711`), a status filter and (optionally) a scoped caller's first page, plus `previewImport` of 500 rows against the seeded entity (printed only). It asserts p95 ≤ 2,000 ms for the queries and prints a table with p50, p95, member count and capacity.
 
 ```powershell
 $env:MDM_LOAD_MEMBERS = '100000'   # without it the test is skipped
@@ -115,7 +115,7 @@ npx rayfin telemetry query "union traces, requests | where operation_Id == '<ope
 
 Functions time out after 240 seconds. A first call after a deploy is slower, because it migrates the database.
 
-**Alerts** on failing Functions need access to the app's Application Insights resource, which the Rayfin CLI sign-in does not give. Until then, run the error query on a schedule, or ask the Fabric admin for access.
+**Alerts (E4b).** `npm run ops -- alerts check` looks for calls that failed with an internal error in the last hour (refusals do not count; publication failures do) and hands them to `raiseAlerts`, which emails every global administrator through the notification Eventstream ([deploy.md](deploy.md) step 9): for example "3 failed calls in Fabric MDM: publishEntity". Each call is reported once, however often the check runs. The message names the Functions only; find the error with the "Errors in the last hour" query above. The scheduled task of deploy.md step 8 runs the check after the jobs. Without the Eventstream the check records the failures and sends nothing. Telemetry comes from the Rayfin CLI's active deployment. With access to the app's Application Insights resource, an Azure Monitor alert rule on the same query is the better choice.
 
 ## Retention (B-18)
 
@@ -124,14 +124,18 @@ By default the app keeps everything. A global administrator can set how long to 
 | Category | Deletes | Never deletes |
 |---|---|---|
 | `history` | Member versions older than the cutoff, including import versions | A member's latest version |
-| `changeRequests` | Approved, rejected and withdrawn requests older than the cutoff, with their comments | Pending requests, and requests a kept version refers to |
+| `changeRequests` | Approved, rejected and withdrawn requests older than the cutoff, with their comments and files | Pending requests, and requests a kept version refers to |
 | `securityLog` | Security log entries older than the cutoff | — |
+| `releases` | Published releases older than the cutoff: their rows in the `pub` table and the release itself | Each entity's latest release |
+| `outbox` | Delivered outbox events older than the cutoff. **On by default: 30 days** | Pending and dead events |
+| `attachments` | Files on requests closed before the cutoff (the request and its comments stay) | Files on pending requests |
 
-Published releases in the Lakehouse are not touched; their owners manage them.
+Pruning releases also removes attributes that were published before they were made sensitive, except from each entity's latest release: publish again to replace it.
 
 ```powershell
 npm run ops -- retention show                     # the current policies
 npm run ops -- retention set history 730          # keep 2 years (30 to 36500 days)
+npm run ops -- retention set releases 365         # keep a year of releases
 npm run ops -- retention set securityLog off      # keep forever again
 npm run ops -- retention run                      # dry run: what would be deleted
 npm run ops -- retention run --apply              # delete
@@ -139,9 +143,38 @@ npm run ops -- retention run --apply              # delete
 
 Every policy change and every real run goes to the security log. A run deletes in batches and stops after about 200 seconds with "not complete"; run it again to continue.
 
-**Scheduling.** Retention does not run by itself. Run `retention run --apply` from a scheduler (a pipeline, a scheduled task) as a service account that is a global administrator. Without a cached CLI sign-in, give it:
+**Scheduling.** Retention runs once a day as a job; see [Jobs](#jobs).
+
+## Jobs
+
+The `runJobs` Function does the work nobody should have to start by hand. Call it every 5 minutes; it runs what is due:
+
+| Job | Runs | Does |
+|---|---|---|
+| `outbox` | every call | Hands every new outbox event to the registered handlers (notifications and alerts, from 1.2). Without handlers, events are simply marked done |
+| `retention` | once a day | Applies the retention policies above |
+
+Each member change that adds a history version, each change request step and each publish writes one **outbox event** in the same transaction, so no event is lost and none is sent for a change that was rolled back. Events carry keys only (model, entity, member, request, version, who, channel), never attribute values. A handler that fails is retried after 1, 5, 15 and then every 60 minutes; after 10 attempts its delivery is **dead** and stays until someone retries it. Other handlers are not affected.
+
+A run stops starting work after about 200 seconds (the outbox gets at most 100 of them); a job that stopped there (`partial`) runs again on the next call. Two runs never work on the same job: the second one reports it `skipped`, or leaves it out when it is no longer due.
+
+```powershell
+npm run ops -- jobs show                    # each job: enabled, due, last outcome; outbox counts
+npm run ops -- jobs run                     # run what is due
+npm run ops -- jobs run --job retention --force
+npm run ops -- jobs disable retention       # and: jobs enable retention
+npm run ops -- outbox retry 1234            # retry one dead event; or: outbox retry --dead
+```
+
+Enabling, disabling and retrying are logged in the security log as `jobs`; retention runs as `retention`.
+
+**What calls it.** A scheduled task (Windows Task Scheduler, cron) that runs `npm run ops -- jobs run` from `app/` every 5 minutes, as an account that is a global administrator in MDM. Fabric's own schedules and pipeline Functions activities cannot call the app's Functions (they are refused before the Function runs). The task uses the account's cached Rayfin CLI sign-in; if that expires or conditional access asks for an interactive sign-in, jobs stop until the account signs in again, so check `jobs show` for the last start time. Without a cached sign-in, give it:
 - `MDM_FABRIC_API_URL` and `MDM_FABRIC_PUBLISHABLE_KEY`: the app's API URL and publishable key, from `rayfin/.deployments.json`;
 - `MDM_ENTRA_TOKEN`: a delegated Entra access token of that account for the scope `https://analysis.windows.net/powerbi/api/Item.Execute.All`.
+
+**Notifications (E7).** The `notify` handler sends change-request events of models with notifications on to the Eventstream in `MDM_NOTIFY_EVENTSTREAM` ([deploy.md](deploy.md) step 9). Approvers who can decide a request hear when it is submitted or revised (global administrators only when nobody else can decide it); the requester hears of the decision; a comment goes to the other side; nobody hears of their own action or of a withdrawal. A grid save, an import or a bulk decision sends one summary per person and one channel post. When the Eventstream refuses or does not answer within 10 seconds, the delivery is retried like any other, so a message may arrive twice but is not lost. Without the secret, events are marked done and nothing is sent.
+
+**When a run fails** the call is rejected with `Jobs failed: <names>`, so the scheduler marks the run failed. `jobs show` prints the error; the log line `[mdm] job <name> failed …` is in the error query above.
 
 ## Data visibility
 

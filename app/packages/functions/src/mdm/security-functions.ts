@@ -12,6 +12,7 @@ import { adminReach, callerIdentity, canManage, defaultAccess, type AdminReach }
 import { loadEntity, loadRules, type EntityMeta } from './catalog.js';
 import { writeLog } from './security-log.js';
 import { refuse } from './refuse.js';
+import { fe } from './errors.js';
 
 type In<K extends keyof MdmFunctionsSchema> = MdmFunctionsSchema[K]['input']['input'];
 
@@ -25,7 +26,6 @@ const MAX_SCOPE_VALUES = 1000;
 
 const ok = <T>(value: T): Result<T> => ({ ok: true, value });
 const fail = <T>(errors: FieldError[]): Result<T> => ({ ok: false, errors });
-const fe = (field: string | null, code: FieldError['code'], message: string): FieldError => ({ field, code, message });
 
 /** Thrown inside a transaction to roll back and return field errors. */
 class Refusal extends Error {
@@ -85,11 +85,11 @@ async function checkGrant(tx: sql.Transaction, input: GrantInput, excludeId: str
   if (entityIn !== null && modelIn === null) errors.push(fe('entityCode', 'invalid', 'An entity needs its model'));
   else if (entityIn !== null) {
     meta = await loadEntity(tx, modelIn!, entityIn);
-    if (!meta) errors.push(fe('entityCode', 'invalid', `Entity ${modelIn}.${entityIn} does not exist`));
+    if (!meta) errors.push(fe('entityCode', 'invalid', 'Entity {modelIn}.{entityIn} does not exist', { modelIn, entityIn }));
     modelCode = meta?.modelCode ?? null;
   } else if (modelIn !== null) {
     modelCode = (await tx.request().input('m', sql.NVarChar(64), modelIn).query<{ code: string }>('SELECT code FROM mdm.Model WHERE code = @m')).recordset[0]?.code ?? null;
-    if (!modelCode) errors.push(fe('modelCode', 'invalid', `Model ${modelIn} does not exist`));
+    if (!modelCode) errors.push(fe('modelCode', 'invalid', 'Model {modelIn} does not exist', { modelIn }));
   }
   const raw: unknown[] = Array.isArray(input.scopes) && input.scopes.length === 3 ? input.scopes : [undefined, undefined, undefined];
   const scopes: (string | null)[] = [null, null, null];
@@ -102,11 +102,11 @@ async function checkGrant(tx: sql.Transaction, input: GrantInput, excludeId: str
     if (entityIn === null) continue; // model-wide or global: dimensions differ per entity, so accepted as typed
     if (!meta) continue;
     const ref = meta.attributes.find((a) => meta.scopeAttrs[i] !== null && a.code.toLowerCase() === meta.scopeAttrs[i]!.toLowerCase())?.reference;
-    if (!ref) { errors.push(fe(field, 'invalid', `${meta.code} has no scope dimension ${i + 1}`)); continue; }
+    if (!ref) { errors.push(fe(field, 'invalid', '{code} has no scope dimension {p}', { code: meta.code, p: i + 1 })); continue; }
     const hit = await tx.request().input('c', sql.NVarChar(100), scopes[i])
       .query<{ code: string }>(`SELECT code FROM ${schemaIdent(ref.modelCode)}.${ident(ref.entityCode)} WHERE code = @c AND status <> 'retired'`);
     if (hit.recordset[0]) scopes[i] = hit.recordset[0].code;
-    else errors.push(fe(field, 'reference', `No active ${ref.entityCode} with code ${scopes[i]}`));
+    else errors.push(fe(field, 'reference', 'No active {entityCode} with code {p}', { entityCode: ref.entityCode, p: scopes[i] }));
   }
   if (errors.length) throw new Refusal(errors);
   const row = { userEmail: email, role: input.role, modelCode, entityCode: meta?.code ?? null, scope1: scopes[0], scope2: scopes[1], scope3: scopes[2] };
@@ -145,7 +145,7 @@ async function guardLastAdmin(tx: sql.Transaction, reach: AdminReach, row: Row):
         AND ((@m IS NULL AND modelCode IS NULL) OR modelCode = @m)`)).recordset[0].n;
   if (n > 0) return;
   const which = row.modelCode === null ? 'The app needs at least one global administrator' : `Model ${row.modelCode} needs at least one administrator`;
-  throw new Refusal([fe(null, 'lastAdmin', `${which} — grant another administrator first`)]);
+  throw new Refusal([fe(null, 'lastAdmin', '{which} — grant another administrator first', { which })]);
 }
 
 const sameCode = (a: string | null, b: string | null) => (a ?? '').toLowerCase() === (b ?? '').toLowerCase();
@@ -257,7 +257,7 @@ udf.func('setFieldAccess', async (input: In<'setFieldAccess'>, ctx: SqlContext):
   const access = input.access ?? null;
   if (access !== null && !ACCESS.has(access)) errors.push(fe('access', 'invalid', 'Access is none, read or write'));
   else if (access === 'write' && ROLES.includes(input.role) && defaultAccess(input.role, false) !== 'write') {
-    errors.push(fe('access', 'invalid', `A ${input.role} can't write`));
+    errors.push(fe('access', 'invalid', `A {role} can't write`, { role: input.role }));
   }
   if (errors.length || !attr) return fail(errors);
   return inTx(db, async (tx) => {

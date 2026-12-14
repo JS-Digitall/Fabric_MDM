@@ -11,7 +11,7 @@
 **Open-source master data management as a Microsoft Fabric App.**
 It replaces SQL Server Master Data Services (MDS) and keeps the same mental model: models, entities, attributes, members and history.
 
-[What you get](#what-you-get) · [Requirements](#requirements) · [Get started](#get-started) · [Run it](#run-it) · [Security](#security) · [Known limits](#known-limits) · [Changelog](CHANGELOG.md)
+[What you get](#what-you-get) · [Requirements](#requirements) · [Get started](#get-started) · [Run it](#run-it) · [Security](#security) · [Known limits](#known-limits) · [Changelog](CHANGELOG.md) · [Whitepaper (PDF)](docs/whitepaper/fabric-mdm.pdf)
 
 <img src="docs/images/member-grid.png" alt="The Customer member grid with three edited cells, a row count and the Save all and Discard buttons" width="900">
 
@@ -188,11 +188,11 @@ The full design is in [the master design](docs/superpowers/specs/2026-12-06-fabr
 - So far run on a Fabric dev workspace, not yet in production. Rayfin and Fabric Apps are in preview.
 - The member grid loads at most 5,000 rows; it shows the total and asks you to refine the search beyond that.
 - Published releases keep attributes that field rules hide from some roles; only sensitive attributes are left out. See [Data visibility](docs/operations.md#data-visibility).
-- Retention runs when someone starts it (`npm run ops -- retention run --apply`); schedule it yourself.
+- Jobs (outbox, retention) and alerts run from a scheduled task on a machine with a Rayfin CLI sign-in: Fabric's own schedules cannot call the app's Functions. See [deploy.md](docs/deploy.md) step 8.
 - No admin screens for retention and configuration promotion; the ops CLI covers them.
-- API access needs a delegated integration account; service principals are not supported.
-- No attachments on change requests.
-- No notifications. Approvers check their inbox.
+- API access needs a delegated integration account; Fabric Apps does not accept service principals yet ([api.md](docs/api.md#2-access)).
+- Attachments are at most 2 MB each, 5 per request.
+- Notifications go through Eventstream and Fabric Activator, which you set up once ([deploy.md](docs/deploy.md) step 9). Delivery through Activator has not yet been tested on a tenant with mail and Teams.
 - One approval step per request.
 - Rollback works per member only, not per release.
 

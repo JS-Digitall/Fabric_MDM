@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import sql from 'mssql';
 import { UserDataFunctions } from '@microsoft/fabric-user-data-functions';
 import type {
-  BatchDecideResult, BatchSubmitResult, ChangeKind, ChangeRequestComment, ChangeRequestDetail, ChangeRequestSummary, FieldError,
+  BatchDecideResult, BatchSubmitResult, ChangeKind, ChangeRequestAttachment, ChangeRequestComment, ChangeRequestDetail, ChangeRequestSummary, FieldError,
   MdmFunctionsSchema, MemberValue, ProposedChange, Result, RollbackResult,
 } from '@rayfin-app/shared';
 import { getPool, loadCaller, type CallerRoles, type SqlContext } from '../db.js';
@@ -147,7 +147,7 @@ udf.func('updateChangeRequest', async (input: In<'updateChangeRequest'>, ctx: Sq
     if (version === null) throw forbidden(id);
     const { name, values, status } = input;
     const p = await propose(tx, c, row.kind, row.memberCode, version, { name, values, status });
-    return ok(toSummary(await updateRequestRow(tx, id, { proposal: p }), p.baseVersion));
+    return ok(toSummary(await updateRequestRow(tx, id, { proposal: p }, c.caller.email), p.baseVersion));
   });
 }, []);
 
@@ -155,7 +155,7 @@ udf.func('withdrawChangeRequest', async (input: In<'withdrawChangeRequest'>, ctx
   const { c, id } = await requesterContext(ctx, input.id);
   return inTx(c.db, async (tx) => {
     const row = await ownPending(tx, c, id, input.expectedRevision);
-    const updated = await updateRequestRow(tx, id, { state: 'withdrawn', decidedBy: c.caller.email });
+    const updated = await updateRequestRow(tx, id, { state: 'withdrawn', decidedBy: c.caller.email }, c.caller.email);
     return ok(toSummary(updated, await liveVersion(tx, c, row.memberCode)));
   });
 }, []);
@@ -204,7 +204,9 @@ async function apply(tx: sql.Transaction, c: Ctx, row: RequestRow): Promise<numb
 }
 
 /** One decision in its own transaction. Anything the caller may not decide gets the answer of a missing id. */
-async function decideOne(ctx: SqlContext, id: unknown, expectedRevision: unknown, decision: unknown, comment: unknown): Promise<Result<ChangeRequestSummary>> {
+async function decideOne(
+  ctx: SqlContext, id: unknown, expectedRevision: unknown, decision: unknown, comment: unknown, actionId: string,
+): Promise<Result<ChangeRequestSummary>> {
   if (decision !== 'approve' && decision !== 'reject') return fail([fe('decision', 'invalid', 'Use approve or reject')]);
   const note = comment === undefined || comment === null || (decision === 'approve' && typeof comment === 'string' && !comment.trim())
     ? null : textOf('comment', comment);
@@ -220,23 +222,24 @@ async function decideOne(ctx: SqlContext, id: unknown, expectedRevision: unknown
     if (!row || !canDecide(c.caller, c.meta, requestScope(row))) throw forbidden(id);
     if (row.state !== 'pending' || row.revision !== expectedRevision) throw changedSinceListed();
     const version = decision === 'approve' ? await apply(tx, c, row) : await liveVersion(tx, c, row.memberCode);
-    const updated = await updateRequestRow(tx, key, { state: decision === 'approve' ? 'approved' : 'rejected', decidedBy: c.caller.email });
-    if (note !== null) await addComment(tx, key, c.caller.email, note);
+    const updated = await updateRequestRow(tx, key, { state: decision === 'approve' ? 'approved' : 'rejected', decidedBy: c.caller.email }, c.caller.email, actionId);
+    if (note !== null) await addComment(tx, key, c.caller.email, note, actionId);
     return ok(toSummary(updated, version));
   });
 }
 
 udf.func('decideChangeRequest', async (input: In<'decideChangeRequest'>, ctx: SqlContext): Promise<Result<ChangeRequestSummary>> =>
-  decideOne(ctx, input.id, input.expectedRevision, input.decision, input.comment), []);
+  decideOne(ctx, input.id, input.expectedRevision, input.decision, input.comment, randomUUID()), []);
 
 udf.func('decideChangeRequests', async (input: In<'decideChangeRequests'>, ctx: SqlContext): Promise<Result<BatchDecideResult[]>> => {
   const items = input.items;
   if (!Array.isArray(items) || items.length > 500) return fail([fe('items', 'invalid', 'At most 500 requests per decision')]);
   if (!items.every((x) => x !== null && typeof x === 'object' && typeof x.id === 'string')) return fail([fe('items', 'invalid', 'Every item needs an id')]);
   const results: BatchDecideResult[] = [];
+  const actionId = randomUUID();
   for (const { id, expectedRevision } of items) {
     try {
-      const r = await decideOne(ctx, id, expectedRevision, input.decision, input.comment);
+      const r = await decideOne(ctx, id, expectedRevision, input.decision, input.comment, actionId);
       results.push(r.ok ? { id, ok: true, request: r.value } : { id, ok: false, errors: r.errors });
     } catch (e) {
       if (e instanceof Error && e.message.startsWith('Forbidden:')) {
@@ -393,6 +396,8 @@ udf.func('getChangeRequest', async (input: In<'getChangeRequest'>, ctx: SqlConte
   const readable = scopes.map((s) => readableIn(policy, s)).reduce((a, b) => new Set([...a].filter((k) => b.has(k))));
   const masked = meta.attributes.map((a) => a.code).filter((k) => !readable.has(k));
   const keep = (values: Record<string, MemberValue>) => Object.fromEntries(Object.entries(values).filter(([k]) => readable.has(k)));
+  const files = await db.request().input('id', sql.UniqueIdentifier, String(row.id))
+    .query<AttachmentRow>(`SELECT ${ATTACHMENT_COLUMNS} FROM mdm.ChangeRequestAttachment WHERE changeRequestId = @id ORDER BY uploadedAt, id`);
   const comments = await db.request().input('id', sql.UniqueIdentifier, String(row.id))
     .query<{ id: string; author: string; createdAt: Date; body: string }>(
       'SELECT id, author, createdAt, body FROM mdm.ChangeRequestComment WHERE changeRequestId = @id ORDER BY createdAt, id');
@@ -402,6 +407,7 @@ udf.func('getChangeRequest', async (input: In<'getChangeRequest'>, ctx: SqlConte
     proposed: { ...proposed, values: keep(proposed.values), masked },
     changedFields,
     comments: comments.recordset.map((c) => ({ id: String(c.id), author: c.author, createdAt: c.createdAt.toISOString(), body: c.body })),
+    attachments: files.recordset.map(toAttachment),
     canDecide: pending && canDecide(caller, meta, requestScope(row)),
     // Edit and withdraw run under the requester's submit scope; without it they would end in Forbidden.
     canEdit: pending && isRequester(caller, row) && scopeFor(caller, meta.modelCode, meta.code, 'submit', meta.scopeAttrs) !== null,
@@ -419,5 +425,69 @@ udf.func('addChangeRequestComment', async (input: In<'addChangeRequestComment'>,
     const body = textOf('body', input.body);
     if (typeof body !== 'string') throw new Refusal([body]);
     return ok(await addComment(tx, key, v.caller.email, body));
+  });
+}, []);
+
+// ---- E8 attachments (B-17) ----
+
+const MAX_FILE = 2 * 1024 * 1024; // the Function request limit is 4 MB, and base64 adds a third
+const MAX_FILES = 5;
+const ATTACHMENT_COLUMNS = 'CAST(id AS nvarchar(36)) AS id, fileName, contentType, size, uploadedBy, uploadedAt';
+interface AttachmentRow { id: string; fileName: string; contentType: string; size: number; uploadedBy: string; uploadedAt: Date }
+const toAttachment = (a: AttachmentRow): ChangeRequestAttachment => ({
+  id: a.id.toLowerCase(), fileName: a.fileName, contentType: a.contentType, size: a.size, uploadedBy: a.uploadedBy, uploadedAt: a.uploadedAt.toISOString(),
+});
+udf.func('addChangeRequestAttachment', async (input: In<'addChangeRequestAttachment'>, ctx: SqlContext): Promise<Result<ChangeRequestAttachment>> => {
+  const v = await visibleRequest(ctx, input.id);
+  if (!v) throw forbidden(input.id);
+  const fileName = typeof input.fileName === 'string' ? input.fileName.trim() : '';
+  if (!fileName || fileName.length > 255) return fail([fe('fileName', 'invalid', 'A file name of 1 to 255 characters')]);
+  const contentType = typeof input.contentType === 'string' && input.contentType.length <= 100 && input.contentType ? input.contentType : 'application/octet-stream';
+  const raw = typeof input.content === 'string' ? input.content : '';
+  if (!raw || raw.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(raw)) return fail([fe('content', 'invalid', 'The file is empty or not base64')]);
+  const bytes = Buffer.from(raw, 'base64');
+  if (bytes.length > MAX_FILE) return fail([fe('content', 'tooLong', 'At most 2 MB per file')]);
+  const key = String(v.row.id);
+  return inTx(v.db, async (tx) => {
+    const row = await loadRequest(tx, key, true);
+    if (!row || !canSeeRequest(v.caller, v.meta, requestScope(row))) throw forbidden(input.id);
+    if (row.state !== 'pending') return fail([fe(null, 'invalid', 'This request is closed')]);
+    const n = await tx.request().input('id', sql.UniqueIdentifier, key)
+      .query<{ n: number }>('SELECT COUNT(*) AS n FROM mdm.ChangeRequestAttachment WHERE changeRequestId = @id');
+    if (n.recordset[0].n >= MAX_FILES) return fail([fe(null, 'invalid', 'At most {MAX_FILES} files per request', { MAX_FILES })]);
+    const r = await tx.request().input('id', sql.UniqueIdentifier, key).input('f', sql.NVarChar(255), fileName).input('t', sql.NVarChar(100), contentType)
+      .input('s', sql.Int, bytes.length).input('c', sql.VarBinary(sql.MAX), bytes).input('by', sql.NVarChar(254), v.caller.email)
+      .query<AttachmentRow>(`INSERT INTO mdm.ChangeRequestAttachment (changeRequestId, fileName, contentType, size, content, uploadedBy)
+        OUTPUT CAST(inserted.id AS nvarchar(36)) AS id, inserted.fileName, inserted.contentType, inserted.size, inserted.uploadedBy, inserted.uploadedAt
+        VALUES (@id, @f, @t, @s, @c, @by)`);
+    return ok(toAttachment(r.recordset[0]));
+  });
+}, []);
+
+udf.func('getChangeRequestAttachment', async (input: In<'getChangeRequestAttachment'>, ctx: SqlContext): Promise<{ fileName: string; contentType: string; content: string } | null> => {
+  if (typeof input.attachmentId !== 'string' || !GUID.test(input.attachmentId)) return null;
+  const v = await visibleRequest(ctx, input.id);
+  if (!v) return null;
+  const r = await v.db.request().input('id', sql.UniqueIdentifier, String(v.row.id)).input('a', sql.UniqueIdentifier, input.attachmentId)
+    .query<{ fileName: string; contentType: string; content: Buffer }>(
+      'SELECT fileName, contentType, content FROM mdm.ChangeRequestAttachment WHERE id = @a AND changeRequestId = @id');
+  const f = r.recordset[0];
+  return f ? { fileName: f.fileName, contentType: f.contentType, content: f.content.toString('base64') } : null;
+}, []);
+
+udf.func('deleteChangeRequestAttachment', async (input: In<'deleteChangeRequestAttachment'>, ctx: SqlContext): Promise<Result<null>> => {
+  const v = await visibleRequest(ctx, input.id);
+  if (!v || typeof input.attachmentId !== 'string' || !GUID.test(input.attachmentId)) throw forbidden(input.id);
+  const key = String(v.row.id);
+  return inTx(v.db, async (tx) => {
+    const row = await loadRequest(tx, key, true);
+    if (!row || !canSeeRequest(v.caller, v.meta, requestScope(row))) throw forbidden(input.id);
+    const f = await tx.request().input('id', sql.UniqueIdentifier, key).input('a', sql.UniqueIdentifier, input.attachmentId)
+      .query<{ uploadedBy: string }>('SELECT uploadedBy FROM mdm.ChangeRequestAttachment WHERE id = @a AND changeRequestId = @id');
+    if (!f.recordset[0]) return fail([fe(null, 'invalid', 'No such file')]);
+    if (row.state !== 'pending') return fail([fe(null, 'invalid', 'This request is closed')]);
+    if (f.recordset[0].uploadedBy.toLowerCase() !== v.caller.email.toLowerCase()) return fail([fe(null, 'invalid', 'Only the person who attached a file removes it')]);
+    await tx.request().input('a', sql.UniqueIdentifier, input.attachmentId).query('DELETE FROM mdm.ChangeRequestAttachment WHERE id = @a');
+    return ok(null);
   });
 }, []);

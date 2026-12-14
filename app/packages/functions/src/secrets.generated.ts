@@ -22,7 +22,9 @@
 
 declare module '@microsoft/fabric-user-data-functions' {
   interface RayfinSecretRegistry {
+    MDM_APP_URL: string;
     MDM_BOOTSTRAP_ADMIN: string;
+    MDM_NOTIFY_EVENTSTREAM: string;
     MDM_SQL_DATABASE: string;
     MDM_SQL_SERVER: string;
   }

@@ -11,7 +11,10 @@ import {
 import { loadEntity, loadRules, toField, type EntityMeta } from './catalog.js';
 import { canSeeRequest, isRequester } from './change-requests.js';
 import { TRANSITIONS, validateValues } from './validate.js';
+import { emit } from './outbox.js';
 import { refuse } from './refuse.js';
+import { fe } from './errors.js';
+export { fe };
 
 export type Channel = 'ui' | 'grid' | 'import' | 'api' | 'rollback';
 
@@ -27,7 +30,6 @@ const BY_FIELD: FieldDef = { code: 'modifiedBy', type: 'text', length: 254, mand
 
 export const ok = <T>(value: T): Result<T> => ({ ok: true, value });
 export const fail = <T>(errors: FieldError[]): Result<T> => ({ ok: false, errors });
-export const fe = (field: string | null, code: FieldError['code'], message: string): FieldError => ({ field, code, message });
 export const channelOf = (c: unknown): Channel => (c === 'ui' || c === 'grid' ? c : 'api');
 
 /** Thrown inside a transaction to roll back and return field errors. */
@@ -92,8 +94,8 @@ export async function referenceErrors(tx: sql.Transaction, meta: EntityMeta, val
       .query<{ code: string; status: string }>(`SELECT code, status FROM ${schemaIdent(a.reference.modelCode)}.${ident(a.reference.entityCode)} WHERE code = @c`);
     const status = r.recordset[0]?.status;
     if (status) values[a.code] = r.recordset[0].code;
-    if (!status) errors.push(fe(a.code, 'reference', `No ${a.reference.entityCode} with code ${String(v)}`));
-    else if (status === 'retired') errors.push(fe(a.code, 'reference', `${a.reference.entityCode} ${String(v)} is retired`));
+    if (!status) errors.push(fe(a.code, 'reference', 'No {entityCode} with code {p}', { entityCode: a.reference.entityCode, p: String(v) }));
+    else if (status === 'retired') errors.push(fe(a.code, 'reference', '{entityCode} {p} is retired', { entityCode: a.reference.entityCode, p: String(v) }));
   }
   return errors;
 }
@@ -117,7 +119,7 @@ export function maskMember(meta: EntityMeta, policy: FieldPolicy, row: MemberRow
 export function forbiddenErrors(meta: EntityMeta, policy: FieldPolicy, given: Record<string, unknown>, ...rowScopes: (string | null)[][]): FieldError[] {
   const writable = rowScopes.map((s) => writableIn(policy, s));
   return meta.attributes.filter((a) => Object.hasOwn(given, a.code) && !writable.every((w) => w.has(a.code)))
-    .map((a) => fe(a.code, 'forbiddenField', `${a.name} can't be changed with your access`));
+    .map((a) => fe(a.code, 'forbiddenField', `{name} can't be changed with your access`, { name: a.name }));
 }
 
 export function scopeError(meta: EntityMeta): FieldError {
@@ -135,6 +137,10 @@ export async function writeHistory(
     .input('cr', sql.UniqueIdentifier, changeRequestId).input('rf', sql.Int, restoredFrom)
     .query(`INSERT INTO mdm.MemberHistory (modelCode, entityCode, memberCode, version, status, name, [values], changedBy, channel, changeRequestId, restoredFrom)
             VALUES (@m, @e, @c, @v, @s, @n, @vals, @by, @ch, @cr, @rf)`);
+  await emit(tx, {
+    kind: 'member.changed', modelCode: meta.modelCode, entityCode: meta.code, memberCode: row.code,
+    changeRequestId, version: row.version, actorEmail: by, channel,
+  });
 }
 
 /** A member's name and attribute values at `version`, from its history snapshot; null when there is none. */
@@ -238,7 +244,7 @@ export async function checkCreate(
     const unwritable = (e: FieldError) => rights && e.code === 'required' && e.field !== null && bestAccess(policy, e.field) !== 'write'
       && !Object.hasOwn(given, e.field);
     errors.push(...v.errors.map((e) => (unwritable(e)
-      ? fe(e.field, 'required', `Only someone with access to ${name.get(e.field!)} can create this member`) : e)));
+      ? fe(e.field, 'required', 'Only someone with access to {p} can create this member', { p: name.get(e.field!) }) : e)));
   }
   if (errors.length || !v.ok) throw new Refusal(errors);
   const code = input.code as string;
@@ -294,7 +300,7 @@ export const editMember = (input: { name?: string | null; values?: Record<string
 
 export const statusChange = (status: unknown): Change => (stored) => {
   if (!STATUSES.has(status as MemberStatus) || !TRANSITIONS[stored.status].includes(status as MemberStatus)) {
-    return [fe('status', 'transition', `Cannot change status from ${stored.status} to ${String(status)}`)];
+    return [fe('status', 'transition', 'Cannot change status from {status} to {p}', { status: stored.status, p: String(status) })];
   }
   return { values: { ...stored.values }, name: stored.name, status: status as MemberStatus };
 };

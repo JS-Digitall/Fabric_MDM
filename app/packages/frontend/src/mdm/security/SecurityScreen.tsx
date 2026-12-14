@@ -5,6 +5,7 @@ import { formatRoute } from '../route';
 import { AccessTab } from './AccessTab';
 import { ChangeLogTab } from './ChangeLogTab';
 import { FieldAccessTab } from './FieldAccessTab';
+import { NotificationsToggle } from './NotificationsToggle';
 import { OwnersEditor } from './OwnersEditor';
 
 type Tab = 'access' | 'fields' | 'log';
@@ -54,6 +55,7 @@ export function SecurityScreen({ catalog, model, entity, onChanged }: {
           <header className="flex flex-col gap-3">
             <PageHeader title={e?.name ?? m?.name ?? 'All models'} meta={m && (e ? <span className="font-monospace">{`${m.code}.${e.code}`}</span> : '(whole model)')} />
             {m && <OwnersEditor key={here} modelCode={m.code} entityCode={e?.code ?? null} owners={(e ?? m).owners} onSaved={onChanged} />}
+            {m && !e && m.canAdmin && <NotificationsToggle key={`n-${m.code}`} modelCode={m.code} />}
           </header>
           <Tabs key={here} tabs={['access', ...(e ? ['fields' as const] : []), ...((m ? m.canAdmin : global) ? ['log' as const] : [])]}>
             {(t) => t === 'access' ? <AccessTab model={m} entity={e} global={global} />

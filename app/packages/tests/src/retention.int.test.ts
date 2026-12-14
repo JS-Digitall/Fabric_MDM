@@ -1,5 +1,5 @@
 import sql from 'mssql';
-import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest';
 import type { RetentionCategory } from '@rayfin-app/shared';
 import { signInAs, type TestClient } from './client.js';
 import { grant, uniqueCode } from './db.js';
@@ -8,7 +8,8 @@ import { sqlAdmin, sqlApp } from './sql.js';
 const ADMIN = 'retention-admin@example.com';
 const OLD = 'DATEADD(day, -100, SYSUTCDATETIME())';
 const NOW = 'SYSUTCDATETIME()';
-const ALL: RetentionCategory[] = ['history', 'changeRequests', 'securityLog'];
+const FIRST: RetentionCategory[] = ['history', 'changeRequests', 'securityLog'];
+const ALL: RetentionCategory[] = [...FIRST, 'releases', 'outbox', 'attachments'];
 
 let admin: TestClient;
 let steward: TestClient;
@@ -43,7 +44,11 @@ beforeAll(async () => {
   steward = await signInAs('retention-steward@example.com');
   await clearPolicies();
 });
-afterAll(clearPolicies);
+afterAll(async () => {
+  await clearPolicies();
+  // Put back the default migration 10 seeds, for tests that run later.
+  await admin.functions.setRetention.invoke({ input: { category: 'outbox', keepDays: 30 } });
+});
 
 describe('retention (B-18)', () => {
   test('only a global administrator can see, set or run retention', async () => {
@@ -62,7 +67,7 @@ describe('retention (B-18)', () => {
       const r = await admin.functions.setRetention.invoke({ input: { category: 'history', keepDays } });
       expect(r, String(keepDays)).toMatchObject({ ok: false, errors: [{ field: 'keepDays', code: 'invalid' }] });
     }
-    const r = await admin.functions.setRetention.invoke({ input: { category: 'attachments' as RetentionCategory, keepDays: 30 } });
+    const r = await admin.functions.setRetention.invoke({ input: { category: 'members' as RetentionCategory, keepDays: 30 } });
     expect(r).toMatchObject({ ok: false, errors: [{ field: 'category', code: 'invalid' }] });
   });
 
@@ -89,7 +94,7 @@ describe('retention (B-18)', () => {
     const rejected = await request('R', 'rejected', NOW);
     await (await sqlAdmin()).request().query(`INSERT INTO mdm.SecurityLog (at, byEmail, action) VALUES (${OLD}, 'old@example.com', 'grant')`);
 
-    for (const category of ALL) expect((await admin.functions.setRetention.invoke({ input: { category, keepDays: 30 } })).ok).toBe(true);
+    for (const category of FIRST) expect((await admin.functions.setRetention.invoke({ input: { category, keepDays: 30 } })).ok).toBe(true);
 
     const dry = await admin.functions.applyRetention.invoke({ input: { dryRun: true } });
     if (!dry.ok) throw new Error('dry run failed');
@@ -124,5 +129,126 @@ describe('retention (B-18)', () => {
     const r = await app.request().input('cut', sql.DateTime2(3), new Date(Date.now() + 86_400_000))
       .query<{ deleted: number }>('EXEC mdm.PurgeSecurityLog @cutoff = @cut, @batch = 1000');
     expect(r.recordset[0].deleted).toBe(0);
+  });
+});
+
+describe('release pruning and outbox cleanup (E5)', () => {
+  const p = uniqueCode('rp');
+  const attr = { code: 'color', name: 'color', dataType: 'text', length: 20, mandatory: false, defaultValue: null, displayWidth: null, description: null, reference: null } as never;
+  const publish = async (entityCode: string) => {
+    const r = await admin.functions.publishEntity.invoke({ input: { modelCode: p, entityCode } });
+    if (!r.ok) throw new Error('publish failed');
+  };
+  const age = (entityCode: string, numbers: string) => sqlAdmin().then((db) => db.request().input('m', p).input('e', entityCode)
+    .query(`UPDATE mdm.Release SET publishedAt = ${OLD} WHERE modelCode = @m AND entityCode = @e AND number IN (${numbers})`));
+  const releases = async (entityCode: string) => (await admin.functions.listReleases.invoke({ input: { modelCode: p, entityCode } })).map((r) => r.number);
+  const pubReleases = async (entityCode: string) => (await (await sqlAdmin()).request()
+    .query<{ n: number }>(`SELECT DISTINCT releaseNumber AS n FROM [pub].[${p}_${entityCode}] ORDER BY releaseNumber`)).recordset.map((r) => r.n);
+  const apply = async (dryRun = false) => {
+    const r = await admin.functions.applyRetention.invoke({ input: { dryRun } });
+    if (!r.ok) throw new Error('run failed');
+    return r.value;
+  };
+  const policy = async (category: RetentionCategory) => {
+    expect((await admin.functions.setRetention.invoke({ input: { category, keepDays: 30 } })).ok).toBe(true);
+  };
+
+  beforeAll(async () => {
+    expect((await admin.functions.createModel.invoke({ input: { code: p, name: 'Prune' } })).ok).toBe(true);
+    for (const e of ['Three', 'Only', 'Gone', 'Dry']) {
+      expect((await admin.functions.createEntity.invoke({ input: { modelCode: p, code: e, name: e, isReference: false } })).ok).toBe(true);
+      expect((await admin.functions.addAttribute.invoke({ input: { modelCode: p, entityCode: e, attribute: attr } })).ok).toBe(true);
+      expect((await admin.functions.createMember.invoke({ input: { modelCode: p, entityCode: e, code: 'A', values: { color: 'red' } } })).ok).toBe(true);
+      // Created members are drafts; releases only copy active ones, and the pub rows are what pruning must delete.
+      await (await sqlAdmin()).request().query(`UPDATE [${p}].[${e}] SET status = 'active'`);
+    }
+  });
+  afterEach(clearPolicies);
+
+  test('releases older than the cutoff are pruned, the latest kept', async () => {
+    for (let i = 0; i < 3; i++) await publish('Three');
+    await age('Three', '1, 2, 3');
+    await policy('releases');
+    const run = await apply();
+    expect(run.categories.find((c) => c.category === 'releases')?.count).toBe(2);
+    expect(await releases('Three')).toEqual([3]);
+    expect(await pubReleases('Three')).toEqual([3]);
+  });
+
+  test("an entity's only release is kept even when old", async () => {
+    await publish('Only');
+    await age('Only', '1');
+    await policy('releases');
+    await apply();
+    expect(await releases('Only')).toEqual([1]);
+  });
+
+  test('a release whose pub table is gone is still removed', async () => {
+    await publish('Gone');
+    await publish('Gone');
+    await age('Gone', '1, 2');
+    await (await sqlAdmin()).request().query(`DROP TABLE [pub].[${p}_Gone]`);
+    await policy('releases');
+    await apply();
+    expect(await releases('Gone')).toEqual([2]);
+  });
+
+  test('dry run counts releases without deleting', async () => {
+    await publish('Dry');
+    await publish('Dry');
+    await age('Dry', '1, 2');
+    await policy('releases');
+    const run = await apply(true);
+    expect(run.categories.find((c) => c.category === 'releases')?.count).toBeGreaterThanOrEqual(1);
+    expect(await releases('Dry')).toEqual([2, 1]);
+  });
+
+  test('outbox cleanup keeps pending and dead events', async () => {
+    const db = await sqlAdmin();
+    const ins = (state: string) => db.request().input('m', p).input('s', state).query<{ id: string }>(
+      `INSERT INTO mdm.Outbox (at, kind, modelCode, entityCode, state) OUTPUT inserted.id VALUES (${OLD}, 'member.changed', @m, 'Three', @s)`);
+    const ids = [] as string[];
+    for (const s of ['done', 'pending', 'dead']) ids.push((await ins(s)).recordset[0].id);
+    await policy('outbox');
+    await apply();
+    const left = await db.request().query<{ state: string }>(`SELECT state FROM mdm.Outbox WHERE id IN (${ids.join(',')}) ORDER BY id`);
+    expect(left.recordset.map((r) => r.state)).toEqual(['pending', 'dead']);
+  });
+});
+
+describe('attachment retention (E8)', () => {
+  const attach = async (requestId: string) => {
+    const r = await (await sqlAdmin()).request().input('id', sql.UniqueIdentifier, requestId)
+      .query<{ id: string }>(`INSERT INTO mdm.ChangeRequestAttachment (changeRequestId, fileName, contentType, size, content, uploadedBy)
+        OUTPUT inserted.id VALUES (@id, 'a.pdf', 'application/pdf', 3, 0x010203, 'x@example.com')`);
+    return r.recordset[0].id;
+  };
+  const exists = async (id: string) => ((await (await sqlAdmin()).request().input('id', sql.UniqueIdentifier, id)
+    .query<{ n: number }>('SELECT COUNT(*) AS n FROM mdm.ChangeRequestAttachment WHERE id = @id')).recordset[0].n === 1);
+
+  test('drops attachments of requests closed before the cutoff, keeps open and recent ones and the requests', async () => {
+    await clearPolicies();
+    const oldClosed = await request('AT1', 'approved', OLD);
+    const oldOpen = await request('AT2', 'pending', OLD);
+    const recent = await request('AT3', 'rejected', NOW);
+    const [a, b, c] = [await attach(oldClosed), await attach(oldOpen), await attach(recent)];
+    expect((await admin.functions.setRetention.invoke({ input: { category: 'attachments', keepDays: 30 } })).ok).toBe(true);
+    const run = await admin.functions.applyRetention.invoke({ input: { dryRun: false } });
+    if (!run.ok) throw new Error('run failed');
+    expect(run.value.categories.find((x) => x.category === 'attachments')?.count).toBeGreaterThanOrEqual(1);
+    expect([await exists(a), await exists(b), await exists(c)]).toEqual([false, true, true]);
+    expect(await requestExists(oldClosed)).toBe(true);
+    await clearPolicies();
+  });
+
+  test('deleting an expired request deletes its attachments', async () => {
+    await clearPolicies();
+    const gone = await request('AT4', 'withdrawn', OLD);
+    const a = await attach(gone);
+    await admin.functions.setRetention.invoke({ input: { category: 'changeRequests', keepDays: 30 } });
+    await admin.functions.applyRetention.invoke({ input: { dryRun: false } });
+    expect(await requestExists(gone)).toBe(false);
+    expect(await exists(a)).toBe(false);
+    await clearPolicies();
   });
 });

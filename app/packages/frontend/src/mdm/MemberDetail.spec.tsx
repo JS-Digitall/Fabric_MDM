@@ -37,6 +37,18 @@ describe('MemberDetail', () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 
+  it('a reference with more than 500 choices searches as you type', async () => {
+    serve(memberFixture('C1', { status: 'draft' }));
+    const base = mdmMock.getMockImplementation()!;
+    mdmMock.mockImplementation((async (name: string, input: { search?: string }) => (name === 'queryMembers'
+      ? { rows: input.search ? [memberFixture('APAC')] : [memberFixture('EMEA')], nextCursor: input.search ? null : 'more' }
+      : base(name as never, input as never))) as never);
+    renderDetail();
+    const box = await screen.findByRole('combobox', { name: /region/i });
+    fireEvent.change(box, { target: { value: 'AP' } });
+    await waitFor(() => expect(mdmMock).toHaveBeenCalledWith('queryMembers', expect.objectContaining({ entityCode: 'Region', search: 'AP', pageSize: 20 })));
+  });
+
   it('explains a conflict and offers a reload', async () => {
     serve(memberFixture('C1'), { ok: false, errors: [{ field: null, code: 'conflict', message: 'Version mismatch' }] });
     renderDetail();
@@ -407,7 +419,7 @@ describe('MemberDetail', () => {
     const detail = (x: Partial<ChangeRequestDetail> = {}): ChangeRequestDetail => ({
       ...requestFixture('r7', { code: 'C1', revision: 3 }), current: memberFixture('C1', { status: 'draft' }),
       proposed: { name: 'Proposed name', status: 'draft', values: { ...memberFixture('C1').values, segment: 'Proposed' }, masked: [] },
-      changedFields: ['name', 'segment'], comments: [], canDecide: false, canEdit: true, ...x,
+      changedFields: ['name', 'segment'], comments: [], attachments: [], canDecide: false, canEdit: true, ...x,
     });
 
     it('submits only the changed values with the base version, then shows the pending state', async () => {

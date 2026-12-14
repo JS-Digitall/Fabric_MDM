@@ -6,6 +6,7 @@ import type { MdmFunctionsSchema, ReleaseDto, Result } from '@rayfin-app/shared'
 import type { SqlContext } from '../db.js';
 import { ident } from '../query.js';
 import { context, fail, fe, inTx, ok, table } from './member-core.js';
+import { emit } from './outbox.js';
 import { publicationColumns, publicationTableName } from './publication.js';
 
 type In<K extends keyof MdmFunctionsSchema> = MdmFunctionsSchema[K]['input']['input'];
@@ -24,7 +25,7 @@ udf.func('publishEntity', async (input: In<'publishEntity'>, ctx: SqlContext): P
   const c = await context(ctx, input.modelCode, input.entityCode, 'admin');
   const note = typeof input.note === 'string' && input.note.trim() ? input.note.trim() : null;
   if (input.note !== undefined && input.note !== null && typeof input.note !== 'string') return fail([fe('note', 'invalid', 'Note must be text')]);
-  if (note && note.length > MAX_NOTE) return fail([fe('note', 'invalid', `Note is at most ${MAX_NOTE} characters`)]);
+  if (note && note.length > MAX_NOTE) return fail([fe('note', 'invalid', 'Note is at most {MAX_NOTE} characters', { MAX_NOTE })]);
   const { modelCode: model, code: entity } = c.meta;
   const target = publicationTableName(model, entity);
   const cols = publicationColumns(c.meta.attributes);
@@ -40,7 +41,7 @@ udf.func('publishEntity', async (input: In<'publishEntity'>, ctx: SqlContext): P
        WHERE modelCode + '_' + entityCode = @t AND NOT (modelCode = @m AND entityCode = @e)`);
     if (clash.recordset.length) {
       const o = clash.recordset[0];
-      return fail<ReleaseDto>([fe('entityCode', 'conflict', `Table pub.${model}_${entity} already holds releases of ${o.modelCode}.${o.entityCode}`)]);
+      return fail<ReleaseDto>([fe('entityCode', 'conflict', 'Table pub.{model}_{entity} already holds releases of {modelCode}.{entityCode}', { model, entity, modelCode: o.modelCode, entityCode: o.entityCode })]);
     }
     const { n: number, at } = head.recordset[0];
     const exists = await tx.request().input('t', sql.NVarChar(300), target).query<{ name: string }>('SELECT name FROM sys.columns WHERE object_id = OBJECT_ID(@t)');
@@ -62,6 +63,7 @@ udf.func('publishEntity', async (input: In<'publishEntity'>, ctx: SqlContext): P
     await rq().input('n', sql.Int, number).input('by', sql.NVarChar(254), row.publishedBy).input('at', sql.DateTime2(3), at)
       .input('cnt', sql.Int, row.memberCount).input('note', sql.NVarChar(MAX_NOTE), note)
       .query('INSERT INTO mdm.Release (modelCode, entityCode, number, publishedBy, publishedAt, memberCount, note) VALUES (@m, @e, @n, @by, @at, @cnt, @note)');
+    await emit(tx, { kind: 'release.published', modelCode: model, entityCode: entity, version: number, actorEmail: row.publishedBy });
     return ok(toDto(row, model, entity));
   });
 });

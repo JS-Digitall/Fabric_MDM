@@ -326,7 +326,7 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
         />
         <div className="flex flex-wrap items-center gap-2">
           <input type="search" aria-label="Search members by code or name" disabled={dirty}
-            placeholder={dirty ? 'Save or discard changes first' : 'Search code or name, then Enter'}
+            placeholder={dirty ? 'Save or discard changes first' : 'Code or name starts with (*x: contains)'}
             className={cn(controlClass, 'max-w-72')} value={draft}
             onChange={(e) => { setDraft(e.target.value); if (e.target.value === '') setQ((s) => (s.search ? { ...s, search: '' } : s)); }}
             onKeyDown={(e) => { if (e.key === 'Enter') setQ((s) => ({ ...s, search: draft.trim() })); }} />

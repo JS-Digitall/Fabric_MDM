@@ -1,6 +1,7 @@
 // Duplicate matching (phase 4b, B-11): keys values per rule field and compares a candidate with a pool of members.
 // Pure: findDuplicates and the import preview feed it rows they are allowed to read.
 import type { AttributeDto, DataType, DuplicateMatch, DuplicateRuleDto, FieldError, MatchMethod, MemberStatus, MemberValue } from '@rayfin-app/shared';
+import { fe } from './errors.js';
 
 export interface PoolRow { code: string; name: string | null; status: MemberStatus; values: Record<string, MemberValue> }
 export interface Candidate { code?: string; name: string | null; values: Record<string, MemberValue> }
@@ -137,7 +138,6 @@ export function matchDuplicates(rules: DuplicateRuleDto[], types: Record<string,
 /** The distinct fields used by `rules`. */
 export const ruleFields = (rules: DuplicateRuleDto[]): string[] => [...new Set(rules.flatMap((r) => r.fields.map((f) => f.field)))];
 
-const fe = (field: string | null, code: FieldError['code'], message: string): FieldError => ({ field, code, message });
 
 /** Validation of a rule against the entity's attributes and its other rules (the per-entity cap is the caller's). */
 export function ruleErrors(attrs: AttributeDto[], others: DuplicateRuleDto[], input: { name: unknown; fields: unknown }): FieldError[] {
@@ -152,9 +152,9 @@ export function ruleErrors(attrs: AttributeDto[], others: DuplicateRuleDto[], in
     const at = `fields.${i}`;
     const { field, method, threshold } = (f ?? {}) as Record<string, unknown>;
     const type = typeof field === 'string' ? types.get(field.toLowerCase()) : undefined;
-    if (!type) { errors.push(fe(at, 'invalid', `Unknown field ${String(field)}`)); return; }
+    if (!type) { errors.push(fe(at, 'invalid', 'Unknown field {p}', { p: String(field) })); return; }
     const key = (field as string).toLowerCase();
-    if (seen.has(key)) { errors.push(fe(at, 'invalid', `${String(field)} is used twice`)); return; }
+    if (seen.has(key)) { errors.push(fe(at, 'invalid', '{p} is used twice', { p: String(field) })); return; }
     seen.add(key);
     if (!METHODS.has(method as MatchMethod)) errors.push(fe(at, 'invalid', 'Unknown method'));
     else if (method === 'fuzzy' && type !== 'text') errors.push(fe(at, 'invalid', 'Similar matching only works on text'));

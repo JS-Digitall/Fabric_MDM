@@ -7,6 +7,7 @@ import {
 import { show, useAction } from '../form';
 import { formatRoute } from '../route';
 import { KIND_LABEL, REASON_REQUIRED, STALE_TEXT } from '../lifecycle';
+import { Attachments } from './Attachments';
 import { Age, RequestState } from './RequestInbox';
 
 type Load = { state: 'loading' } | { state: 'error'; message: string } | { state: 'ready'; detail: ChangeRequestDetail | null };
@@ -149,6 +150,8 @@ export function RequestDetail({ catalog, id, onDecided }: { catalog: CatalogDto;
         )}
         <FormErrors errors={talk.otherErrors(['body'])} />
       </section>
+
+      <Attachments requestId={d.id} files={d.attachments} open={pending} me={catalog.caller.email} onChanged={reload} />
 
       <Dialog open={rejecting} onClose={() => setRejecting(false)} title="Reject request" footer={<>
         <Button variant="secondary" onClick={() => setRejecting(false)}>Cancel</Button>

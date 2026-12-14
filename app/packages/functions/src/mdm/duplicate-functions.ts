@@ -127,7 +127,7 @@ udf.func('saveDuplicateRule', async (input: In<'saveDuplicateRule'>, ctx: SqlCon
         return ok({ id: existing.find((r) => sameId(r.id, id))!.id, name, fields });
       }
       const n = await rq().query<{ n: number }>('SELECT COUNT(*) AS n FROM mdm.DuplicateRule WITH (UPDLOCK, HOLDLOCK) WHERE entityId = @e');
-      if (n.recordset[0].n >= MAX_RULES) throw new Refusal([fe(null, 'invalid', `At most ${MAX_RULES} rules per entity`)]);
+      if (n.recordset[0].n >= MAX_RULES) throw new Refusal([fe(null, 'invalid', 'At most {MAX_RULES} rules per entity', { MAX_RULES })]);
       const r = await rq().query<{ id: string }>('INSERT INTO mdm.DuplicateRule (entityId, name, fields, updatedBy) OUTPUT inserted.id VALUES (@e, @n, @f, @by)');
       return ok({ id: String(r.recordset[0].id), name, fields });
     });

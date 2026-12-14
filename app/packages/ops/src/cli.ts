@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-// Operations CLI for a deployed Fabric MDM app: configuration promotion (B-31) and retention (B-18).
+// Operations CLI for a deployed Fabric MDM app: configuration promotion (B-31), retention (B-18) and jobs (E5).
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import type { RetentionCategory } from '@rayfin-app/shared';
+import type { JobName, RetentionCategory } from '@rayfin-app/shared';
+import { queryFailures } from './alerts.js';
 import { exportConfig, importConfig, type Fns } from './runner.js';
 import { signInDeployment } from './target.js';
 
@@ -12,14 +13,20 @@ const USAGE = `Usage (from app/): npm run ops -- <command>
   config export --out <file> [--with-reference-data]
   config import --file <file> [--apply] [--allow-conflicts] [--with-reference-data]
   retention show
-  retention set <history|changeRequests|securityLog> <days|off>
+  retention set <history|changeRequests|securityLog|releases|outbox|attachments> <days|off>
   retention run [--apply]
+  jobs show
+  jobs run [--job <outbox|retention>] [--force]
+  jobs enable|disable <outbox|retention>
+  outbox retry <event id> | --dead
+  alerts check [--timespan PT1H]
 
 Every command takes --deployment <name> (an entry in rayfin/.deployments.json; default: the active one,
 or MDM_FABRIC_API_URL and MDM_FABRIC_PUBLISHABLE_KEY). Sign-in uses the Rayfin CLI's cached Entra token,
 or MDM_ENTRA_TOKEN when set. Without --apply, import and run change nothing.`;
 
-const CATEGORIES: RetentionCategory[] = ['history', 'changeRequests', 'securityLog'];
+const CATEGORIES: RetentionCategory[] = ['history', 'changeRequests', 'securityLog', 'releases', 'outbox', 'attachments'];
+const JOBS: JobName[] = ['outbox', 'retention'];
 // npm run changes into app/; paths are relative to where the user typed the command.
 const path = (p: string) => resolve(process.env.INIT_CWD ?? process.cwd(), p);
 
@@ -30,6 +37,7 @@ async function main(argv: string[]): Promise<void> {
       out: { type: 'string' }, file: { type: 'string' }, deployment: { type: 'string' },
       apply: { type: 'boolean', default: false }, 'allow-conflicts': { type: 'boolean', default: false },
       'with-reference-data': { type: 'boolean', default: false }, help: { type: 'boolean', short: 'h', default: false },
+      job: { type: 'string' }, timespan: { type: 'string', default: 'PT1H' }, force: { type: 'boolean', default: false }, dead: { type: 'boolean', default: false },
     },
   });
   if (o.help || !area) { console.log(USAGE); return; }
@@ -75,6 +83,47 @@ async function main(argv: string[]): Promise<void> {
     for (const c of run.categories) console.log(`${c.category.padEnd(15)} older than ${c.cutoff}: ${c.count} ${run.dryRun ? 'would be deleted' : 'deleted'}`);
     if (run.dryRun) console.log('Dry run: nothing deleted. Pass --apply to delete.');
     else if (!run.complete) console.log('Stopped at the time budget; run again to continue.');
+    return;
+  }
+  if (area === 'jobs' && cmd === 'show') {
+    const { jobs, outbox } = await (await connect()).listJobs.invoke({ input: {} });
+    for (const j of jobs) {
+      const last = j.lastOutcome ? `last ${j.lastOutcome} at ${j.lastFinishedAt ?? j.lastStartedAt} by ${j.lastRunBy}` : 'never run';
+      console.log(`${j.name.padEnd(10)} ${j.enabled ? 'enabled ' : 'disabled'} ${j.running ? 'running' : `due ${j.dueAt}`}  ${last}`);
+      if (j.lastOutcome === 'failed') console.log(`           ${JSON.stringify(j.lastResult)}`);
+    }
+    console.log(`outbox: ${outbox.pending} pending, ${outbox.done} done, ${outbox.dead} dead`);
+    return;
+  }
+  if (area === 'jobs' && cmd === 'run') {
+    if (o.job && !JOBS.includes(o.job as JobName)) throw new Error(`--job is one of ${JOBS.join(', ')}`);
+    const out = await (await connect()).runJobs.invoke({ input: { ...(o.job ? { jobs: [o.job as JobName] } : {}), force: o.force } });
+    if (!out.length) console.log('No job was due. Pass --force to run anyway.');
+    for (const j of out) console.log(`${j.name.padEnd(10)} ${j.outcome} ${JSON.stringify(j.result)}`);
+    return;
+  }
+  if (area === 'jobs' && (cmd === 'enable' || cmd === 'disable')) {
+    const [name] = rest;
+    if (!JOBS.includes(name as JobName)) throw new Error(`jobs ${cmd} <${JOBS.join('|')}>`);
+    const r = await (await connect()).setJobEnabled.invoke({ input: { name: name as JobName, enabled: cmd === 'enable' } });
+    if (!r.ok) throw new Error(r.errors.map((e) => e.message).join('; '));
+    console.log(`${name}: ${r.value.enabled ? 'enabled' : 'disabled'}`);
+    return;
+  }
+  if (area === 'outbox' && cmd === 'retry') {
+    const [id] = rest;
+    if (!o.dead && !(id && /^\d+$/.test(id))) throw new Error('outbox retry <event id> | --dead');
+    const r = await (await connect()).retryOutbox.invoke({ input: o.dead ? { dead: true } : { id: Number(id) } });
+    if (!r.ok) throw new Error(r.errors.map((e) => e.message).join('; '));
+    console.log(`${r.value.retried} dead deliveries moved back to pending`);
+    return;
+  }
+  if (area === 'alerts' && cmd === 'check') {
+    // Telemetry comes from the active deployment of the Rayfin CLI, whatever --deployment says.
+    const failures = await queryFailures(o.timespan);
+    const r = await (await connect()).raiseAlerts.invoke({ input: { failures } });
+    if (!r.ok) throw new Error(r.errors.map((e) => e.message).join('; '));
+    console.log(`${r.value.received} failed calls in ${o.timespan}, ${r.value.new} new, ${r.value.notified} messages sent`);
     return;
   }
   throw new Error(`Unknown command '${[area, cmd].filter(Boolean).join(' ')}'\n\n${USAGE}`);

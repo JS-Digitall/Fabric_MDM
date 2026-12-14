@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.0 (2026-12-14)
+
+- **Outbox:** every member change, change request event (submitted, updated, withdrawn, decided, commented) and publish writes an outbox event in the same transaction. Keys only, no attribute values.
+- **Jobs:** `runJobs` dispatches outbox events and runs retention once a day, within the Function time limit; `listJobs`, `setJobEnabled` and `retryOutbox` manage them. The ops CLI has `jobs` and `outbox` commands.
+- **Retention:** new categories `releases` (keeps each entity's latest release) and `outbox` (30 days by default).
+- **Notifications:** change requests notify approvers and requesters by email and post to a Teams channel per model, through an Eventstream and Fabric Activator. Model administrators switch it on per model; bulk actions send one summary. Messages carry names and links, never values.
+- **Alerts:** `npm run ops -- alerts check`, run by the jobs' scheduled task, emails global administrators about calls that failed with an internal error, publication included. Each failure is reported once.
+- **Attachments:** files on change requests (up to 2 MB, 5 per request), visible to whoever sees the request; the uploader removes them while the request is open. New retention category `attachments`.
+- **Scale:** search matches the start of code or name, using the indexes; a leading `*` still matches anywhere. A reference with more than 500 choices becomes a text box that searches as you type.
+- **Service principals (E6):** not possible yet. Fabric Apps does not issue a session for an app-only token; [docs/api.md](docs/api.md#2-access) documents the blocker and how to run an integration as a dedicated user account meanwhile.
+- **Message codes:** every field error carries its English `template` with `{placeholders}` and their `params` next to `message`, so a translated UI needs no server change.
+- **Whitepaper:** [docs/whitepaper/fabric-mdm.pdf](docs/whitepaper/fabric-mdm.pdf), built from Typst with `typst compile --root . docs/whitepaper/fabric-mdm.typ docs/whitepaper/fabric-mdm.pdf`.
+
 ## 1.1.0 (unreleased)
 
 Production readiness. The 100,000-member load test and the restore rehearsal are written up in [docs/operations.md](docs/operations.md) but not yet run on a production-like environment, so the app is still not declared production-ready.

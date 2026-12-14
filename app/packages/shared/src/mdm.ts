@@ -16,6 +16,9 @@ export interface FieldError {
   code: 'required' | 'type' | 'tooLong' | 'precision' | 'range' | 'reference' | 'conflict'
     | 'transition' | 'duplicate' | 'invalid' | 'notSupported' | 'forbiddenField' | 'lastAdmin' | 'approvalRequired' | 'pending';
   message: string;
+  /** The English message with {placeholders}, and their values: the key for a translated UI (1.2). Absent on errors made in the browser. */
+  template?: string;
+  params?: Record<string, string | number | null>;
 }
 
 export type Result<T> = { ok: true; value: T } | { ok: false; errors: FieldError[] };
@@ -29,7 +32,7 @@ export interface AccessGrant {
 }
 export interface FieldRule { attributeCode: string; role: Role; access: FieldAccess; isDefault: boolean }
 export interface SecurityLogEntry {
-  id: number; at: string; byEmail: string; action: 'grant' | 'update' | 'revoke' | 'fieldAccess' | 'owners' | 'retention';
+  id: number; at: string; byEmail: string; action: 'grant' | 'update' | 'revoke' | 'fieldAccess' | 'owners' | 'retention' | 'jobs' | 'notifications';
   modelCode: string | null; entityCode: string | null; before: unknown; after: unknown;
 }
 export interface GrantInput { userEmail: string; role: Role; modelCode: string | null; entityCode: string | null; scopes: [string | null, string | null, string | null] }
@@ -156,11 +159,15 @@ export interface ChangeRequestSummary extends MemberKey {
   channel: 'ui' | 'grid' | 'import' | 'api' | 'rollback'; batchId: string | null; stale: boolean; restoredFrom: number | null;
 }
 export interface ChangeRequestComment { id: string; author: string; createdAt: string; body: string }
+/** A file on a change request (E8). The content comes from `getChangeRequestAttachment`. */
+export interface ChangeRequestAttachment { id: string; fileName: string; contentType: string; size: number; uploadedBy: string; uploadedAt: string }
+
 export interface ChangeRequestDetail extends ChangeRequestSummary {
   current: MemberRow | null;                       // masked for the viewer; null for create
   proposed: { name: string | null; status: MemberStatus; values: Record<string, MemberValue>; masked: string[] };
   changedFields: string[];                         // 'name' | 'status' | attribute codes; masked ones included
   comments: ChangeRequestComment[];
+  attachments: ChangeRequestAttachment[];
   canDecide: boolean; canEdit: boolean;            // canEdit = requester and pending
 }
 export type BatchSubmitResult = { code: string; ok: true; request: ChangeRequestSummary } | { code: string; ok: false; errors: FieldError[] };
@@ -195,6 +202,12 @@ export type ChangeRequestFunctionsSchema = {
   };
   getChangeRequest: { input: { input: { id: string } }; output: ChangeRequestDetail | null };
   addChangeRequestComment: { input: { input: { id: string; body: string } }; output: Result<ChangeRequestComment> };
+  /** Anyone who sees the request, while it is pending. `content` is base64; at most 2 MB and 5 files per request. */
+  addChangeRequestAttachment: { input: { input: { id: string; fileName: string; contentType: string; content: string } }; output: Result<ChangeRequestAttachment> };
+  /** null when the request or file is not visible. */
+  getChangeRequestAttachment: { input: { input: { id: string; attachmentId: string } }; output: { fileName: string; contentType: string; content: string } | null };
+  /** The uploader, while the request is pending. */
+  deleteChangeRequestAttachment: { input: { input: { id: string; attachmentId: string } }; output: Result<null> };
   rollbackMember: { input: { input: MemberKey & { toVersion: number; expectedVersion: number } }; output: Result<RollbackResult> };
 };
 
@@ -259,9 +272,40 @@ export type MdmFunctionsSchema = {
   setRetention: { input: { input: { category: RetentionCategory; keepDays: number | null } }; output: Result<RetentionPolicy | null> };
   /** Global administrators. Counts (dry run) or deletes what the policies expire; `complete: false` means run it again. */
   applyRetention: { input: { input: { dryRun: boolean } }; output: Result<RetentionRun> };
+  /** Global administrators. Runs the named jobs, or every enabled due job; rejects when a job failed. */
+  runJobs: { input: { input: { jobs?: JobName[]; force?: boolean } }; output: JobOutcome[] };
+  /** Global administrators. */
+  listJobs: { input: { input: Record<string, never> }; output: { jobs: JobStatus[]; outbox: OutboxCounts } };
+  /** Global administrators. Logged as `jobs`. */
+  setJobEnabled: { input: { input: { name: JobName; enabled: boolean } }; output: Result<JobStatus> };
+  /** Global administrators; exactly one of `id` or `dead: true`. Moves dead deliveries back to pending. Logged as `jobs`. */
+  retryOutbox: { input: { input: { id?: number; dead?: boolean } }; output: Result<{ retried: number }> };
+  /** Administrators of the model. Whether change requests in the model notify by email and Teams. */
+  /** Global administrators; the ops CLI's `alerts check`. Notifies global administrators of failed calls not reported before. At most 500. */
+  raiseAlerts: { input: { input: { failures: AlertFailure[] } }; output: Result<{ received: number; new: number; notified: number }> };
+  getNotifications: { input: { input: { modelCode: string } }; output: Result<NotificationSetting> };
+  /** Administrators of the model. Logged as `notifications`. */
+  setNotifications: { input: { input: { modelCode: string; enabled: boolean } }; output: Result<NotificationSetting> };
 } & ChangeRequestFunctionsSchema;
 
-export type RetentionCategory = 'history' | 'changeRequests' | 'securityLog';
+/** E7. `changedBy` and `changedAt` are null while the model was never switched on or off (off by default). */
+/** A failed call from telemetry: its operation_Id, Function and time. */
+export interface AlertFailure { ref: string; functionName: string; at: string }
+
+export interface NotificationSetting { modelCode: string; enabled: boolean; changedBy: string | null; changedAt: string | null }
+
+export type OutboxKind = 'member.changed' | 'request.submitted' | 'request.updated' | 'request.withdrawn'
+  | 'request.decided' | 'request.commented' | 'release.published';
+export type JobName = 'outbox' | 'retention';
+export type JobOutcomeKind = 'ok' | 'partial' | 'failed';
+export interface JobStatus {
+  name: JobName; everyMinutes: number; enabled: boolean; running: boolean; dueAt: string;
+  lastStartedAt: string | null; lastFinishedAt: string | null; lastOutcome: JobOutcomeKind | null; lastResult: unknown; lastRunBy: string | null;
+}
+export interface JobOutcome { name: JobName; outcome: JobOutcomeKind | 'skipped'; result: unknown }
+export interface OutboxCounts { pending: number; done: number; dead: number }
+
+export type RetentionCategory = 'history' | 'changeRequests' | 'securityLog' | 'releases' | 'outbox' | 'attachments';
 export interface RetentionPolicy { category: RetentionCategory; keepDays: number; updatedBy: string; updatedAt: string }
 /** `count` is what would be deleted (dry run) or what was deleted. */
 export interface RetentionRun {
