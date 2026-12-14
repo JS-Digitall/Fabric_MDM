@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.2.0 (unreleased)
+## 1.2.0 (2026-12-14)
 
 - **Outbox:** every member change, change request event (submitted, updated, withdrawn, decided, commented) and publish writes an outbox event in the same transaction. Keys only, no attribute values.
 - **Jobs:** `runJobs` dispatches outbox events and runs retention once a day, within the Function time limit; `listJobs`, `setJobEnabled` and `retryOutbox` manage them. The ops CLI has `jobs` and `outbox` commands.
