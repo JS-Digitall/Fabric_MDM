@@ -7,6 +7,7 @@ import { publicationTableName } from './publication.js';
 
 export const CATEGORIES: RetentionCategory[] = ['history', 'changeRequests', 'securityLog', 'releases', 'outbox', 'attachments'];
 const BATCH = 5000;
+const FILE_BATCH = 50;
 /** Stop starting new batches after this, well inside the 240 s Function limit. */
 export const BUDGET_MS = 200_000;
 
@@ -41,7 +42,8 @@ async function deleteBatch(db: sql.ConnectionPool, p: PolicyRow): Promise<number
   const req = db.request().input('cut', sql.DateTime2(3), p.cutoff).input('b', sql.Int, BATCH);
   if (p.category === 'history') return (await req.query(`DELETE TOP (@b) h ${FROM.history}`)).rowsAffected[0] ?? 0;
   if (p.category === 'outbox') return (await req.query(`DELETE TOP (@b) ${FROM.outbox}`)).rowsAffected[0] ?? 0;
-  if (p.category === 'attachments') return (await req.query(`DELETE TOP (@b) a ${FROM.attachments}`)).rowsAffected[0] ?? 0;
+  // Files are up to 2 MB each: a small batch keeps one statement well inside the time limit (review fix).
+  if (p.category === 'attachments') return (await req.input('fb', sql.Int, FILE_BATCH).query(`DELETE TOP (@fb) a ${FROM.attachments}`)).rowsAffected[0] ?? 0;
   if (p.category === 'securityLog') {
     return (await req.query<{ deleted: number }>('EXEC mdm.PurgeSecurityLog @cutoff = @cut, @batch = @b')).recordset[0].deleted;
   }
@@ -94,7 +96,7 @@ export async function runRetention(db: sql.ConnectionPool, dryRun: boolean, dead
         if (Date.now() > deadline) { run.complete = false; break; }
         const d = await deleteBatch(db, p);
         n += d;
-        if (d < BATCH) break;
+        if (d < (p.category === 'attachments' ? FILE_BATCH : BATCH)) break;
       }
     }
     run.categories.push({ category: p.category, keepDays: p.keepDays, cutoff: p.cutoff.toISOString(), count: n });

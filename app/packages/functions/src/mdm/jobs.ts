@@ -8,7 +8,8 @@ import { BUDGET_MS, runRetention } from './retention.js';
 import { writeLog } from './security-log.js';
 
 export interface OutboxRow extends OutboxEvent { id: number; at: Date; actionId: string | null }
-export interface OutboxHandler { name: string; handle(event: OutboxRow): Promise<void> }
+/** `kinds`: the event kinds it acts on; events no handler wants are closed without a delivery row. Omitted means every kind. */
+export interface OutboxHandler { name: string; kinds?: OutboxKind[]; handle(event: OutboxRow): Promise<void> }
 
 /** Registered handlers; E5 ships none. E7 and E4b push theirs here at module load. */
 export const handlers: OutboxHandler[] = [];
@@ -75,6 +76,17 @@ export async function dispatchOutbox(
   db: sql.ConnectionPool, hs: OutboxHandler[], deadline: number,
 ): Promise<{ done: number; failed: number; dead: number; complete: boolean }> {
   const out = { done: 0, failed: 0, dead: 0, complete: false };
+  // A large import writes thousands of member.changed events; close the ones nobody handles in one step,
+  // so request notifications are not queued behind them.
+  if (Date.now() < deadline && hs.every((h) => h.kinds)) {
+    const wanted = [...new Set(hs.flatMap((h) => h.kinds ?? []))];
+    const rq = db.request();
+    wanted.forEach((k, i) => rq.input(`k${i}`, sql.NVarChar(30), k));
+    const skip = await rq.query(`UPDATE mdm.Outbox SET state = 'done' WHERE state = 'pending'
+      ${wanted.length ? `AND kind NOT IN (${wanted.map((_, i) => `@k${i}`).join()})` : ''}
+      AND NOT EXISTS (SELECT 1 FROM mdm.OutboxDelivery d WHERE d.eventId = mdm.Outbox.id)`);
+    out.done += skip.rowsAffected[0] ?? 0;
+  }
   let after = 0;
   for (;;) {
     if (Date.now() >= deadline) return out;

@@ -114,6 +114,32 @@ test('a bulk decision with a note sends one summary per requester and no comment
   expect(sent.some((x) => x.kind === 'request.commented')).toBe(false);
 });
 
+test('a bulk decision across models respects each model setting and channel', async () => {
+  await (await sqlAdmin()).request().input('m', m).input('o', off).query(`UPDATE mdm.ChangeRequest SET state = 'withdrawn' WHERE modelCode IN (@m, @o) AND state = 'pending'`);
+  const on = await submit(req1, 'A3');
+  const silent = await submit(req2, 'A3', off);
+  await dispatch();
+  sent = [];
+  value(await admin.functions.decideChangeRequests.invoke({ input: { items: [{ id: silent.id, expectedRevision: 1 }, { id: on.id, expectedRevision: 1 }], decision: 'reject', comment: 'not now' } }));
+  await dispatch();
+  expect(people()).toEqual([['req1.nt@example.com', 'Your change request was rejected: Item A3']]);
+  expect(sent.filter((x) => x.audience === 'channel').map((x) => [x.modelCode, x.subject])).toEqual([[m, 'Change request rejected: Item A3']]);
+});
+
+test('a bulk action larger than 2,100 requests still sends its summary', async () => {
+  const db = await sqlAdmin();
+  const action = (await db.request().query<{ a: string }>('SELECT CAST(NEWID() AS nvarchar(36)) AS a')).recordset[0].a;
+  await db.request().input('m', m).input('a', action).query(`
+    WITH n AS (SELECT TOP (2200) ROW_NUMBER() OVER (ORDER BY (SELECT 1)) AS i FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+    INSERT INTO mdm.ChangeRequest (modelCode, entityCode, memberCode, kind, state, proposed, requestedBy, requestedAt, updatedAt, batchId)
+    SELECT @m, 'Item', CONCAT('BIG', i), 'create', 'pending', '{}', 'req1.nt@example.com', SYSUTCDATETIME(), SYSUTCDATETIME(), @a FROM n;
+    INSERT INTO mdm.Outbox (kind, modelCode, entityCode, memberCode, changeRequestId, actorEmail, channel, actionId)
+    SELECT 'request.submitted', modelCode, entityCode, memberCode, id, requestedBy, 'import', @a FROM mdm.ChangeRequest WHERE batchId = @a;`);
+  while (!(await dispatch()).complete); // the summary goes with the first event; the rest only need closing
+  expect(people()).toEqual([['ap.nt@example.com', '2200 change requests waiting in Notify / Item']]);
+  await db.request().input('a', action).query(`UPDATE mdm.ChangeRequest SET state = 'withdrawn' WHERE batchId = @a`);
+}, 300_000);
+
 test('a row of a bulk action committed after its summary gets a summary of its own', async () => {
   const saved = value(await req1.functions.submitChangeRequests.invoke({ input: { modelCode: m, entityCode: 'Item', channel: 'grid',
     rows: ['A2', 'A3'].map((code) => ({ code, expectedVersion: versions[`${m}.${code}`], values: { color: 'h' } })) } }));

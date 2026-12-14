@@ -349,4 +349,18 @@ export const MIGRATIONS: Migration[] = [
          CHECK (category IN ('history','changeRequests','securityLog','releases','outbox','attachments'))`,
     ],
   },
+  {
+    version: 14,
+    batches: [
+      // A bulk decision may span models: each model's summary is covered on its own (review fix).
+      `DROP TABLE mdm.NotificationAction`,
+      `CREATE TABLE mdm.NotificationAction (
+         actionId uniqueidentifier NOT NULL,
+         kind nvarchar(30) NOT NULL,
+         modelCode nvarchar(64) NOT NULL,
+         entityCode nvarchar(64) NOT NULL,
+         coveredUpToId bigint NOT NULL,
+         PRIMARY KEY (actionId, kind, modelCode, entityCode))`,
+    ],
+  },
 ];

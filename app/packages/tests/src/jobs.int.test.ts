@@ -222,3 +222,12 @@ describe('runJobs', () => {
     expect(await admin.functions.retryOutbox.invoke({ input: { dead: true } })).toMatchObject({ ok: true });
   });
 });
+
+test('events no handler wants are closed in one step, without delivery rows', async () => {
+  const id = await newEvent(); // member.changed
+  const h = { ...fake('only-requests'), kinds: ['request.submitted' as const] };
+  await dispatchOutbox(await sqlApp(), [h], Date.now() + 60_000);
+  expect(await eventState(id)).toBe('done');
+  expect(h.calls).not.toContain(id);
+  expect(await delivery(id, 'only-requests')).toBeUndefined();
+});

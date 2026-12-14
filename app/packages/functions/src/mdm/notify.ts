@@ -103,14 +103,14 @@ interface RequestDbRow {
   scopeAttr1: string | null; scopeAttr2: string | null; scopeAttr3: string | null;
 }
 
-async function loadRequests(db: sql.ConnectionPool, ids: string[]): Promise<NotifyRequest[]> {
-  const rq = db.request();
-  ids.forEach((id, i) => rq.input(`r${i}`, sql.UniqueIdentifier, id));
+/** The requests named by `which` (a subquery of ids), so a bulk action of any size is one query (review fix). */
+async function loadRequests(rq: sql.Request, which: string): Promise<NotifyRequest[]> {
   const r = await rq.query<RequestDbRow>(`SELECT CAST(c.id AS nvarchar(36)) AS id, c.modelCode, m.name AS modelName, c.entityCode, e.name AS entityName,
       c.memberCode, c.state, c.kind, c.requestedBy, c.requestedById, c.scope1, c.scope2, c.scope3, c.currentScope1, c.currentScope2, c.currentScope3,
       e.scopeAttr1, e.scopeAttr2, e.scopeAttr3
     FROM mdm.ChangeRequest c JOIN mdm.Model m ON m.code = c.modelCode JOIN mdm.Entity e ON e.modelId = m.id AND e.code = c.entityCode
-    WHERE c.id IN (${ids.map((_, i) => `@r${i}`).join()})`);
+    WHERE c.id IN (${which})
+    ORDER BY c.requestedAt, c.id`);
   return r.recordset.map((x) => ({
     id: x.id.toLowerCase(), modelCode: x.modelCode, modelName: x.modelName, entityCode: x.entityCode, entityName: x.entityName,
     memberCode: x.memberCode, state: x.state, requestedBy: x.requestedBy, requestedById: x.requestedById,
@@ -134,23 +134,25 @@ async function loadApprovers(db: sql.ConnectionPool, modelCode: string): Promise
   return [...by.values()];
 }
 
-/** The events a bulk summary covers: this action's events of this kind above what an earlier summary covered. Empty when already covered. */
-async function uncovered(db: sql.ConnectionPool, e: OutboxRow): Promise<{ ids: number[]; requestIds: string[] }> {
-  const r = await db.request().input('a', sql.UniqueIdentifier, e.actionId).input('k', sql.NVarChar(30), e.kind)
-    .query<{ id: string; changeRequestId: string }>(`SELECT o.id, CAST(o.changeRequestId AS nvarchar(36)) AS changeRequestId FROM mdm.Outbox o
-      WHERE o.actionId = @a AND o.kind = @k
-        AND o.id > ISNULL((SELECT coveredUpToId FROM mdm.NotificationAction WHERE actionId = @a AND kind = @k), 0)
-      ORDER BY o.id`);
-  // An event at or below the covered mark was part of an earlier summary.
-  if (!r.recordset.some((x) => Number(x.id) === e.id)) return { ids: [], requestIds: [] };
-  return { ids: r.recordset.map((x) => Number(x.id)), requestIds: [...new Set(r.recordset.map((x) => x.changeRequestId.toLowerCase()))] };
+const actionRequest = (db: sql.ConnectionPool, e: OutboxRow) => db.request().input('a', sql.UniqueIdentifier, e.actionId)
+  .input('k', sql.NVarChar(30), e.kind).input('m', sql.NVarChar(64), e.modelCode).input('e', sql.NVarChar(64), e.entityCode);
+// This action's events of this kind in this model and entity, above what an earlier summary covered.
+const UNCOVERED = `FROM mdm.Outbox o WHERE o.actionId = @a AND o.kind = @k AND o.modelCode = @m AND o.entityCode = @e
+  AND o.id > ISNULL((SELECT coveredUpToId FROM mdm.NotificationAction WHERE actionId = @a AND kind = @k AND modelCode = @m AND entityCode = @e), 0)`;
+
+/** The highest event id a bulk summary covers, or null when this event was part of an earlier summary. */
+async function uncovered(db: sql.ConnectionPool, e: OutboxRow): Promise<number | null> {
+  const r = await actionRequest(db, e).input('id', sql.BigInt, e.id)
+    .query<{ mine: number; maxId: string | null }>(`SELECT COUNT(CASE WHEN o.id = @id THEN 1 END) AS mine, MAX(o.id) AS maxId ${UNCOVERED}`);
+  return r.recordset[0].mine ? Number(r.recordset[0].maxId) : null;
 }
 
 async function markCovered(db: sql.ConnectionPool, e: OutboxRow, upTo: number): Promise<void> {
-  await db.request().input('a', sql.UniqueIdentifier, e.actionId).input('k', sql.NVarChar(30), e.kind).input('u', sql.BigInt, upTo)
-    .query(`MERGE mdm.NotificationAction AS t USING (SELECT @a AS actionId, @k AS kind) AS s ON t.actionId = s.actionId AND t.kind = s.kind
+  await actionRequest(db, e).input('u', sql.BigInt, upTo)
+    .query(`MERGE mdm.NotificationAction AS t USING (SELECT @a AS actionId, @k AS kind, @m AS modelCode, @e AS entityCode) AS s
+      ON t.actionId = s.actionId AND t.kind = s.kind AND t.modelCode = s.modelCode AND t.entityCode = s.entityCode
       WHEN MATCHED THEN UPDATE SET coveredUpToId = CASE WHEN t.coveredUpToId > @u THEN t.coveredUpToId ELSE @u END
-      WHEN NOT MATCHED THEN INSERT (actionId, kind, coveredUpToId) VALUES (@a, @k, @u);`);
+      WHEN NOT MATCHED THEN INSERT (actionId, kind, modelCode, entityCode, coveredUpToId) VALUES (@a, @k, @m, @e, @u);`);
 }
 
 /**
@@ -160,6 +162,7 @@ async function markCovered(db: sql.ConnectionPool, e: OutboxRow, upTo: number): 
 export function notifyHandler(db: sql.ConnectionPool, opts: { send?: (ms: NotifyMessage[]) => Promise<void>; appUrl: string }): OutboxHandler {
   return {
     name: 'notify',
+    kinds: [...NOTIFIED],
     async handle(e) {
       if (!opts.send || !NOTIFIED.has(e.kind) || !e.changeRequestId || !e.actorEmail) return;
       // A comment written with a decision carries the decision's action id: the decision's message covers it.
@@ -167,9 +170,11 @@ export function notifyHandler(db: sql.ConnectionPool, opts: { send?: (ms: Notify
       const on = await db.request().input('m', sql.NVarChar(64), e.modelCode)
         .query<{ enabled: boolean }>('SELECT enabled FROM mdm.NotificationSetting WHERE modelCode = @m');
       if (!on.recordset[0]?.enabled) return;
-      const batch = e.actionId ? await uncovered(db, e) : { ids: [e.id], requestIds: [e.changeRequestId] };
-      if (!batch.ids.length) return;
-      const reqs = await loadRequests(db, batch.requestIds);
+      const top = e.actionId ? await uncovered(db, e) : e.id;
+      if (top === null) return;
+      const reqs = e.actionId
+        ? await loadRequests(actionRequest(db, e).input('top', sql.BigInt, top), `SELECT o.changeRequestId ${UNCOVERED} AND o.id <= @top`)
+        : await loadRequests(db.request().input('r', sql.UniqueIdentifier, e.changeRequestId), '@r');
       if (!reqs.length) return;
       const users = await loadApprovers(db, e.modelCode);
       const counts = new Map<string, Recipient>();
@@ -186,7 +191,7 @@ export function notifyHandler(db: sql.ConnectionPool, opts: { send?: (ms: Notify
         channel: CHANNEL.has(e.kind), actor: e.actorEmail, appUrl: opts.appUrl, at: e.at,
       });
       if (ms.length) await opts.send(ms);
-      if (e.actionId) await markCovered(db, e, Math.max(...batch.ids));
+      if (e.actionId) await markCovered(db, e, top);
     },
   };
 }

@@ -105,3 +105,8 @@ test('v13 adds change request attachments and their retention category', async (
   const o = await (await sqlAdmin()).request().query(`SELECT OBJECT_ID('mdm.ChangeRequestAttachment') AS a`);
   expect(o.recordset[0].a).not.toBeNull();
 });
+
+test('v14 keys bulk notification marks by model and entity', async () => {
+  const c = await (await sqlAdmin()).request().query(`SELECT COL_LENGTH('mdm.NotificationAction', 'modelCode') AS m`);
+  expect(c.recordset[0].m).not.toBeNull();
+});
