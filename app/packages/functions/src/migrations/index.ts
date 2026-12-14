@@ -245,4 +245,55 @@ export const MIGRATIONS: Migration[] = [
       BOOTSTRAP_BACKFILL_BATCH,
     ],
   },
+  {
+    version: 10,
+    batches: [
+      // E5 outbox: one event per change, written in the change's transaction. Keys only, never attribute values.
+      `CREATE TABLE mdm.Outbox (
+         id bigint IDENTITY(1,1) NOT NULL PRIMARY KEY,
+         at datetime2(3) NOT NULL DEFAULT SYSUTCDATETIME(),
+         kind nvarchar(30) NOT NULL CHECK (kind IN ('member.changed','request.submitted','request.updated','request.withdrawn',
+           'request.decided','request.commented','release.published')),
+         modelCode nvarchar(64) NOT NULL, entityCode nvarchar(64) NOT NULL, memberCode nvarchar(100) NULL,
+         changeRequestId uniqueidentifier NULL, version int NULL, actorEmail nvarchar(254) NULL, channel nvarchar(10) NULL,
+         invocationId nvarchar(64) NULL,
+         state nvarchar(10) NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','done','dead')))`,
+      `CREATE INDEX IX_Outbox_state ON mdm.Outbox (state, id)`,
+      // Delivery per handler, so one failing handler never resends another's message.
+      `CREATE TABLE mdm.OutboxDelivery (
+         eventId bigint NOT NULL REFERENCES mdm.Outbox (id) ON DELETE CASCADE,
+         handler nvarchar(50) NOT NULL,
+         state nvarchar(10) NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','done','dead')),
+         attempts int NOT NULL DEFAULT 0,
+         nextAttemptAt datetime2(3) NOT NULL DEFAULT SYSUTCDATETIME(),
+         lastError nvarchar(1000) NULL,
+         deliveredAt datetime2(3) NULL,
+         PRIMARY KEY (eventId, handler))`,
+      `CREATE TABLE mdm.Job (
+         name nvarchar(30) NOT NULL PRIMARY KEY,
+         everyMinutes int NOT NULL,
+         enabled bit NOT NULL DEFAULT 1,
+         leaseUntil datetime2(3) NULL,
+         lastStartedAt datetime2(3) NULL,
+         lastFinishedAt datetime2(3) NULL,
+         lastOutcome nvarchar(10) NULL CHECK (lastOutcome IN ('ok','partial','failed')),
+         lastResult nvarchar(max) NULL,
+         lastRunBy nvarchar(254) NULL)`,
+      `INSERT INTO mdm.Job (name, everyMinutes) VALUES ('outbox', 0), ('retention', 1440)`,
+      // The category CHECK of migration 8 is inline, so SQL Server named it; look the name up.
+      `DECLARE @n sysname = (SELECT cc.name FROM sys.check_constraints cc
+         JOIN sys.columns c ON c.object_id = cc.parent_object_id AND c.column_id = cc.parent_column_id
+         WHERE cc.parent_object_id = OBJECT_ID('mdm.RetentionPolicy') AND c.name = 'category');
+       DECLARE @s nvarchar(400) = N'ALTER TABLE mdm.RetentionPolicy DROP CONSTRAINT ' + QUOTENAME(@n);
+       EXEC sp_executesql @s;`,
+      `ALTER TABLE mdm.RetentionPolicy ADD CONSTRAINT CK_RetentionPolicy_category
+         CHECK (category IN ('history','changeRequests','securityLog','releases','outbox'))`,
+      // Done outbox events would grow without bound, so this is the one category with a default policy.
+      `INSERT INTO mdm.RetentionPolicy (category, keepDays, updatedBy) VALUES ('outbox', 30, 'system')`,
+      `ALTER TABLE mdm.SecurityLog DROP CONSTRAINT CK_SecurityLog_action`,
+      `ALTER TABLE mdm.SecurityLog ADD CONSTRAINT CK_SecurityLog_action
+         CHECK (action IN ('grant','update','revoke','fieldAccess','owners','retention','jobs'))`,
+      `CREATE INDEX IX_Release_publishedAt ON mdm.Release (publishedAt)`,
+    ],
+  },
 ];

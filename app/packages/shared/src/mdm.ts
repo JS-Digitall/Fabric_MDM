@@ -29,7 +29,7 @@ export interface AccessGrant {
 }
 export interface FieldRule { attributeCode: string; role: Role; access: FieldAccess; isDefault: boolean }
 export interface SecurityLogEntry {
-  id: number; at: string; byEmail: string; action: 'grant' | 'update' | 'revoke' | 'fieldAccess' | 'owners' | 'retention';
+  id: number; at: string; byEmail: string; action: 'grant' | 'update' | 'revoke' | 'fieldAccess' | 'owners' | 'retention' | 'jobs';
   modelCode: string | null; entityCode: string | null; before: unknown; after: unknown;
 }
 export interface GrantInput { userEmail: string; role: Role; modelCode: string | null; entityCode: string | null; scopes: [string | null, string | null, string | null] }
@@ -259,9 +259,28 @@ export type MdmFunctionsSchema = {
   setRetention: { input: { input: { category: RetentionCategory; keepDays: number | null } }; output: Result<RetentionPolicy | null> };
   /** Global administrators. Counts (dry run) or deletes what the policies expire; `complete: false` means run it again. */
   applyRetention: { input: { input: { dryRun: boolean } }; output: Result<RetentionRun> };
+  /** Global administrators (or the scheduler identity). Runs the named jobs, or every enabled due job; rejects when a job failed. */
+  runJobs: { input: { input: { jobs?: JobName[]; force?: boolean } }; output: JobOutcome[] };
+  /** Global administrators. */
+  listJobs: { input: { input: Record<string, never> }; output: { jobs: JobStatus[]; outbox: OutboxCounts } };
+  /** Global administrators. Logged as `jobs`. */
+  setJobEnabled: { input: { input: { name: JobName; enabled: boolean } }; output: Result<JobStatus> };
+  /** Global administrators; exactly one of `id` or `dead: true`. Moves dead deliveries back to pending. Logged as `jobs`. */
+  retryOutbox: { input: { input: { id?: number; dead?: boolean } }; output: Result<{ retried: number }> };
 } & ChangeRequestFunctionsSchema;
 
-export type RetentionCategory = 'history' | 'changeRequests' | 'securityLog';
+export type OutboxKind = 'member.changed' | 'request.submitted' | 'request.updated' | 'request.withdrawn'
+  | 'request.decided' | 'request.commented' | 'release.published';
+export type JobName = 'outbox' | 'retention';
+export type JobOutcomeKind = 'ok' | 'partial' | 'failed';
+export interface JobStatus {
+  name: JobName; everyMinutes: number; enabled: boolean; running: boolean; dueAt: string;
+  lastStartedAt: string | null; lastFinishedAt: string | null; lastOutcome: JobOutcomeKind | null; lastResult: unknown; lastRunBy: string | null;
+}
+export interface JobOutcome { name: JobName; outcome: JobOutcomeKind | 'skipped'; result: unknown }
+export interface OutboxCounts { pending: number; done: number; dead: number }
+
+export type RetentionCategory = 'history' | 'changeRequests' | 'securityLog' | 'releases' | 'outbox';
 export interface RetentionPolicy { category: RetentionCategory; keepDays: number; updatedBy: string; updatedAt: string }
 /** `count` is what would be deleted (dry run) or what was deleted. */
 export interface RetentionRun {

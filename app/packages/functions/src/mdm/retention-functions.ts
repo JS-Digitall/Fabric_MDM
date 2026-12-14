@@ -31,7 +31,7 @@ const byCategory = (a: { category: RetentionCategory }, b: { category: Retention
 async function policies(db: sql.ConnectionPool): Promise<PolicyRow[]> {
   const r = await db.request().query<PolicyRow>(`SELECT category, keepDays, updatedBy, updatedAt,
     CAST(DATEADD(day, -keepDays, SYSUTCDATETIME()) AS datetime2(3)) AS cutoff FROM mdm.RetentionPolicy`);
-  return r.recordset.sort(byCategory);
+  return r.recordset.filter((p) => CATEGORIES.includes(p.category)).sort(byCategory);
 }
 
 const HISTORY = `FROM mdm.MemberHistory h WHERE h.changedAt < @cut AND EXISTS (SELECT 1 FROM mdm.MemberHistory n
