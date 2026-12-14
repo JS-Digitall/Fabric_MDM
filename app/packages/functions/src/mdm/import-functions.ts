@@ -286,8 +286,9 @@ export async function flagDuplicates(c: Ctx, candidates: Map<ImportPreviewRow, C
     for (const [row, candidate] of entries) {
       if (row.action === 'error') continue;
       // Flags are advice: past the budget the remaining rows are marked unchecked rather than failing the preview.
-      if (Date.now() > deadline || truncated) row.duplicatesUnchecked = true;
-      if (Date.now() > deadline) continue;
+      const late = Date.now() > deadline;
+      if (late || truncated) row.duplicatesUnchecked = true;
+      if (late) continue;
       const found = matchDuplicates(rules, types, candidate, pool);
       if (found.length) row.duplicates = found.slice(0, MAX_FLAGGED).map((x) => x.code);
     }
