@@ -12,14 +12,16 @@ export function functionErrorMessage(e: unknown): string {
   const raw = e instanceof Error ? e.message : String(e);
   if (!raw.startsWith(PREFIX)) return raw;
   const rest = raw.slice(PREFIX.length);
-  let body: { errorCode?: unknown; message?: unknown };
+  let body: { errorCode?: unknown; message?: unknown; invocationId?: unknown };
   try {
     body = JSON.parse(rest) as typeof body;
   } catch {
     return rest;
   }
   if (body.errorCode !== 'UserThrown' || typeof body.message !== 'string') {
-    return 'Something went wrong on the server. Try again; if it keeps happening, tell your administrator.';
+    const generic = 'Something went wrong on the server. Try again; if it keeps happening, tell your administrator.';
+    // The invocation id is the key into Fabric telemetry (operation_Id); see docs/operations.md.
+    return typeof body.invocationId === 'string' ? `${generic} Reference: ${body.invocationId}` : generic;
   }
   return body.message.startsWith('Forbidden: ') ? `You don't have permission: ${body.message.slice(11)}` : body.message;
 }

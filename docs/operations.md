@@ -68,6 +68,8 @@ This does not include history, change requests, roles or the security log.
 
 **Correlating.** Every telemetry row of one call shares an `operation_Id`, and `operation_Name` is the Function. Imports and batch approvals share a `batchId` across their change requests and history versions. A release number links the UI list to the `releaseNumber` column of the Lakehouse table.
 
+**A user's error reference.** An internal error in the UI ends with `Reference: <id>`. The reference is the Rayfin invocation id of the failed call. Look it up with the "Everything for one call" query below, using the reference as the `operation_Id` (if no rows come back, search `message` or `customDimensions` for the id instead). The envelope field name (`invocationId`) and that the telemetry id matches are taken from the SDK types and are not yet confirmed: check both on the first Fabric deploy. Refusals (permission, validation) never show a reference.
+
 **Sample queries** (results arrive 2 to 3 minutes after the call):
 
 ```powershell
