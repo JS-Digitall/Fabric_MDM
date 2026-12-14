@@ -11,6 +11,7 @@ import {
 import { loadEntity, loadRules, toField, type EntityMeta } from './catalog.js';
 import { canSeeRequest, isRequester } from './change-requests.js';
 import { TRANSITIONS, validateValues } from './validate.js';
+import { emit } from './outbox.js';
 import { refuse } from './refuse.js';
 
 export type Channel = 'ui' | 'grid' | 'import' | 'api' | 'rollback';
@@ -135,6 +136,10 @@ export async function writeHistory(
     .input('cr', sql.UniqueIdentifier, changeRequestId).input('rf', sql.Int, restoredFrom)
     .query(`INSERT INTO mdm.MemberHistory (modelCode, entityCode, memberCode, version, status, name, [values], changedBy, channel, changeRequestId, restoredFrom)
             VALUES (@m, @e, @c, @v, @s, @n, @vals, @by, @ch, @cr, @rf)`);
+  await emit(tx, {
+    kind: 'member.changed', modelCode: meta.modelCode, entityCode: meta.code, memberCode: row.code,
+    changeRequestId, version: row.version, actorEmail: by, channel,
+  });
 }
 
 /** A member's name and attribute values at `version`, from its history snapshot; null when there is none. */

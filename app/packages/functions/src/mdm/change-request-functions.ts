@@ -147,7 +147,7 @@ udf.func('updateChangeRequest', async (input: In<'updateChangeRequest'>, ctx: Sq
     if (version === null) throw forbidden(id);
     const { name, values, status } = input;
     const p = await propose(tx, c, row.kind, row.memberCode, version, { name, values, status });
-    return ok(toSummary(await updateRequestRow(tx, id, { proposal: p }), p.baseVersion));
+    return ok(toSummary(await updateRequestRow(tx, id, { proposal: p }, c.caller.email), p.baseVersion));
   });
 }, []);
 
@@ -155,7 +155,7 @@ udf.func('withdrawChangeRequest', async (input: In<'withdrawChangeRequest'>, ctx
   const { c, id } = await requesterContext(ctx, input.id);
   return inTx(c.db, async (tx) => {
     const row = await ownPending(tx, c, id, input.expectedRevision);
-    const updated = await updateRequestRow(tx, id, { state: 'withdrawn', decidedBy: c.caller.email });
+    const updated = await updateRequestRow(tx, id, { state: 'withdrawn', decidedBy: c.caller.email }, c.caller.email);
     return ok(toSummary(updated, await liveVersion(tx, c, row.memberCode)));
   });
 }, []);
@@ -220,7 +220,7 @@ async function decideOne(ctx: SqlContext, id: unknown, expectedRevision: unknown
     if (!row || !canDecide(c.caller, c.meta, requestScope(row))) throw forbidden(id);
     if (row.state !== 'pending' || row.revision !== expectedRevision) throw changedSinceListed();
     const version = decision === 'approve' ? await apply(tx, c, row) : await liveVersion(tx, c, row.memberCode);
-    const updated = await updateRequestRow(tx, key, { state: decision === 'approve' ? 'approved' : 'rejected', decidedBy: c.caller.email });
+    const updated = await updateRequestRow(tx, key, { state: decision === 'approve' ? 'approved' : 'rejected', decidedBy: c.caller.email }, c.caller.email);
     if (note !== null) await addComment(tx, key, c.caller.email, note);
     return ok(toSummary(updated, version));
   });

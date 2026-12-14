@@ -6,6 +6,7 @@ import type { MdmFunctionsSchema, ReleaseDto, Result } from '@rayfin-app/shared'
 import type { SqlContext } from '../db.js';
 import { ident } from '../query.js';
 import { context, fail, fe, inTx, ok, table } from './member-core.js';
+import { emit } from './outbox.js';
 import { publicationColumns, publicationTableName } from './publication.js';
 
 type In<K extends keyof MdmFunctionsSchema> = MdmFunctionsSchema[K]['input']['input'];
@@ -62,6 +63,7 @@ udf.func('publishEntity', async (input: In<'publishEntity'>, ctx: SqlContext): P
     await rq().input('n', sql.Int, number).input('by', sql.NVarChar(254), row.publishedBy).input('at', sql.DateTime2(3), at)
       .input('cnt', sql.Int, row.memberCount).input('note', sql.NVarChar(MAX_NOTE), note)
       .query('INSERT INTO mdm.Release (modelCode, entityCode, number, publishedBy, publishedAt, memberCount, note) VALUES (@m, @e, @n, @by, @at, @cnt, @note)');
+    await emit(tx, { kind: 'release.published', modelCode: model, entityCode: entity, version: number, actorEmail: row.publishedBy });
     return ok(toDto(row, model, entity));
   });
 });

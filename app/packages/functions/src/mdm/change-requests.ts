@@ -4,6 +4,7 @@ import type { ChangeKind, ChangeRequestComment, ChangeRequestSummary, ChangeStat
 import type { CallerRoles } from '../db.js';
 import { inScope, scopeFor } from './authz.js';
 import type { EntityMeta } from './catalog.js';
+import { emitForRequest } from './outbox.js';
 
 type Meta = Pick<EntityMeta, 'modelCode' | 'code' | 'scopeAttrs'>;
 type Channel = ChangeRequestSummary['channel'];
@@ -91,12 +92,13 @@ export async function insertRequest(
     .query<RequestRow>(`INSERT INTO mdm.ChangeRequest (modelCode, entityCode, memberCode, kind, proposed, baseVersion,
               scope1, scope2, scope3, currentScope1, currentScope2, currentScope3, requestedBy, requestedById, channel, batchId, restoredFrom)
             OUTPUT INSERTED.* VALUES (@m, @e, @code, @k, @p, @bv, @s1, @s2, @s3, @c1, @c2, @c3, @by, @byId, @ch, @b, @rf)`);
+  await emitForRequest(tx, 'request.submitted', String(r.recordset[0].id), by.email);
   return r.recordset[0];
 }
 
 /** Either the requester's edit (new proposal, revision + 1) or a final state (withdrawn, approved, rejected). */
 export async function updateRequestRow(
-  tx: sql.Transaction, id: string, change: { proposal: Proposal } | { state: ChangeState; decidedBy: string },
+  tx: sql.Transaction, id: string, change: { proposal: Proposal } | { state: ChangeState; decidedBy: string }, by: string,
 ): Promise<RequestRow> {
   const rq = tx.request().input('id', sql.UniqueIdentifier, id);
   let set: string;
@@ -109,7 +111,10 @@ export async function updateRequestRow(
     rq.input('st', sql.NVarChar(10), change.state).input('by', sql.NVarChar(254), change.decidedBy);
     set = 'state = @st, decidedBy = @by, decidedAt = SYSUTCDATETIME()';
   }
-  return (await rq.query<RequestRow>(`UPDATE mdm.ChangeRequest SET ${set}, updatedAt = SYSUTCDATETIME() OUTPUT INSERTED.* WHERE id = @id`)).recordset[0];
+  const row = (await rq.query<RequestRow>(`UPDATE mdm.ChangeRequest SET ${set}, updatedAt = SYSUTCDATETIME() OUTPUT INSERTED.* WHERE id = @id`)).recordset[0];
+  const kind = 'proposal' in change ? 'request.updated' : change.state === 'withdrawn' ? 'request.withdrawn' : 'request.decided';
+  await emitForRequest(tx, kind, id, by);
+  return row;
 }
 
 /** Canonical form for comparing a snapshot value with today's: decimals without trailing zeros, dates without a time part. */
@@ -125,5 +130,6 @@ export async function addComment(tx: sql.Transaction, id: string, author: string
     .query<{ id: string; author: string; createdAt: Date; body: string }>(
       `INSERT INTO mdm.ChangeRequestComment (changeRequestId, author, body) OUTPUT INSERTED.id, INSERTED.author, INSERTED.createdAt, INSERTED.body VALUES (@id, @a, @b)`);
   const c = r.recordset[0];
+  await emitForRequest(tx, 'request.commented', id, author);
   return { id: String(c.id), author: c.author, createdAt: c.createdAt.toISOString(), body: c.body };
 }
