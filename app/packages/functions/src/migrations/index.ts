@@ -330,4 +330,23 @@ export const MIGRATIONS: Migration[] = [
          raisedAt datetime2(3) NOT NULL DEFAULT SYSUTCDATETIME())`,
     ],
   },
+  {
+    version: 13,
+    batches: [
+      // E8: files on change requests, kept in the database so MDM's row scope decides who reads them (B-17).
+      `CREATE TABLE mdm.ChangeRequestAttachment (
+         id uniqueidentifier NOT NULL DEFAULT NEWID() PRIMARY KEY,
+         changeRequestId uniqueidentifier NOT NULL REFERENCES mdm.ChangeRequest (id) ON DELETE CASCADE,
+         fileName nvarchar(255) NOT NULL,
+         contentType nvarchar(100) NOT NULL,
+         size int NOT NULL,
+         content varbinary(max) NOT NULL,
+         uploadedBy nvarchar(254) NOT NULL,
+         uploadedAt datetime2(3) NOT NULL DEFAULT SYSUTCDATETIME())`,
+      `CREATE INDEX IX_ChangeRequestAttachment_request ON mdm.ChangeRequestAttachment (changeRequestId)`,
+      `ALTER TABLE mdm.RetentionPolicy DROP CONSTRAINT CK_RetentionPolicy_category`,
+      `ALTER TABLE mdm.RetentionPolicy ADD CONSTRAINT CK_RetentionPolicy_category
+         CHECK (category IN ('history','changeRequests','securityLog','releases','outbox','attachments'))`,
+    ],
+  },
 ];

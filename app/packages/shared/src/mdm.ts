@@ -156,11 +156,15 @@ export interface ChangeRequestSummary extends MemberKey {
   channel: 'ui' | 'grid' | 'import' | 'api' | 'rollback'; batchId: string | null; stale: boolean; restoredFrom: number | null;
 }
 export interface ChangeRequestComment { id: string; author: string; createdAt: string; body: string }
+/** A file on a change request (E8). The content comes from `getChangeRequestAttachment`. */
+export interface ChangeRequestAttachment { id: string; fileName: string; contentType: string; size: number; uploadedBy: string; uploadedAt: string }
+
 export interface ChangeRequestDetail extends ChangeRequestSummary {
   current: MemberRow | null;                       // masked for the viewer; null for create
   proposed: { name: string | null; status: MemberStatus; values: Record<string, MemberValue>; masked: string[] };
   changedFields: string[];                         // 'name' | 'status' | attribute codes; masked ones included
   comments: ChangeRequestComment[];
+  attachments: ChangeRequestAttachment[];
   canDecide: boolean; canEdit: boolean;            // canEdit = requester and pending
 }
 export type BatchSubmitResult = { code: string; ok: true; request: ChangeRequestSummary } | { code: string; ok: false; errors: FieldError[] };
@@ -195,6 +199,12 @@ export type ChangeRequestFunctionsSchema = {
   };
   getChangeRequest: { input: { input: { id: string } }; output: ChangeRequestDetail | null };
   addChangeRequestComment: { input: { input: { id: string; body: string } }; output: Result<ChangeRequestComment> };
+  /** Anyone who sees the request, while it is pending. `content` is base64; at most 2 MB and 5 files per request. */
+  addChangeRequestAttachment: { input: { input: { id: string; fileName: string; contentType: string; content: string } }; output: Result<ChangeRequestAttachment> };
+  /** null when the request or file is not visible. */
+  getChangeRequestAttachment: { input: { input: { id: string; attachmentId: string } }; output: { fileName: string; contentType: string; content: string } | null };
+  /** The uploader, while the request is pending. */
+  deleteChangeRequestAttachment: { input: { input: { id: string; attachmentId: string } }; output: Result<null> };
   rollbackMember: { input: { input: MemberKey & { toVersion: number; expectedVersion: number } }; output: Result<RollbackResult> };
 };
 
@@ -292,7 +302,7 @@ export interface JobStatus {
 export interface JobOutcome { name: JobName; outcome: JobOutcomeKind | 'skipped'; result: unknown }
 export interface OutboxCounts { pending: number; done: number; dead: number }
 
-export type RetentionCategory = 'history' | 'changeRequests' | 'securityLog' | 'releases' | 'outbox';
+export type RetentionCategory = 'history' | 'changeRequests' | 'securityLog' | 'releases' | 'outbox' | 'attachments';
 export interface RetentionPolicy { category: RetentionCategory; keepDays: number; updatedBy: string; updatedAt: string }
 /** `count` is what would be deleted (dry run) or what was deleted. */
 export interface RetentionRun {

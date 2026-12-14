@@ -407,7 +407,7 @@ describe('MemberDetail', () => {
     const detail = (x: Partial<ChangeRequestDetail> = {}): ChangeRequestDetail => ({
       ...requestFixture('r7', { code: 'C1', revision: 3 }), current: memberFixture('C1', { status: 'draft' }),
       proposed: { name: 'Proposed name', status: 'draft', values: { ...memberFixture('C1').values, segment: 'Proposed' }, masked: [] },
-      changedFields: ['name', 'segment'], comments: [], canDecide: false, canEdit: true, ...x,
+      changedFields: ['name', 'segment'], comments: [], attachments: [], canDecide: false, canEdit: true, ...x,
     });
 
     it('submits only the changed values with the base version, then shows the pending state', async () => {

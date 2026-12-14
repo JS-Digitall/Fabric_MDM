@@ -5,7 +5,7 @@ import sql from 'mssql';
 import type { RetentionCategory, RetentionRun } from '@rayfin-app/shared';
 import { publicationTableName } from './publication.js';
 
-export const CATEGORIES: RetentionCategory[] = ['history', 'changeRequests', 'securityLog', 'releases', 'outbox'];
+export const CATEGORIES: RetentionCategory[] = ['history', 'changeRequests', 'securityLog', 'releases', 'outbox', 'attachments'];
 const BATCH = 5000;
 /** Stop starting new batches after this, well inside the 240 s Function limit. */
 export const BUDGET_MS = 200_000;
@@ -28,6 +28,7 @@ const FROM: Record<RetentionCategory, string> = {
   releases: `FROM mdm.Release r WHERE r.publishedAt < @cut
     AND r.number < (SELECT MAX(x.number) FROM mdm.Release x WHERE x.modelCode = r.modelCode AND x.entityCode = r.entityCode)`,
   outbox: `FROM mdm.Outbox WHERE state = 'done' AND at < @cut`,
+  attachments: `FROM mdm.ChangeRequestAttachment a JOIN mdm.ChangeRequest c ON c.id = a.changeRequestId WHERE c.state <> 'pending' AND c.updatedAt < @cut`,
 };
 
 async function count(db: sql.ConnectionPool, p: PolicyRow): Promise<number> {
@@ -40,6 +41,7 @@ async function deleteBatch(db: sql.ConnectionPool, p: PolicyRow): Promise<number
   const req = db.request().input('cut', sql.DateTime2(3), p.cutoff).input('b', sql.Int, BATCH);
   if (p.category === 'history') return (await req.query(`DELETE TOP (@b) h ${FROM.history}`)).rowsAffected[0] ?? 0;
   if (p.category === 'outbox') return (await req.query(`DELETE TOP (@b) ${FROM.outbox}`)).rowsAffected[0] ?? 0;
+  if (p.category === 'attachments') return (await req.query(`DELETE TOP (@b) a ${FROM.attachments}`)).rowsAffected[0] ?? 0;
   if (p.category === 'securityLog') {
     return (await req.query<{ deleted: number }>('EXEC mdm.PurgeSecurityLog @cutoff = @cut, @batch = @b')).recordset[0].deleted;
   }

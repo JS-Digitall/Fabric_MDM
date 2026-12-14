@@ -13,7 +13,7 @@ const USAGE = `Usage (from app/): npm run ops -- <command>
   config export --out <file> [--with-reference-data]
   config import --file <file> [--apply] [--allow-conflicts] [--with-reference-data]
   retention show
-  retention set <history|changeRequests|securityLog|releases|outbox> <days|off>
+  retention set <history|changeRequests|securityLog|releases|outbox|attachments> <days|off>
   retention run [--apply]
   jobs show
   jobs run [--job <outbox|retention>] [--force]
@@ -25,7 +25,7 @@ Every command takes --deployment <name> (an entry in rayfin/.deployments.json; d
 or MDM_FABRIC_API_URL and MDM_FABRIC_PUBLISHABLE_KEY). Sign-in uses the Rayfin CLI's cached Entra token,
 or MDM_ENTRA_TOKEN when set. Without --apply, import and run change nothing.`;
 
-const CATEGORIES: RetentionCategory[] = ['history', 'changeRequests', 'securityLog', 'releases', 'outbox'];
+const CATEGORIES: RetentionCategory[] = ['history', 'changeRequests', 'securityLog', 'releases', 'outbox', 'attachments'];
 const JOBS: JobName[] = ['outbox', 'retention'];
 // npm run changes into app/; paths are relative to where the user typed the command.
 const path = (p: string) => resolve(process.env.INIT_CWD ?? process.cwd(), p);

@@ -244,6 +244,9 @@ Some changes do not touch `modifiedAt`, so the watermark does not see them. Run 
 | `listChangeRequests` | Any role | `view: 'mine'` or `'toDecide'`; `pageSize` up to 200 (default 50); returns `{ rows, nextCursor, total }` |
 | `getChangeRequest` | Requester, approvers in scope, administrators | One request with the current and proposed values, and comments |
 | `addChangeRequestComment` | Same as `getChangeRequest` | Add a comment |
+| `addChangeRequestAttachment` | Same as `getChangeRequest`, while pending | Attach a file: `{ id, fileName, contentType, content }`, `content` in base64. At most 2 MB per file and 5 files per request. `getChangeRequest` lists the files in `attachments` |
+| `getChangeRequestAttachment` | Same as `getChangeRequest` | `{ id, attachmentId }` → `{ fileName, contentType, content }` (base64), or null |
+| `deleteChangeRequestAttachment` | The person who attached it, while pending | Remove a file |
 | `decideChangeRequest` | Approver in scope, not the requester | Approve or reject one request |
 | `decideChangeRequests` | Approver in scope, not the requester | Approve or reject several requests, per-item results |
 | `rollbackMember` | Steward | Restore an earlier version. This applies directly, or becomes a change request on approval entities: `{ applied }` or `{ request }` |

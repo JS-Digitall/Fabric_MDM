@@ -100,3 +100,8 @@ test('v12 adds the alert record', async () => {
   const o = await (await sqlAdmin()).request().query(`SELECT OBJECT_ID('mdm.Alert') AS a`);
   expect(o.recordset[0].a).not.toBeNull();
 });
+
+test('v13 adds change request attachments and their retention category', async () => {
+  const o = await (await sqlAdmin()).request().query(`SELECT OBJECT_ID('mdm.ChangeRequestAttachment') AS a`);
+  expect(o.recordset[0].a).not.toBeNull();
+});

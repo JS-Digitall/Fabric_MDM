@@ -124,10 +124,11 @@ By default the app keeps everything. A global administrator can set how long to 
 | Category | Deletes | Never deletes |
 |---|---|---|
 | `history` | Member versions older than the cutoff, including import versions | A member's latest version |
-| `changeRequests` | Approved, rejected and withdrawn requests older than the cutoff, with their comments | Pending requests, and requests a kept version refers to |
+| `changeRequests` | Approved, rejected and withdrawn requests older than the cutoff, with their comments and files | Pending requests, and requests a kept version refers to |
 | `securityLog` | Security log entries older than the cutoff | — |
 | `releases` | Published releases older than the cutoff: their rows in the `pub` table and the release itself | Each entity's latest release |
 | `outbox` | Delivered outbox events older than the cutoff. **On by default: 30 days** | Pending and dead events |
+| `attachments` | Files on requests closed before the cutoff (the request and its comments stay) | Files on pending requests |
 
 Pruning releases also removes attributes that were published before they were made sensitive, except from each entity's latest release: publish again to replace it.
 

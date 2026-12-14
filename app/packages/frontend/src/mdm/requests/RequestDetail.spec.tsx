@@ -19,7 +19,7 @@ const detail = (x: Partial<ChangeRequestDetail> = {}): ChangeRequestDetail => ({
   proposed: { name: 'Müller GmbH & Co. KG', status: 'active', values: { region: 'EMEA', revenue: '12500.0000', segment: 'SMB', founded: null }, masked: ['founded'] },
   changedFields: ['name', 'revenue', 'founded'],
   comments: [{ id: 'k1', author: 'ann@example.com', createdAt: '2026-01-02T03:04:05.000Z', body: 'New contract, see CRM case 4711.' }],
-  canDecide: true, canEdit: false, ...x,
+  attachments: [], canDecide: true, canEdit: false, ...x,
 });
 
 /** getChangeRequest answers from `details` in turn (the last one repeats); other calls get `result`. */

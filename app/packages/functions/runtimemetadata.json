@@ -477,6 +477,81 @@
       "capabilities": []
     },
     {
+      "functionName": "addChangeRequestAttachment",
+      "delegateParameters": [
+        {
+          "name": "input",
+          "type": "In<'addChangeRequestAttachment'>",
+          "optional": false,
+          "hasDefault": false,
+          "position": 0,
+          "isFabricParameter": false
+        },
+        {
+          "name": "ctx",
+          "type": "RayfinContext",
+          "optional": false,
+          "hasDefault": false,
+          "position": 1,
+          "isFabricParameter": false
+        }
+      ],
+      "contextAudiences": [
+        "Sql"
+      ],
+      "capabilities": []
+    },
+    {
+      "functionName": "getChangeRequestAttachment",
+      "delegateParameters": [
+        {
+          "name": "input",
+          "type": "In<'getChangeRequestAttachment'>",
+          "optional": false,
+          "hasDefault": false,
+          "position": 0,
+          "isFabricParameter": false
+        },
+        {
+          "name": "ctx",
+          "type": "RayfinContext",
+          "optional": false,
+          "hasDefault": false,
+          "position": 1,
+          "isFabricParameter": false
+        }
+      ],
+      "contextAudiences": [
+        "Sql"
+      ],
+      "capabilities": []
+    },
+    {
+      "functionName": "deleteChangeRequestAttachment",
+      "delegateParameters": [
+        {
+          "name": "input",
+          "type": "In<'deleteChangeRequestAttachment'>",
+          "optional": false,
+          "hasDefault": false,
+          "position": 0,
+          "isFabricParameter": false
+        },
+        {
+          "name": "ctx",
+          "type": "RayfinContext",
+          "optional": false,
+          "hasDefault": false,
+          "position": 1,
+          "isFabricParameter": false
+        }
+      ],
+      "contextAudiences": [
+        "Sql"
+      ],
+      "capabilities": []
+    },
+    {
       "functionName": "findDuplicates",
       "delegateParameters": [
         {

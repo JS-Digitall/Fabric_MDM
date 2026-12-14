@@ -9,7 +9,7 @@ const ADMIN = 'retention-admin@example.com';
 const OLD = 'DATEADD(day, -100, SYSUTCDATETIME())';
 const NOW = 'SYSUTCDATETIME()';
 const FIRST: RetentionCategory[] = ['history', 'changeRequests', 'securityLog'];
-const ALL: RetentionCategory[] = [...FIRST, 'releases', 'outbox'];
+const ALL: RetentionCategory[] = [...FIRST, 'releases', 'outbox', 'attachments'];
 
 let admin: TestClient;
 let steward: TestClient;
@@ -67,7 +67,7 @@ describe('retention (B-18)', () => {
       const r = await admin.functions.setRetention.invoke({ input: { category: 'history', keepDays } });
       expect(r, String(keepDays)).toMatchObject({ ok: false, errors: [{ field: 'keepDays', code: 'invalid' }] });
     }
-    const r = await admin.functions.setRetention.invoke({ input: { category: 'attachments' as RetentionCategory, keepDays: 30 } });
+    const r = await admin.functions.setRetention.invoke({ input: { category: 'members' as RetentionCategory, keepDays: 30 } });
     expect(r).toMatchObject({ ok: false, errors: [{ field: 'category', code: 'invalid' }] });
   });
 
@@ -213,5 +213,42 @@ describe('release pruning and outbox cleanup (E5)', () => {
     await apply();
     const left = await db.request().query<{ state: string }>(`SELECT state FROM mdm.Outbox WHERE id IN (${ids.join(',')}) ORDER BY id`);
     expect(left.recordset.map((r) => r.state)).toEqual(['pending', 'dead']);
+  });
+});
+
+describe('attachment retention (E8)', () => {
+  const attach = async (requestId: string) => {
+    const r = await (await sqlAdmin()).request().input('id', sql.UniqueIdentifier, requestId)
+      .query<{ id: string }>(`INSERT INTO mdm.ChangeRequestAttachment (changeRequestId, fileName, contentType, size, content, uploadedBy)
+        OUTPUT inserted.id VALUES (@id, 'a.pdf', 'application/pdf', 3, 0x010203, 'x@example.com')`);
+    return r.recordset[0].id;
+  };
+  const exists = async (id: string) => ((await (await sqlAdmin()).request().input('id', sql.UniqueIdentifier, id)
+    .query<{ n: number }>('SELECT COUNT(*) AS n FROM mdm.ChangeRequestAttachment WHERE id = @id')).recordset[0].n === 1);
+
+  test('drops attachments of requests closed before the cutoff, keeps open and recent ones and the requests', async () => {
+    await clearPolicies();
+    const oldClosed = await request('AT1', 'approved', OLD);
+    const oldOpen = await request('AT2', 'pending', OLD);
+    const recent = await request('AT3', 'rejected', NOW);
+    const [a, b, c] = [await attach(oldClosed), await attach(oldOpen), await attach(recent)];
+    expect((await admin.functions.setRetention.invoke({ input: { category: 'attachments', keepDays: 30 } })).ok).toBe(true);
+    const run = await admin.functions.applyRetention.invoke({ input: { dryRun: false } });
+    if (!run.ok) throw new Error('run failed');
+    expect(run.value.categories.find((x) => x.category === 'attachments')?.count).toBeGreaterThanOrEqual(1);
+    expect([await exists(a), await exists(b), await exists(c)]).toEqual([false, true, true]);
+    expect(await requestExists(oldClosed)).toBe(true);
+    await clearPolicies();
+  });
+
+  test('deleting an expired request deletes its attachments', async () => {
+    await clearPolicies();
+    const gone = await request('AT4', 'withdrawn', OLD);
+    const a = await attach(gone);
+    await admin.functions.setRetention.invoke({ input: { category: 'changeRequests', keepDays: 30 } });
+    await admin.functions.applyRetention.invoke({ input: { dryRun: false } });
+    expect(await requestExists(gone)).toBe(false);
+    expect(await exists(a)).toBe(false);
+    await clearPolicies();
   });
 });
