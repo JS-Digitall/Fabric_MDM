@@ -121,6 +121,11 @@ describe('mandatory, size and default', () => {
   const retire = (f: Awaited<ReturnType<typeof fixture>>, code: string) =>
     admin.functions.setMemberStatus.invoke({ input: { ...f.ref, code, expectedVersion: 1, status: 'retired' } });
 
+  test('a length that is not a number is refused, not taken as unlimited', async () => {
+    const f = await fixture([{ code: 'segment', dataType: 'text', length: 10 }]);
+    expect(errorsOf(await f.update({ code: 'segment', length: '2O' as never }))).toEqual(['length:range']);
+  });
+
   test('mandatory is refused while a live member lacks a value, allowed when only retired ones do', async () => {
     const f = await fixture([{ code: 'segment', dataType: 'text', length: 10 }]);
     value(await f.create('C1', {}));

@@ -253,8 +253,11 @@ function sizeErrors(current: AttributeDto, next: AttributeDto, has: (k: string) 
 /** A published release table follows a widened column, so the next publish fits the longer values. */
 async function widenPublished(tx: sql.Transaction, meta: EntityMeta, f: FieldDef): Promise<void> {
   const pub = publicationTableName(meta.modelCode, meta.code);
+  // Another model/entity pair can map to the same table name; only a table this entity published is ours.
   const r = await tx.request().input('t', sql.NVarChar(300), pub).input('c', sql.NVarChar(64), f.code)
-    .query('SELECT 1 AS x FROM sys.columns WHERE object_id = OBJECT_ID(@t) AND name = @c');
+    .input('m', sql.NVarChar(64), meta.modelCode).input('e', sql.NVarChar(64), meta.code)
+    .query(`SELECT 1 AS x FROM sys.columns WHERE object_id = OBJECT_ID(@t) AND name = @c
+      AND EXISTS (SELECT 1 FROM mdm.Release WHERE modelCode = @m AND entityCode = @e)`);
   if (r.recordset.length) await tx.request().batch(`ALTER TABLE ${pub} ALTER COLUMN ${ident(f.code)} ${columnType(f)} NULL;`);
 }
 

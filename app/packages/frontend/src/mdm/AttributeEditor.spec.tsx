@@ -38,6 +38,15 @@ describe('AttributeEditor', () => {
     expect(mdmMock).toHaveBeenCalledWith('updateAttribute', { modelCode: 'crm', entityCode: 'Customer', code: 'segment', length: 40, defaultValue: null });
   });
 
+  it('sends a mistyped length as typed, so the server refuses it instead of making the column unlimited', () => {
+    mdmMock.mockResolvedValue(ok);
+    render(<AttributeEditor modelCode="crm" entity={customer()} onSaved={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('Attribute'), { target: { value: 'segment' } });
+    fireEvent.change(screen.getByLabelText('Length'), { target: { value: '2O' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save attribute' }));
+    expect(mdmMock).toHaveBeenCalledWith('updateAttribute', expect.objectContaining({ length: '2O' }));
+  });
+
   it('retires only after confirming', async () => {
     mdmMock.mockResolvedValue(ok);
     render(<AttributeEditor modelCode="crm" entity={customer()} onSaved={vi.fn()} />);

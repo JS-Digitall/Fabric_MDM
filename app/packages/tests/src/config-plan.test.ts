@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { CatalogDto, EntityDto, FieldRule, Role } from '@rayfin-app/shared';
-import { buildPackage, planConfig, validatePackage, type ConfigPackage, type TargetState } from '../../ops/src/config.js';
+import { buildPackage, planConfig, referenceToImport, validatePackage, type ConfigPackage, type TargetState } from '../../ops/src/config.js';
 
 const pkg = (): ConfigPackage => ({
   format: 'fabric-mdm-config', version: 1, exportedAt: '2026-12-09T12:00:00.000Z',
@@ -147,6 +147,44 @@ describe('validatePackage', () => {
     const plan = planConfig(pkg(), t);
     expect(fns(plan)).not.toContain('addAttribute');
     expect(plan.conflicts).toContain('CRM.Customer.creditLimit: retired in the target (restore it there first)');
+  });
+
+  test('steps that need an attribute retired in the target are conflicts, so --allow-conflicts applies the rest cleanly', () => {
+    const t = targetOf(pkg());
+    const customer = t.catalog.models[1].entities[0];
+    customer.attributes = customer.attributes.filter((a) => a.code === 'country');
+    customer.retired = [{ code: 'creditLimit', name: 'Credit limit' }];
+    customer.duplicateRules = [];
+    customer.scopeAttrs = [null, null, null];
+    t.rules['CRM.Customer'] = [{ attributeCode: 'creditLimit', role: 'approver', access: 'read', isDefault: false }];
+    const p = pkg();
+    p.models[1].entities[0].duplicateRules.push({ name: 'Same limit', fields: [{ field: 'creditLimit', method: 'exact' }] });
+    const plan = planConfig(p, t);
+    expect(plan.steps.filter((s) => JSON.stringify(s.input).includes('creditLimit'))).toEqual([]);
+    expect(plan.conflicts).toEqual(expect.arrayContaining([
+      'CRM.Customer.creditLimit: field access for requestor not set (retired in the target)',
+      'CRM.Customer: duplicate rule "Same limit" uses an attribute retired in the target (not saved)',
+    ]));
+    expect(fns(plan)).toContain('setScopeAttrs');
+    expect(fns(plan)).toContain('saveDuplicateRule');
+  });
+
+  test('scope dimensions and reference rows that name a retired attribute are conflicts', () => {
+    const p = pkg();
+    p.models[0].entities[0].members = [{ code: 'DE', name: 'Germany', values: { iso2: 'DE' } }];
+    const t = targetOf(p);
+    const [country, customer] = [t.catalog.models[0].entities[0], t.catalog.models[1].entities[0]];
+    country.attributes = []; country.retired = [{ code: 'iso2', name: 'ISO code' }];
+    customer.attributes = customer.attributes.filter((a) => a.code !== 'country'); customer.retired = [{ code: 'country', name: 'Country' }];
+    customer.scopeAttrs = [null, null, null];
+    const plan = planConfig(p, t);
+    expect(fns(plan)).not.toContain('setScopeAttrs');
+    expect(plan.conflicts).toEqual(expect.arrayContaining([
+      'CRM.Customer: scope dimensions name an attribute retired in the target (kept as is)',
+      'GEO.Country: reference rows carry an attribute retired in the target (not imported)',
+    ]));
+    expect(referenceToImport(p, t)).toEqual([]);
+    expect(referenceToImport(p, targetOf(p)).map((x) => x.e.code)).toEqual(['Country']);
   });
 
   test('refuses another format or version', () => {

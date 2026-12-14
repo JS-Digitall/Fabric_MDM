@@ -21,7 +21,8 @@ export function AttributeEditor({ modelCode, entity, onSaved }: { modelCode: str
 
   // Only what differs from the stored attribute is sent.
   const was = formOf(current);
-  const num = (s: string) => (s.trim() === '' ? null : Number(s));
+  // A typo is sent as typed so the server refuses it; Number('2O') is NaN, which JSON sends as null (unlimited).
+  const num = (s: string) => (s.trim() === '' ? null : Number.isFinite(Number(s)) ? Number(s) : (s as unknown as number));
   const changes = current ? {
     ...(f.mandatory !== was.mandatory && { mandatory: f.mandatory }),
     ...(current.dataType === 'text' && f.length !== was.length && { length: num(f.length) }),
