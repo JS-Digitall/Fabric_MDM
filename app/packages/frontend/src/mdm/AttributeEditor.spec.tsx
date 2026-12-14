@@ -19,7 +19,7 @@ describe('AttributeEditor', () => {
     const onSaved = vi.fn();
     const { container } = render(<AttributeEditor modelCode="crm" entity={customer()} onSaved={onSaved} />);
     fireEvent.change(screen.getByLabelText('Attribute'), { target: { value: 'revenue' } });
-    fireEvent.click(screen.getByLabelText('Mandatory'));
+    fireEvent.click(screen.getByLabelText('Required'));
     fireEvent.click(screen.getByRole('button', { name: 'Save attribute' }));
     expect(mdmMock).toHaveBeenCalledWith('updateAttribute', { modelCode: 'crm', entityCode: 'Customer', code: 'revenue', mandatory: true });
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
@@ -70,7 +70,7 @@ describe('AttributeEditor', () => {
     mdmMock.mockResolvedValue({ ok: false, errors: [{ field: 'mandatory', code: 'required', message: '3 members have no value' }] });
     render(<AttributeEditor modelCode="crm" entity={customer()} onSaved={vi.fn()} />);
     fireEvent.change(screen.getByLabelText('Attribute'), { target: { value: 'founded' } });
-    fireEvent.click(screen.getByLabelText('Mandatory'));
+    fireEvent.click(screen.getByLabelText('Required'));
     fireEvent.click(screen.getByRole('button', { name: 'Save attribute' }));
     expect(await screen.findByText('3 members have no value')).toBeVisible();
   });

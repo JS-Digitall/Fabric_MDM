@@ -282,7 +282,7 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
         cellRendererSelector: (p) => (hasError(p.data, 'name') ? { component: ErrorCell } : undefined) },
       { colId: 'status', headerName: 'Status', field: 'status', initialWidth: 120, comparator: noClientSort, sortable: !dirty,
         valueFormatter: (p) => STATUS_LABEL[p.value as MemberStatus] ?? p.value,
-        cellRenderer: (p: { value: MemberStatus }) => <StatusBadge status={p.value} /> },
+        cellRenderer: (p: { value: MemberStatus }) => <span className="flex h-full items-center"><StatusBadge status={p.value} /></span> },
       ...attrs.map((a): ColDef<MemberRow> => ({
         colId: a.code, headerName: a.name, initialWidth: a.displayWidth ?? 160, comparator: noClientSort,
         sortable: !dirty && a.filterable, // the server refuses to sort by a field the caller cannot read on every row
@@ -326,7 +326,8 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
         />
         <div className="flex flex-wrap items-center gap-2">
           <input type="search" aria-label="Search members by code or name" disabled={dirty}
-            placeholder={dirty ? 'Save or discard changes first' : 'Code or name starts with (*x: contains)'}
+            placeholder={dirty ? 'Save or discard changes first' : 'Search code or name, then Enter'}
+            title="Finds codes and names that start with what you type. Start with * to find it anywhere, e.g. *gmbh."
             className={cn(controlClass, 'max-w-72')} value={draft}
             onChange={(e) => { setDraft(e.target.value); if (e.target.value === '') setQ((s) => (s.search ? { ...s, search: '' } : s)); }}
             onKeyDown={(e) => { if (e.key === 'Enter') setQ((s) => ({ ...s, search: draft.trim() })); }} />
@@ -362,6 +363,7 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
             rowClassRules={rowClassRules}
             containerStyle={{ height: '100%' }}
             suppressColumnVirtualisation
+            animateRows={false} // DESIGN.md: motion is colour transitions and the button press only
             stopEditingWhenCellsLoseFocus
             tabToNextCell={() => false /* Tab leaves the grid; arrows move inside it */}
             onSortChanged={onSortChanged}
@@ -388,7 +390,7 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
           </div>
         )}
         <div className="flex items-center gap-3 border-t border-border px-4 py-2 text-200 text-muted-foreground">
-          <span role="status" className="tabular">{formatInt(page.rows.length)} shown{page.total !== undefined && ` of ${formatInt(page.total)} members`}{skipped > 0 && ` · ${formatInt(skipped)} ${skipped === 1 ? 'line' : 'lines'} skipped: not loaded`}</span>
+          <span role="status" className="tabular">{formatInt(page.rows.length)} shown{page.total !== undefined && ` of ${formatInt(page.total)} ${page.total === 1 ? 'member' : 'members'}`}{skipped > 0 && ` · ${formatInt(skipped)} ${skipped === 1 ? 'line' : 'lines'} skipped: not loaded`}</span>
           {page.nextCursor && page.rows.length < MAX_LOADED && <Button variant="secondary" size="sm" busy={busy} onClick={() => void loadMore()}>Load more</Button>}
           {page.nextCursor && page.rows.length >= MAX_LOADED && <span>Showing the first 5,000. Search or filter to narrow the list.</span>}
         </div>

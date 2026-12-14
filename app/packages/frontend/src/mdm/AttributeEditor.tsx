@@ -71,7 +71,7 @@ export function AttributeEditor({ modelCode, entity, onSaved }: { modelCode: str
           <Field label="Default value" error={fieldError('defaultValue')} hint="For new members only">
             {(p) => <input {...p} className={controlClass} value={f.defaultValue} onChange={(e) => set('defaultValue', e.target.value)} />}
           </Field>
-          <Field label="Mandatory" inline error={fieldError('mandatory')} className="justify-end pb-2">
+          <Field label="Required" inline error={fieldError('mandatory')} className="justify-end pb-2">
             {(p) => <input {...p} type="checkbox" className="size-4 accent-[var(--color-primary)]" checked={f.mandatory} onChange={(e) => set('mandatory', e.target.checked)} />}
           </Field>
         </>)}

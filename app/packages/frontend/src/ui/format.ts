@@ -17,12 +17,15 @@ export function formatDecimal(s: string, locale?: string): string {
 
 export const formatInt = (n: number, locale?: string) => new Intl.NumberFormat(locale).format(n);
 
+// Numeric dates with the year in full: a two-digit year is ambiguous in master data.
+const DAY: Intl.DateTimeFormatOptions = { year: 'numeric', month: '2-digit', day: '2-digit' };
+
 export const formatDateTime = (iso: string, locale?: string) =>
-  new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'short' }).format(new Date(iso));
+  new Intl.DateTimeFormat(locale, { ...DAY, hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
 
 /** A date-only value (YYYY-MM-DD...) shown on its own calendar day, whatever the time zone. */
 export function formatDate(isoDate: string, locale?: string): string {
   const [y, mo, d] = isoDate.slice(0, 10).split('-').map(Number);
   if (!y || !mo || !d) return isoDate;
-  return new Intl.DateTimeFormat(locale, { dateStyle: 'short' }).format(new Date(y, mo - 1, d));
+  return new Intl.DateTimeFormat(locale, DAY).format(new Date(y, mo - 1, d));
 }
