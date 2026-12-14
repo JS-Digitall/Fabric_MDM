@@ -167,7 +167,7 @@ npm run ops -- outbox retry 1234            # retry one dead event; or: outbox r
 
 Enabling, disabling and retrying are logged in the security log as `jobs`; retention runs as `retention`.
 
-**What calls it.** *Set by spike S1, see [deploy.md](deploy.md).* Until then: run `npm run ops -- jobs run` from a scheduled task every 5 minutes as a service account that is a global administrator. Without a cached CLI sign-in, give it:
+**What calls it.** A scheduled task (Windows Task Scheduler, cron) that runs `npm run ops -- jobs run` from `app/` every 5 minutes, as an account that is a global administrator in MDM. Fabric's own schedules and pipeline Functions activities cannot call the app's Functions (they are refused before the Function runs). The task uses the account's cached Rayfin CLI sign-in; if that expires or conditional access asks for an interactive sign-in, jobs stop until the account signs in again, so check `jobs show` for the last start time. Without a cached sign-in, give it:
 - `MDM_FABRIC_API_URL` and `MDM_FABRIC_PUBLISHABLE_KEY`: the app's API URL and publishable key, from `rayfin/.deployments.json`;
 - `MDM_ENTRA_TOKEN`: a delegated Entra access token of that account for the scope `https://analysis.windows.net/powerbi/api/Item.Execute.All`.
 

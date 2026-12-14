@@ -141,4 +141,16 @@ Exact column sizes, the JSON shape of `lastResult`, how the handler registry is 
 
 ## 8. Spike findings
 
-To be filled in by S1.
+Run on 2026-12-14 against dev (workspace `ca0903ad-…`, app item `fabric-mdm`) with a throwaway `ping` Function that returned the claims and context keys.
+
+| Trigger | Result |
+|---|---|
+| Fabric scheduler on the user data functions item `fabric-mdm` (`71770216-…`, created by Rayfin) | **Does not work.** `ping` is listed and a schedule can be saved, but every run fails in 0 s with `WorkloadException: This feature is not supported`, without reaching the Function. The run is owned by whoever created the schedule. |
+| Pipeline, Functions activity, type Fabric user data functions | **Does not work.** The call reaches the host and is refused with `BadRequest: Missing required header 'x-ms-rayfin-info'`. Rayfin Functions accept calls only through the app's BaaS endpoint. |
+| `npm run ops` (Rayfin CLI cached sign-in, Entra token exchange) | **Works.** Claims: `email` (the signed-in user), `sub` (the Rayfin user id, stable), `idtyp` `fmi`, `appid`; no `oid`, `upn` or `azp`. |
+
+- **Invocation id:** `ctx` does not expose one (keys: `getClaims`, `getSecret`, `getToken`, `getDataClient`, `user`, `claimsContract`, …). The client logs it (`[rayfin-functions] <name> invocationId=…`). `Outbox.invocationId` stays NULL.
+- **Failures:** a thrown error reaches the caller as HTTP 500 `InternalError` without its message. `npm run ops -- jobs run` exits non-zero, so a scheduled task shows the failure.
+- **Shortest interval:** not relevant, since neither Fabric trigger works; Windows Task Scheduler allows 1 minute.
+
+**Pick: fallback 1.** `npm run ops -- jobs run` from a scheduled task every 5 minutes, as an account that is a global administrator in MDM. It arrives with that account's email, so it is a plain administrator call: no scheduler path, `MDM_SCHEDULER_ID` and Task 7 are dropped. Risk: the task depends on the account's cached sign-in (or `MDM_ENTRA_TOKEN`); if conditional access forces an interactive sign-in, jobs stop until someone signs in again, and `jobs show` shows when the last run started. Revisit when Rayfin offers app-level schedules or a service principal sign-in (E6).
