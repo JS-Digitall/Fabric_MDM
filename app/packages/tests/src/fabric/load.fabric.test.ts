@@ -22,7 +22,7 @@ describe.skipIf(!fabricEnabled || N <= 0)('Fabric load test', () => {
     ({ code, name: code, dataType, length: dataType === 'text' ? 50 : null, mandatory: false, defaultValue: null, displayWidth: null, description: null, reference: null, ...extra });
   const results: Array<{ query: string; p50: number; p95: number }> = [];
 
-  const measure = async (name: string, fn: () => Promise<unknown>, assert = true) => {
+  const measure = async (name: string, fn: () => Promise<unknown>) => {
     const ms: number[] = [];
     for (let i = 0; i < RUNS; i++) {
       const t = performance.now();
@@ -31,7 +31,6 @@ describe.skipIf(!fabricEnabled || N <= 0)('Fabric load test', () => {
     }
     const row = { query: name, p50: Math.round(pct(ms, 50)), p95: Math.round(pct(ms, 95)) };
     results.push(row);
-    if (assert) expect(row.p95, `${name} p95`).toBeLessThanOrEqual(P95_MS);
   };
   const q = (extra: Partial<MemberQuery> = {}): MemberQuery => ({ ...item, filters: [], orderBy: [{ field: 'code', dir: 'asc' }], pageSize: 50, ...extra });
 
@@ -58,27 +57,34 @@ describe.skipIf(!fabricEnabled || N <= 0)('Fabric load test', () => {
   }, 6 * 60 * 60_000);
 
   test('latency of queryMembers and previewImport', async () => {
-    await measure('first page', () => c.functions.queryMembers.invoke({ input: q() }));
-    await measure('search "4711"', () => c.functions.queryMembers.invoke({ input: q({ search: '4711' }) }));
-    await measure('status filter', () => c.functions.queryMembers.invoke({ input: q({ filters: [{ field: 'status', op: 'eq', value: 'draft' }] }) }));
+    try {
+      await measure('first page', () => c.functions.queryMembers.invoke({ input: q() }));
+      await measure('search "4711"', () => c.functions.queryMembers.invoke({ input: q({ search: '4711' }) }));
+      await measure('status filter', () => c.functions.queryMembers.invoke({ input: q({ filters: [{ field: 'status', op: 'eq', value: 'draft' }] }) }));
 
-    // A scoped caller needs its own identity: a second Entra token for an account the test may grant a scope to.
-    const scopedToken = process.env.MDM_SCOPED_ENTRA_TOKEN;
-    const scopedEmail = process.env.MDM_SCOPED_EMAIL;
-    if (scopedToken && scopedEmail) {
-      ok(await c.functions.setScopeAttrs.invoke({ input: { ...item, scopeAttrs: ['region', null, null] } }));
-      ok(await c.functions.grantAccess.invoke({ input: { userEmail: scopedEmail, role: 'readonly', modelCode: m, entityCode: null, scopes: ['R1', null, null] } }));
-      const admin = process.env.MDM_ENTRA_TOKEN;
-      process.env.MDM_ENTRA_TOKEN = scopedToken;
-      let scoped: FabricClient;
-      try { scoped = await signInFabric(); } finally { if (admin === undefined) delete process.env.MDM_ENTRA_TOKEN; else process.env.MDM_ENTRA_TOKEN = admin; }
-      await measure('scoped first page', () => scoped.functions.queryMembers.invoke({ input: q() }));
+      // A scoped caller needs its own identity: a second Entra token for an account the test may grant a scope to.
+      const scopedToken = process.env.MDM_SCOPED_ENTRA_TOKEN;
+      const scopedEmail = process.env.MDM_SCOPED_EMAIL;
+      if (scopedToken && scopedEmail) {
+        ok(await c.functions.setScopeAttrs.invoke({ input: { ...item, scopeAttrs: ['region', null, null] } }));
+        ok(await c.functions.grantAccess.invoke({ input: { userEmail: scopedEmail, role: 'readonly', modelCode: m, entityCode: null, scopes: ['R1', null, null] } }));
+        const admin = process.env.MDM_ENTRA_TOKEN;
+        process.env.MDM_ENTRA_TOKEN = scopedToken;
+        let scoped: FabricClient;
+        try { scoped = await signInFabric(); } finally { if (admin === undefined) delete process.env.MDM_ENTRA_TOKEN; else process.env.MDM_ENTRA_TOKEN = admin; }
+        await measure('scoped first page', () => scoped.functions.queryMembers.invoke({ input: q() }));
+      }
+
+      // previewImport of 500 rows, measured with duplicate rules saved so the prefilter path runs. Printed, not asserted.
+      const rows = Array.from({ length: 500 }, (_, j) => ({ code: `P${j}`, name: `Member ${j}`, values: { label: `label ${j}`, qty: j, price: '1.00', since: '2026-01-15', region: 'R1' } }));
+      const preview = async () => ok(await c.functions.previewImport.invoke({ input: { ...item, rows } }));
+      ok(await c.functions.saveDuplicateRule.invoke({ input: { ...item, name: 'exact label', fields: [{ field: 'label', method: 'exact' }] } }));
+      await measure('previewImport 500 rows (exact rule)', preview, false);
+      ok(await c.functions.saveDuplicateRule.invoke({ input: { ...item, name: 'similar name', fields: [{ field: 'name', method: 'fuzzy', threshold: 0.85 }] } }));
+      await measure('previewImport 500 rows (exact + similar-name rules)', preview, false);
+    } finally {
+      console.table(results.map((r) => ({ ...r, members: N, capacity: CAPACITY })));
     }
-
-    // Task 6 review: previewImport of 500 rows against the seeded entity. Printed, not asserted.
-    const rows = Array.from({ length: 500 }, (_, j) => ({ code: `P${j}`, name: `Member ${j}`, values: { label: `label ${j}`, qty: j, price: '1.00', since: '2026-01-15', region: 'R1' } }));
-    await measure('previewImport 500 rows', async () => ok(await c.functions.previewImport.invoke({ input: { ...item, rows } })), false);
-
-    console.table(results.map((r) => ({ ...r, members: N, capacity: CAPACITY })));
+    for (const r of results.filter((x) => !x.query.startsWith('previewImport'))) expect(r.p95, `${r.query} p95`).toBeLessThanOrEqual(P95_MS);
   }, 60 * 60_000);
 });

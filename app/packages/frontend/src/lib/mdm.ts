@@ -21,7 +21,7 @@ export function functionErrorMessage(e: unknown): string {
   if (body.errorCode !== 'UserThrown' || typeof body.message !== 'string') {
     const generic = 'Something went wrong on the server. Try again; if it keeps happening, tell your administrator.';
     // The invocation id is the key into Fabric telemetry (operation_Id); see docs/operations.md.
-    return typeof body.invocationId === 'string' ? `${generic} Reference: ${body.invocationId}` : generic;
+    return typeof body.invocationId === 'string' && body.invocationId ? `${generic} Reference: ${body.invocationId}` : generic;
   }
   return body.message.startsWith('Forbidden: ') ? `You don't have permission: ${body.message.slice(11)}` : body.message;
 }

@@ -29,6 +29,11 @@ describe('functionErrorMessage', () => {
       .toBe('Something went wrong on the server. Try again; if it keeps happening, tell your administrator.');
   });
 
+  test('an empty invocationId adds no reference', () => {
+    expect(functionErrorMessage(failed({ errorCode: 'InternalError', invocationId: '' })))
+      .toBe('Something went wrong on the server. Try again; if it keeps happening, tell your administrator.');
+  });
+
   test('refusals never show a reference', () => {
     const msg = functionErrorMessage(failed({ errorCode: 'UserThrown', message: 'Forbidden: write on M.E', invocationId: 'abc-123' }));
     expect(msg).toBe("You don't have permission: write on M.E");
