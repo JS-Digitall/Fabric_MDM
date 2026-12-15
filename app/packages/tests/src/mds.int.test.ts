@@ -36,6 +36,20 @@ describe('mds migrate', () => {
     expect(history).toHaveLength(1);
   });
 
+  test.each(['CustomerNW', 'EmployeeNW', 'Holidays'])('%s migrates with every member active; a second run writes nothing', async (name) => {
+    const conv = convert(name);
+    const m = conv.config.models[0].code;
+    expect(conv.errors).toEqual([]);
+    const want = Object.values(conv.members).reduce((n, ms) => n + ms.length, 0);
+    expect((await run(conv)).members).toBe(want);
+    for (const e of conv.order) {
+      const rows = await all(m, e);
+      expect(rows).toHaveLength(conv.members[e].length);
+      expect(rows.every((r) => r.status === 'active')).toBe(true);
+    }
+    expect((await run(conv)).members).toBe(0);
+  });
+
   test('without apply nothing is written', async () => {
     const conv = convert('Holidays', 'NW_DRY');
     expect(await run(conv, false)).toEqual({ members: 0 });
