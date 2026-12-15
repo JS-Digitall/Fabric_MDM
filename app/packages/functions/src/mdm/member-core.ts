@@ -153,7 +153,9 @@ async function checkedReferences(tx: sql.Transaction, c: Ctx, values: Record<str
   const errors = await referenceErrors(tx, c.meta, values);
   if (!errors.length) return;
   const readable = canRead(readableIn(c.policy, rowScope));
-  throw new Refusal(errors.map((e) => (e.field !== null && Object.hasOwn(given, e.field) && readable(e.field) ? e : hiddenRuleError())));
+  // Shown only for a readable value the caller typed and no rule replaced; anything else could echo a hidden value.
+  const typed = (f: string) => Object.hasOwn(given, f) && String(given[f]).trim() === String(values[f]).trim();
+  throw new Refusal(errors.map((e) => (e.field !== null && typed(e.field) && readable(e.field) ? e : hiddenRuleError())));
 }
 
 /** A given attribute must be writable on every one of `rowScopes` (new row and, for updates, stored row). */

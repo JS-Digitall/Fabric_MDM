@@ -246,6 +246,23 @@ describe('masking', () => {
     expect(!r.ok && r.errors).toEqual([expect.objectContaining({ field: null, code: 'rule', message: "A rule refused this change on a field you can't see", params: {} })]);
     expect(JSON.stringify(r)).not.toMatch(/SECRET42|Account/);
   });
+
+  test('a typed reference a rule overwrites from a hidden field is masked; a typed one kept is not', async () => {
+    value(await admin.functions.createEntity.invoke({ input: { modelCode: m, code: 'Acct2', name: 'Acct2', isReference: true } }));
+    value(await admin.functions.createEntity.invoke({ input: { modelCode: m, code: 'Lead2', name: 'Lead2', isReference: false } }));
+    for (const a of [{ code: 'src', length: 30 }, { code: 'acct', dataType: 'reference', length: null, reference: { modelCode: m, entityCode: 'Acct2' } }]) {
+      value(await admin.functions.addAttribute.invoke({ input: { modelCode: m, entityCode: 'Lead2', attribute: attr(a) } }));
+    }
+    value(await admin.functions.setFieldAccess.invoke({ input: { modelCode: m, entityCode: 'Lead2', attributeCode: 'src', role: 'steward', access: 'none' } }));
+    value(await rule('Lead2', 'Acct from source', 1, { when: { field: 'src', op: 'notBlank' }, then: [{ kind: 'derive', field: 'acct', parts: [{ field: 'src' }] }], else: [], severity: 'error' }));
+    const saved = value(await create(admin, 'L1', {}, 'Named', 'Lead2'));
+    const typed = await steward.functions.updateMember.invoke({ input: { ...key('L1', 'Lead2'), expectedVersion: saved.version, values: { acct: 'TYPO9' } } });
+    expect(!typed.ok && typed.errors).toEqual([expect.objectContaining({ field: 'acct', code: 'reference' })]);
+    await (await sqlAdmin()).request().query(`UPDATE ${m}.Lead2 SET src = 'SECRET42' WHERE code = 'L1'`);
+    const r = await steward.functions.updateMember.invoke({ input: { ...key('L1', 'Lead2'), expectedVersion: saved.version, values: { acct: 'TYPO9' } } });
+    expect(!r.ok && r.errors).toEqual([expect.objectContaining({ field: null, code: 'rule', message: "A rule refused this change on a field you can't see", params: {} })]);
+    expect(JSON.stringify(r)).not.toMatch(/SECRET42/);
+  });
 });
 
 test('queryMembers filters on validationStatus', async () => {
