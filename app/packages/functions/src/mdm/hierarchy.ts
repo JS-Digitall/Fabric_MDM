@@ -1,6 +1,8 @@
 // Derived hierarchies: definition checks and the in-memory tree builder (pure; the loader lives elsewhere).
-import type { FieldError, HierarchyNode, HierarchyParent, HierarchyRow } from '@rayfin-app/shared';
-import type { EntityMeta } from './catalog.js';
+import type { FieldError, HierarchyDefinition, HierarchyNode, HierarchyParent, HierarchyRow } from '@rayfin-app/shared';
+import type { CallerRoles } from '../db.js';
+import { scopeFor } from './authz.js';
+import type { CatalogModel, EntityMeta } from './catalog.js';
 import { fe } from './errors.js';
 import { refuse } from './refuse.js';
 
@@ -11,6 +13,7 @@ export interface Level { modelCode: string; entityCode: string; up: string | nul
 /** One member of a level, already masked by the loader (hidden reference -> null). */
 export interface LevelRow { code: string; name: string | null; up: string | null; self: string | null }
 
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const bad = (template: string, params: Record<string, string | number> = {}) => fe('steps', 'invalid', template, params);
 
 export function resolveLevels(
@@ -38,7 +41,7 @@ export function resolveLevels(
     }
     const next = lookup(attr.reference.modelCode, attr.reference.entityCode);
     if (!next) return { errors: [bad('Step {step}: the entity {attribute} references does not exist.', { step: i + 1, attribute: code })] };
-    if (next === cur) {
+    if (same(next.modelCode, cur.modelCode) && same(next.code, cur.code)) {
       if (i < steps.length - 1) return { errors: [bad('Step {step}: a recursive step must be the last.', { step: i + 1 })] };
       levels.push({ modelCode: cur.modelCode, entityCode: cur.code, up: null, self: code });
       return { levels };
@@ -48,6 +51,28 @@ export function resolveLevels(
   }
   levels.push({ modelCode: cur.modelCode, entityCode: cur.code, up: null, self: null });
   return { levels };
+}
+
+/** Entity lookup over the loaded catalog; codes match case-insensitively, as the DB collation does. */
+export const lookupIn = (models: CatalogModel[]) => (model: string, entity: string): EntityMeta | undefined =>
+  models.find((m) => same(m.code, model))?.entities.find((e) => same(e.code, entity));
+
+/** The levels of a stored hierarchy if the caller may read every level's entity, else null (also for a definition that no longer resolves). */
+export function readableLevels(caller: CallerRoles, h: HierarchyDefinition, models: CatalogModel[]): Level[] | null {
+  const lookup = lookupIn(models);
+  const r = resolveLevels(h, lookup);
+  if (!('levels' in r)) return null;
+  return r.levels.every((l) => scopeFor(caller, l.modelCode, l.entityCode, 'read', lookup(l.modelCode, l.entityCode)!.scopeAttrs) !== null) ? r.levels : null;
+}
+
+/** Codes of the hierarchies (any model) with a step on `modelCode.entityCode.attributeCode`. */
+export function hierarchiesUsing(models: CatalogModel[], modelCode: string, entityCode: string, attributeCode: string): string[] {
+  const lookup = lookupIn(models);
+  return models.flatMap((m) => m.hierarchies.filter((h) => {
+    const r = resolveLevels(h, lookup);
+    return 'levels' in r && r.levels.some((l) => same(l.modelCode, modelCode) && same(l.entityCode, entityCode)
+      && [l.up, l.self].some((a) => a !== null && same(a, attributeCode)));
+  }).map((h) => h.code));
 }
 
 export interface Tree {

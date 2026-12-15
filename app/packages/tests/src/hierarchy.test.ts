@@ -42,6 +42,14 @@ describe('resolveLevels', () => {
   test('refuses a malformed definition', () => {
     expect('errors' in resolveLevels({ leaf: 1 }, lookup)).toBe(true);
   });
+  test('detects a recursive step by codes when lookup returns a fresh object each call', () => {
+    const fresh = (mc: string, e: string) => {
+      const x = metas.find((y) => y.modelCode.toLowerCase() === mc.toLowerCase() && y.code.toLowerCase() === e.toLowerCase());
+      return x && { ...x, code: x.code.toUpperCase() };
+    };
+    const r = resolveLevels({ leaf: { modelCode: 'm', entityCode: 'Product' }, steps: [{ attributeCode: 'category' }, { attributeCode: 'parent' }] }, fresh);
+    expect(r).toMatchObject({ levels: [{ entityCode: 'PRODUCT', up: 'category' }, { entityCode: 'CATEGORY', up: null, self: 'parent' }] });
+  });
 });
 
 const lv = (entityCode: string, up: string | null = null, self: string | null = null): Level => ({ modelCode: 'm', entityCode, up, self });

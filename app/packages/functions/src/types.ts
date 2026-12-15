@@ -129,6 +129,14 @@ export type AppFunctionsSchema = {
     input: { input: EntityRef & { id: string } };
     output: { ok: false; errors: FieldError[] } | { ok: true; value: null };
   };
+  saveHierarchy: {
+    input: { input: HierarchyDefinition & { modelCode: string; code: string; name: string; description?: undefined | null | string } };
+    output: { ok: false; errors: FieldError[] } | { ok: true; value: HierarchyDto };
+  };
+  deleteHierarchy: {
+    input: { input: { modelCode: string; code: string } };
+    output: { ok: false; errors: FieldError[] } | { ok: true; value: null };
+  };
   validateMembers: {
     input: { input: EntityRef & { after?: undefined | string; startedAt?: undefined | string } };
     output: { ok: false; errors: FieldError[] } | { ok: true; value: { checked: number; warnings: number; errors: number; nextCursor: null | string; startedAt: string } };

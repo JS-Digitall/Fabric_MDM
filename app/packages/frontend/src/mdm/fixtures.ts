@@ -20,7 +20,7 @@ export function catalogFixture(admin = true): CatalogDto {
         grantedBy: null, grantedAt: null, inherited: false },
     ] },
     models: [{
-      code: 'crm', name: 'CRM', description: null, canAdmin: admin, owners: [],
+      code: 'crm', name: 'CRM', description: null, canAdmin: admin, owners: [], hierarchies: [],
       entities: [
         entity({ code: 'Region', isReference: true, canAdmin: admin, canWrite: admin }),
         entity({

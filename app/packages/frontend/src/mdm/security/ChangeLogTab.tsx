@@ -5,7 +5,7 @@ import { Button, DataTable, EmptyState, ErrorState, formatDateTime, LoadingState
 import { ROLE_LABEL } from '../lifecycle';
 
 const ACTION_LABEL: Record<SecurityLogEntry['action'], string> = {
-  grant: 'Granted', update: 'Changed', revoke: 'Removed', fieldAccess: 'Field access',   owners: 'Owners', retention: 'Retention', jobs: 'Jobs', notifications: 'Notifications', attribute: 'Attribute', businessRule: 'Business rule', validate: 'Validate all',
+  grant: 'Granted', update: 'Changed', revoke: 'Removed', fieldAccess: 'Field access',   owners: 'Owners', retention: 'Retention', jobs: 'Jobs', notifications: 'Notifications', attribute: 'Attribute', businessRule: 'Business rule', validate: 'Validate all', hierarchy: 'Hierarchy',
 };
 
 /** What changed, in words where the shape is known. */

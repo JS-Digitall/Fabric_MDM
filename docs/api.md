@@ -293,6 +293,15 @@ A member whose status changes while validate all is running keeps its earlier va
 
 A `default` rule runs after the mandatory checks, so it cannot satisfy a mandatory attribute on create; give the attribute its own default value for that.
 
+### Hierarchies
+
+| Function | Who | What |
+|---|---|---|
+| `saveHierarchy` | Administrator of the model (*app administration*) | Create or replace (by `code`) a derived hierarchy: `code` (entity code rules, unique in the model and never an entity's code), `name`, `description?`, `leaf` (an entity of the model) and 1 to 9 `steps` of reference attributes, bottom up; at most one recursive step, as the last. You must read every level's entity. A bad chain returns field errors. Logged as `hierarchy` |
+| `deleteHierarchy` | Administrator of the model (*app administration*) | Delete a hierarchy. Logged as `hierarchy` |
+
+`getCatalog` lists a model's hierarchies under `hierarchies`, only those whose every level's entity you can read. An attribute a hierarchy uses cannot be retired until the hierarchy is changed or deleted, and a new entity cannot take a hierarchy's code.
+
 ### Publication
 
 | Function | Who | What |

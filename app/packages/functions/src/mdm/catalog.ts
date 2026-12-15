@@ -1,6 +1,6 @@
 // Loads model/entity/attribute metadata from the mdm schema.
 import sql from 'mssql';
-import type { AttributeDto, BusinessRuleDto, DataType, DuplicateRuleDto, EntityDto, ScopeAttrs } from '@rayfin-app/shared';
+import type { AttributeDto, BusinessRuleDto, DataType, DuplicateRuleDto, EntityDto, HierarchyDto, ScopeAttrs } from '@rayfin-app/shared';
 import type { AttributeRule } from './authz.js';
 import { SYSTEM_FIELDS, type FieldDef } from '../query.js';
 
@@ -57,6 +57,14 @@ export const rowToRule = (r: { id: string; name: string; description: string | n
   id: String(r.id), name: r.name, description: r.description, enabled: !!r.enabled, priority: r.priority,
   definition: JSON.parse(r.definition) as BusinessRuleDto['definition'], updatedBy: r.updatedBy, updatedAt: r.updatedAt.toISOString(),
 });
+const HIERARCHY_SELECT = `SELECT m.code AS modelCode, h.code, h.name, h.description, h.definition, h.updatedBy, h.updatedAt
+  FROM mdm.Hierarchy h JOIN mdm.Model m ON m.id = h.modelId`;
+
+/** A mdm.Hierarchy row; `definition` is the stored JSON HierarchyDefinition. */
+export const rowToHierarchy = (r: { code: string; name: string; description: string | null; definition: string; updatedBy: string; updatedAt: Date }): HierarchyDto => {
+  const d = JSON.parse(r.definition) as Pick<HierarchyDto, 'leaf' | 'steps'>;
+  return { code: r.code, name: r.name, description: r.description, leaf: d.leaf, steps: d.steps, updatedBy: r.updatedBy, updatedAt: r.updatedAt.toISOString() };
+};
 const byPriority = (a: BusinessRuleDto, b: BusinessRuleDto) => a.priority - b.priority || a.name.localeCompare(b.name);
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
 
@@ -114,7 +122,7 @@ export async function loadRules(db: sql.ConnectionPool | sql.Transaction, modelC
   return r.recordset;
 }
 
-export interface CatalogModel { code: string; name: string; description: string | null; owners: string[]; entities: EntityMeta[] }
+export interface CatalogModel { code: string; name: string; description: string | null; owners: string[]; entities: EntityMeta[]; hierarchies: HierarchyDto[] }
 
 /** Everything; small by nature (metadata, not members). getCatalog filters by access. */
 export async function loadAll(db: sql.ConnectionPool): Promise<CatalogModel[]> {
@@ -128,8 +136,10 @@ export async function loadAll(db: sql.ConnectionPool): Promise<CatalogModel[]> {
   for (const r of (await db.request().query<RuleRow>(RULE_SELECT)).recordset) rules.set(String(r.entityId), [...(rules.get(String(r.entityId)) ?? []), parseRule(r)]);
   const business = new Map<string, BusinessRuleDto[]>();
   for (const r of (await db.request().query<BusinessRuleRow>(BUSINESS_RULE_SELECT)).recordset) business.set(String(r.entityId), [...(business.get(String(r.entityId)) ?? []), rowToRule(r)]);
+  const hierarchies = (await db.request().query<Parameters<typeof rowToHierarchy>[0] & { modelCode: string }>(`${HIERARCHY_SELECT} ORDER BY h.name, h.code`)).recordset;
   return models.map((m) => ({
     ...m,
+    hierarchies: hierarchies.filter((h) => h.modelCode === m.code).map(rowToHierarchy),
     owners: parseOwners(m.owners),
     entities: entities.filter((e) => e.modelCode === m.code).map((e) => toMeta(e, byEntity.get(e.id) ?? [], (rules.get(String(e.id)) ?? []).sort(byName), business.get(String(e.id)) ?? [])),
   }));

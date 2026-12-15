@@ -82,7 +82,7 @@ export interface AccessGrant {
 }
 export interface FieldRule { attributeCode: string; role: Role; access: FieldAccess; isDefault: boolean }
 export interface SecurityLogEntry {
-  id: number; at: string; byEmail: string; action: 'grant' | 'update' | 'revoke' | 'fieldAccess' | 'owners' | 'retention' | 'jobs' | 'notifications' | 'attribute' | 'businessRule' | 'validate';
+  id: number; at: string; byEmail: string; action: 'grant' | 'update' | 'revoke' | 'fieldAccess' | 'owners' | 'retention' | 'jobs' | 'notifications' | 'attribute' | 'businessRule' | 'validate' | 'hierarchy';
   modelCode: string | null; entityCode: string | null; before: unknown; after: unknown;
 }
 export interface GrantInput { userEmail: string; role: Role; modelCode: string | null; entityCode: string | null; scopes: [string | null, string | null, string | null] }
@@ -147,6 +147,8 @@ export interface ModelDto {
   entities: EntityDto[];
   canAdmin: boolean;
   owners: string[];
+  /** Derived hierarchies whose every level the caller can read. */
+  hierarchies: HierarchyDto[];
 }
 
 export interface CatalogDto {
@@ -328,6 +330,10 @@ export type MdmFunctionsSchema = {
   /** Administrators; creates when `id` is absent, else replaces the rule. */
   saveBusinessRule: { input: { input: EntityRef & { id?: string; name: string; description?: string | null; enabled: boolean; priority: number; definition: RuleDefinition } }; output: Result<BusinessRuleDto> };
   deleteBusinessRule: { input: { input: EntityRef & { id: string } }; output: Result<null> };
+  /** Administrators of the model, who must read every level's entity; creates or replaces by code. Logged as `hierarchy`. */
+  saveHierarchy: { input: { input: HierarchyDefinition & { modelCode: string; code: string; name: string; description?: string | null } }; output: Result<HierarchyDto> };
+  /** Administrators of the model. Logged as `hierarchy`. */
+  deleteHierarchy: { input: { input: { modelCode: string; code: string } }; output: Result<null> };
   /** Administrators of the entity: re-runs the rules over every member (code order, 500 per batch) and stores status and issues only. Call again with `after: nextCursor` and `startedAt` until `nextCursor` is null. */
   validateMembers: { input: { input: EntityRef & { after?: string; startedAt?: string } }; output: Result<{ checked: number; warnings: number; errors: number; nextCursor: string | null; startedAt: string }> };
   /** Possible duplicates of a new or edited member among those the caller can read (best 20). `code`: the member itself, excluded. */
@@ -365,7 +371,7 @@ export interface AlertFailure { ref: string; functionName: string; at: string }
 export interface NotificationSetting { modelCode: string; enabled: boolean; changedBy: string | null; changedAt: string | null }
 
 export type OutboxKind = 'member.changed' | 'request.submitted' | 'request.updated' | 'request.withdrawn'
-  | 'request.decided' | 'request.commented' | 'release.published';
+  | 'request.decided' | 'request.commented' | 'release.published' | 'hierarchy.published';
 export type JobName = 'outbox' | 'retention';
 export type JobOutcomeKind = 'ok' | 'partial' | 'failed';
 export interface JobStatus {
