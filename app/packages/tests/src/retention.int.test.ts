@@ -183,6 +183,28 @@ describe('release pruning and outbox cleanup (E5)', () => {
     expect(await releases('Only')).toEqual([1]);
   });
 
+  test('hierarchy releases are pruned the same way: rows and release, the latest of each hierarchy kept', async () => {
+    const db = await sqlAdmin();
+    const ok = <T extends { ok: boolean }>(r: T) => { expect(r.ok).toBe(true); return r; };
+    ok(await admin.functions.addAttribute.invoke({ input: { modelCode: p, entityCode: 'Only',
+      attribute: { ...(attr as object), code: 'up', dataType: 'reference', length: null, reference: { modelCode: p, entityCode: 'Three' } } as never } }));
+    await db.request().query(`UPDATE [${p}].[Only] SET up = 'A'`);
+    for (const code of ['Tree', 'Single']) {
+      ok(await admin.functions.saveHierarchy.invoke({ input: { modelCode: p, code, name: code, leaf: { modelCode: p, entityCode: 'Only' }, steps: [{ attributeCode: 'up' }] } }));
+    }
+    for (const code of ['Tree', 'Tree', 'Tree', 'Single']) ok(await admin.functions.publishHierarchy.invoke({ input: { modelCode: p, hierarchyCode: code } }));
+    await db.request().input('m', p).query(`UPDATE mdm.HierarchyRelease SET publishedAt = ${OLD} WHERE modelCode = @m`);
+    await policy('releases');
+    expect((await apply(true)).categories.find((c) => c.category === 'releases')?.count).toBe(2);
+    await apply();
+    const kept = async (code: string) => ({
+      releases: (await admin.functions.listHierarchyReleases.invoke({ input: { modelCode: p, hierarchyCode: code } })).map((r) => r.number),
+      rows: (await db.request().query<{ n: number }>(`SELECT DISTINCT releaseNumber AS n FROM [pub].[${p}_${code}] ORDER BY releaseNumber`)).recordset.map((r) => r.n),
+    });
+    expect(await kept('Tree')).toEqual({ releases: [3], rows: [3] });
+    expect(await kept('Single')).toEqual({ releases: [1], rows: [1] });
+  });
+
   test('a release whose pub table is gone is still removed', async () => {
     await publish('Gone');
     await publish('Gone');

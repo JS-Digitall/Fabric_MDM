@@ -330,7 +330,7 @@ A `default` rule runs after the mandatory checks, so it cannot satisfy a mandato
 
 A release is written to the table `pub.<model>_<entity>` in the MDM database, one row per active member, keyed by `releaseNumber` and `code`. Sensitive attributes are left out; reference attributes hold the target's code. An attribute added later is a new column, and older releases hold NULL in it. On Fabric the Lakehouse reaches the table through a shortcut (see [deploy.md](deploy.md)). Analytics reads it there instead of calling the API.
 
-A hierarchy release goes to `pub.<model>_<hierarchy>`, one row per node as `readHierarchy` returns it (`level`, `modelCode`, `entityCode`, `code`, `name`, `parentLevel`, `parentCode`) plus `releaseNumber` and `publishedAt`, keyed by `releaseNumber`, `level` and `code`. The same tree rules apply: retired members are left out, and loop members sit under `(none)` with no parent. Two publications that would share a table name (codes may contain `_`) are refused with `conflict`. Each release emits an outbox event `hierarchy.published` (`entityCode` = the leaf entity, `memberCode` = the hierarchy code, `version` = the release number).
+A hierarchy release goes to `pub.<model>_<hierarchy>`, one row per node as `readHierarchy` returns it (`level`, `modelCode`, `entityCode`, `code`, `name`, `parentLevel`, `parentCode`) plus `releaseNumber` and `publishedAt`, keyed by `releaseNumber`, `level` and `code`. The same tree rules apply: retired members are left out, and loop members sit under `(none)` with no parent. Two publications that would share a table name (codes may contain `_`) are refused with `conflict`. Each release emits an outbox event `hierarchy.published` (`entityCode` = the leaf entity, `memberCode` = the hierarchy code, `version` = the release number). The `releases` retention policy prunes hierarchy releases like entity releases, always keeping each hierarchy's latest.
 
 ### Security
 
@@ -356,7 +356,7 @@ Global administrators only. See [operations.md](operations.md#retention-b-18).
 |---|---|
 | `getRetention` | The retention policies, one per category that has one (`history`, `changeRequests`, `securityLog`, `releases`, `outbox`). `outbox` keeps 30 days unless changed |
 | `setRetention` | Set `keepDays` (30 to 36500) for a category, or `null` to keep it forever. Logged in the security log |
-| `applyRetention` | Delete what the policies allow. `dryRun` (default `true`) only counts. Never deletes a member's latest version, a pending change request, a request a kept version refers to, an entity's latest release, or an outbox event that is not done. Returns per-category counts and `complete: false` when it ran out of time; run it again to continue |
+| `applyRetention` | Delete what the policies allow. `dryRun` (default `true`) only counts. Never deletes a member's latest version, a pending change request, a request a kept version refers to, an entity's or hierarchy's latest release, or an outbox event that is not done. The `releases` policy covers entity and hierarchy releases alike. Returns per-category counts and `complete: false` when it ran out of time; run it again to continue |
 
 ### Jobs
 

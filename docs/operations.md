@@ -126,7 +126,7 @@ By default the app keeps everything. A global administrator can set how long to 
 | `history` | Member versions older than the cutoff, including import versions | A member's latest version |
 | `changeRequests` | Approved, rejected and withdrawn requests older than the cutoff, with their comments and files | Pending requests, and requests a kept version refers to |
 | `securityLog` | Security log entries older than the cutoff | — |
-| `releases` | Published releases older than the cutoff: their rows in the `pub` table and the release itself | Each entity's latest release |
+| `releases` | Published entity and hierarchy releases older than the cutoff: their rows in the `pub` table and the release itself | Each entity's and each hierarchy's latest release |
 | `outbox` | Delivered outbox events older than the cutoff. **On by default: 30 days** | Pending and dead events |
 | `attachments` | Files on requests closed before the cutoff (the request and its comments stay) | Files on pending requests |
 

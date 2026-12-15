@@ -182,13 +182,14 @@ udf.func('publishHierarchy', async (input: In<'publishHierarchy'>, ctx: SqlConte
   const target = publicationTableName(model.code, h.code);
   return inTx(db, async (tx) => {
     const rq = () => tx.request().input('m', sql.NVarChar(64), model.code).input('h', sql.NVarChar(64), h.code);
-    // Serialises publishes of one hierarchy: the range lock covers "no release yet" too.
-    const head = await rq().query<{ n: number; at: Date }>(`SELECT ISNULL(MAX(number), 0) + 1 AS n, CAST(SYSUTCDATETIME() AS datetime2(3)) AS at
-      FROM mdm.HierarchyRelease WITH (UPDLOCK, HOLDLOCK) WHERE modelCode = @m AND hierarchyCode = @h`);
+    // Clash scan first: it locks mdm.Release before mdm.HierarchyRelease, the order publishEntity takes them in, so the two cannot deadlock.
     const holder = await tableHolder(tx, model.code, h.code, 'hierarchy');
     if (holder) {
       return fail<HierarchyReleaseDto>([fe('hierarchyCode', 'conflict', 'Table pub.{model}_{hierarchy} already holds releases of {holder}', { model: model.code, hierarchy: h.code, holder })]);
     }
+    // Serialises publishes of one hierarchy: the range lock covers "no release yet" too.
+    const head = await rq().query<{ n: number; at: Date }>(`SELECT ISNULL(MAX(number), 0) + 1 AS n, CAST(SYSUTCDATETIME() AS datetime2(3)) AS at
+      FROM mdm.HierarchyRelease WITH (UPDLOCK, HOLDLOCK) WHERE modelCode = @m AND hierarchyCode = @h`);
     const { n: number, at } = head.recordset[0];
     const nodes = (await loadTree(tx, r.levels, null)).rows();
     await tx.request().input('t', sql.NVarChar(300), target).query(`IF OBJECT_ID(@t) IS NULL CREATE TABLE ${target} (
