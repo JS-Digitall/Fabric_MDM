@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { AttributeDto, BusinessRuleDto, Condition, DataType, RuleAction, RuleDefinition } from '@rayfin-app/shared';
 import { checkDefinition, evaluateRules, issuesJson, maskIssues, rulesUsing, statusOf, type RuleRow } from '../../functions/src/mdm/rules.js';
+import { toMember } from '../../functions/src/mdm/member-core.js';
 
 const a = (code: string, dataType: DataType, x: Partial<AttributeDto> = {}) => ({
   code, name: code, dataType, mandatory: false, defaultValue: null, displayOrder: 0, displayWidth: null, description: null,
@@ -216,6 +217,15 @@ describe('maskIssues, issuesJson, statusOf, rulesUsing', () => {
     expect(arr[arr.length - 1]).toEqual({ truncated: 200 - (arr.length - 1) });
     expect(arr[arr.length - 1].truncated).toBeGreaterThan(0);
     expect(issuesJson([issue('first')])).not.toContain('truncated');
+  });
+  test('a stored truncated marker reads as a "{n} more issues" issue, which masking keeps', () => {
+    const s = issuesJson(Array.from({ length: 200 }, () => issue('first', 100)))!;
+    const n = JSON.parse(s).at(-1).truncated as number;
+    const m = toMember({ attributes: [] } as never, { id: 'i', code: 'C1', name: null, status: 'active', version: 1, modifiedAt: '', validationStatus: 'warnings', validationIssues: s });
+    const marker = { ruleId: null, ruleName: null, field: null, template: '{n} more issues', params: { n: String(n) } };
+    expect(m.validationIssues.at(-1)).toEqual(marker);
+    expect(m.validationIssues.slice(0, -1).every((i) => i.field === 'first')).toBe(true);
+    expect(maskIssues(m.validationIssues, () => false).at(-1)).toEqual(marker);
   });
   test('statusOf', () => {
     expect(statusOf([])).toBe('valid');

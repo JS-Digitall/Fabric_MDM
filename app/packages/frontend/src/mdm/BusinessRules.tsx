@@ -19,6 +19,7 @@ const OP_LABEL: Record<CondOp, string> = {
 const KIND_LABEL: Record<Kind, string> = {
   required: 'Is required', invalid: 'Is not valid', compare: 'Must compare', length: 'Length', pattern: 'Matches pattern', default: 'Default value', derive: 'Set from',
 };
+const DEFAULT_PRIORITY = 100;
 const RULE_FIELDS = ['name', 'description', 'enabled', 'priority'];
 const blankOpnd = (): Opnd => ({ from: 'value', text: '' });
 const newCond = (): CondLine => ({ field: 'name', op: 'eq', to: blankOpnd(), lo: blankOpnd(), pattern: '' });
@@ -68,7 +69,7 @@ export function BusinessRules({ model, entity, onSaved }: { model: ModelDto; ent
         </ul>
       )}
       {editing ? (
-        <RuleForm where={ref} entity={entity} rule={editing === 'new' ? undefined : editing} onSaved={done} onCancel={() => setEditing(null)} />
+        <RuleForm key={editing === 'new' ? 'new' : editing.id} where={ref} entity={entity} rule={editing === 'new' ? undefined : editing} onSaved={done} onCancel={() => setEditing(null)} />
       ) : (
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="secondary" onClick={() => setEditing('new')}>Add business rule</Button>
@@ -112,7 +113,8 @@ function ValidateAll({ where, onDone }: { where: Where; onDone: () => void }) {
     let s = { checked: 0, warnings: 0, errors: 0, total: undefined as number | undefined, done: false };
     setState(s);
     try {
-      s = { ...s, total: (await mdm('queryMembers', { ...where, filters: [], orderBy: [], pageSize: 1 })).total };
+      // The total is only for the progress text: without it, progress shows the count alone.
+      s = { ...s, total: await mdm('queryMembers', { ...where, filters: [], orderBy: [], pageSize: 1 }).then((p) => p.total, () => undefined) };
       setState(s);
       let next: { after: string; startedAt: string } | null = null;
       do {
@@ -152,7 +154,7 @@ function RuleForm({ where, entity, rule, onSaved, onCancel }: {
   const flat = when === null ? [] : isLeaf(when) ? [when] : 'all' in when ? when.all : 'any' in when ? when.any : null;
   const editable = flat?.every(isLeaf) ?? false;
   const [name, setName] = useState(rule?.name ?? '');
-  const [priority, setPriority] = useState(String(rule?.priority ?? 100));
+  const [priority, setPriority] = useState(String(rule?.priority ?? DEFAULT_PRIORITY));
   const [enabled, setEnabled] = useState(rule?.enabled ?? true);
   const [severity, setSeverity] = useState<RuleDefinition['severity']>(d?.severity ?? 'error');
   const [message, setMessage] = useState(d?.message ?? '');
@@ -200,7 +202,7 @@ function RuleForm({ where, entity, rule, onSaved, onCancel }: {
     };
     void run(() => mdm('saveBusinessRule', {
       ...where, ...(rule ? { id: rule.id } : {}), name: name.trim(), ...(rule?.description ? { description: rule.description } : {}),
-      enabled, priority: Number(priority), definition,
+      enabled, priority: priority.trim() === '' ? DEFAULT_PRIORITY : Number(priority), definition,
     }), onSaved);
   }
 
@@ -211,6 +213,8 @@ function RuleForm({ where, entity, rule, onSaved, onCancel }: {
       {(p) => (
         <select {...p} className={controlClass} value={value} onChange={(e) => set(e.target.value)}>
           {fieldOptions.map((a) => <option key={a.code} value={a.code}>{a.name}</option>)}
+          {/* a field no longer on the entity (retired) keeps its value, so a save does not change it unseen */}
+          {!fieldOptions.some((a) => a.code === value) && <option value={value}>{value}</option>}
         </select>
       )}
     </Field>

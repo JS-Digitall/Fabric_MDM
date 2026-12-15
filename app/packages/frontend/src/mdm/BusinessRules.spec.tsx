@@ -111,6 +111,32 @@ describe('BusinessRules', () => {
     });
   });
 
+  it('switching from one rule to another shows the other rule', async () => {
+    const save = vi.fn(() => ({ ok: true, value: rule() }));
+    serve([rule(), rule({ id: 'b2', name: 'Segment format', priority: 20, definition: { ...rule().definition, then: [{ kind: 'pattern', field: 'segment', pattern: '^[A-Z]+$' }] } })],
+      { saveBusinessRule: save });
+    setup();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Revenue needed' }));
+    fireEvent.change(screen.getByLabelText('Rule name'), { target: { value: 'Edited A' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Segment format' }));
+    expect(screen.getByLabelText('Rule name')).toHaveValue('Segment format');
+    expect(screen.getByLabelText('Priority')).toHaveValue(20);
+    expect(within(group('Then action 1')).getByLabelText('Pattern')).toHaveValue('^[A-Z]+$');
+    fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ id: 'b2', name: 'Segment format' }));
+  });
+
+  it('keeps a field that is no longer on the entity, and an empty priority becomes 100', async () => {
+    const save = vi.fn(() => ({ ok: true, value: rule() }));
+    serve([rule({ definition: { ...rule().definition, then: [{ kind: 'required', field: 'oldfield' }] } })], { saveBusinessRule: save });
+    setup();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Revenue needed' }));
+    expect(within(group('Then action 1')).getByLabelText('Field')).toHaveValue('oldfield');
+    fireEvent.change(screen.getByLabelText('Priority'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ priority: 100, definition: expect.objectContaining({ then: [{ kind: 'required', field: 'oldfield' }] }) }));
+  });
+
   it('keeps a condition the form cannot show as it is', async () => {
     const when = { not: { field: 'segment', op: 'blank' as const } };
     const save = vi.fn(() => ({ ok: true, value: rule() }));
@@ -164,6 +190,16 @@ describe('BusinessRules', () => {
     expect(await screen.findByText('Validated 800 members: 5 with warnings, 1 breaking an error rule')).toBeVisible();
     expect(validate).toHaveBeenCalledTimes(2);
     expect(onSaved).toHaveBeenCalled();
+  });
+
+  it('validates without a total when the count fails', async () => {
+    serve([rule()], {
+      validateMembers: () => ({ ok: true, value: { checked: 3, warnings: 0, errors: 0, nextCursor: null, startedAt: 'T0' } }),
+      queryMembers: () => { throw new Error('offline'); },
+    });
+    setup();
+    fireEvent.click(await screen.findByRole('button', { name: 'Validate all' }));
+    expect(await screen.findByText('Validated 3 members: 0 with warnings, 0 breaking an error rule')).toBeVisible();
   });
 
   it('says when rules changed since the last validate all', async () => {
