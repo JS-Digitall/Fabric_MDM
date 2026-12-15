@@ -9,6 +9,7 @@ let m: string;
 let admin: TestClient;
 let steward: TestClient;
 
+const V16 = MIGRATIONS.find((x) => x.version === 16)!.batches;
 const errorsOf = <T>(r: Result<T>) => (r.ok ? [] : r.errors.map((e: FieldError) => `${e.field}:${e.code}`));
 const def = (field = 'city'): RuleDefinition => ({ when: null, then: [{ kind: 'required', field }], else: [], severity: 'error' });
 const ref = () => ({ modelCode: m, entityCode: 'Customer' });
@@ -104,9 +105,22 @@ describe('validation columns', () => {
       EXEC('ALTER TABLE [${m}].[Old] DROP CONSTRAINT ' + @n);
       ALTER TABLE [${m}].[Old] DROP COLUMN validationStatus, validationIssues;`);
     expect(await cols('Old')).toEqual([]);
-    const batch = MIGRATIONS.find((x) => x.version === 16)!.batches.find((b) => b.includes('COL_LENGTH'))!;
+    const batch = V16.find((b) => b.includes('ADD validationStatus'))!;
     await db.request().batch(batch);
     await db.request().batch(batch); // skips tables that already have them
     expect((await db.request().query(`SELECT validationStatus FROM [${m}].[Old] WHERE code = 'O1'`)).recordset[0].validationStatus).toBe('notValidated');
+  });
+
+  test('migration 16 refuses to run while a user attribute is named like a new column', async () => {
+    const db = await sqlAdmin();
+    const guard = V16.find((b) => b.includes('THROW 50000'))!;
+    await db.request().batch(guard); // no clash
+    const where = `entityId = (SELECT e.id FROM mdm.Entity e JOIN mdm.Model mo ON mo.id = e.modelId WHERE mo.code = '${m}' AND e.code = 'Customer')`;
+    await db.request().query(`INSERT INTO mdm.Attribute (entityId, code, name, dataType, length) SELECT id, 'VALIDATIONSTATUS', 'x', 'text', 10 FROM mdm.Entity WHERE ${where.replace('entityId =', 'id =')}`);
+    try {
+      await expect(db.request().batch(guard)).rejects.toThrow(new RegExp(`${m}\\.Customer\\.VALIDATIONSTATUS.*Rename that attribute`));
+    } finally {
+      await db.request().query(`DELETE FROM mdm.Attribute WHERE ${where} AND code = 'VALIDATIONSTATUS'`);
+    }
   });
 });

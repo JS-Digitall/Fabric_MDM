@@ -377,6 +377,15 @@ export const MIGRATIONS: Migration[] = [
     version: 16,
     batches: [
       // E9: business rules per entity, when they last changed / were last run over all members, and each member's stored verdict.
+      // A user attribute of that name would collide with the member columns added below; user data is never renamed here.
+      `DECLARE @c nvarchar(max) = (SELECT TOP 1 m.code + N'.' + e.code + N'.' + a.code
+         FROM mdm.Attribute a JOIN mdm.Entity e ON e.id = a.entityId JOIN mdm.Model m ON m.id = e.modelId
+         WHERE a.code IN (N'validationStatus', N'validationIssues') ORDER BY m.code, e.code, a.code);
+IF @c IS NOT NULL
+BEGIN
+  DECLARE @msg nvarchar(max) = N'Attribute ' + @c + N' clashes with a column the upgrade adds. Rename that attribute before upgrading.';
+  THROW 50000, @msg, 1;
+END`,
       `CREATE TABLE mdm.BusinessRule (
          id uniqueidentifier NOT NULL DEFAULT NEWSEQUENTIALID() PRIMARY KEY,
          entityId uniqueidentifier NOT NULL REFERENCES mdm.Entity(id),
