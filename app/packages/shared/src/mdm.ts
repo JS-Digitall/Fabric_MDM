@@ -341,6 +341,10 @@ export type MdmFunctionsSchema = {
   };
   /** Readers of every level: every node once with its parent, level descending then code. */
   readHierarchy: { input: { input: { modelCode: string; hierarchyCode: string; pageSize: number; after?: string } }; output: { rows: HierarchyRow[]; nextCursor: string | null } };
+  /** Administrators of the model; appends every node (no caller scope) to pub.<model>_<hierarchy> as the next release. Refused while a step's attribute is sensitive. */
+  publishHierarchy: { input: { input: { modelCode: string; hierarchyCode: string; note?: string } }; output: Result<HierarchyReleaseDto> };
+  /** Administrators of the model; newest first. */
+  listHierarchyReleases: { input: { input: { modelCode: string; hierarchyCode: string } }; output: HierarchyReleaseDto[] };
   /** Administrators of the entity: re-runs the rules over every member (code order, 500 per batch) and stores status and issues only. Call again with `after: nextCursor` and `startedAt` until `nextCursor` is null. */
   validateMembers: { input: { input: EntityRef & { after?: string; startedAt?: string } }; output: Result<{ checked: number; warnings: number; errors: number; nextCursor: string | null; startedAt: string }> };
   /** Possible duplicates of a new or edited member among those the caller can read (best 20). `code`: the member itself, excluded. */
@@ -397,6 +401,7 @@ export interface RetentionRun {
 }
 
 /** One published release of an entity. `table` is the publication table, e.g. `pub.CRM_Customer`. */
+export interface HierarchyReleaseDto { modelCode: string; hierarchyCode: string; number: number; publishedBy: string; publishedAt: string; nodeCount: number; note: string | null }
 export interface ReleaseDto { number: number; publishedBy: string; publishedAt: string; memberCount: number; note: string | null; table: string }
 
 // Names that must never become a model (SQL schema) or an attribute column; lower case.

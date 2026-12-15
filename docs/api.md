@@ -325,8 +325,12 @@ A `default` rule runs after the mandatory checks, so it cannot satisfy a mandato
 |---|---|---|
 | `publishEntity` | Administrator (*app administration*) | Append a snapshot of the entity's active members as the next numbered release; optional `note` (at most 500 characters). Returns the release |
 | `listReleases` | Any role | The entity's releases, newest first |
+| `publishHierarchy` | Administrator of the model (*app administration*) | Append every node of a hierarchy as the next numbered release (no caller scope: publication sees everything); optional `note` (at most 500 characters). Refused while a step's attribute is sensitive. Returns the release `{ modelCode, hierarchyCode, number, publishedBy, publishedAt, nodeCount, note }` |
+| `listHierarchyReleases` | Administrator of the model (*app administration*) | The hierarchy's releases, newest first |
 
 A release is written to the table `pub.<model>_<entity>` in the MDM database, one row per active member, keyed by `releaseNumber` and `code`. Sensitive attributes are left out; reference attributes hold the target's code. An attribute added later is a new column, and older releases hold NULL in it. On Fabric the Lakehouse reaches the table through a shortcut (see [deploy.md](deploy.md)). Analytics reads it there instead of calling the API.
+
+A hierarchy release goes to `pub.<model>_<hierarchy>`, one row per node as `readHierarchy` returns it (`level`, `modelCode`, `entityCode`, `code`, `name`, `parentLevel`, `parentCode`) plus `releaseNumber` and `publishedAt`, keyed by `releaseNumber`, `level` and `code`. The same tree rules apply: retired members are left out, and loop members sit under `(none)` with no parent. Two publications that would share a table name (codes may contain `_`) are refused with `conflict`. Each release emits an outbox event `hierarchy.published` (`entityCode` = the leaf entity, `memberCode` = the hierarchy code, `version` = the release number).
 
 ### Security
 

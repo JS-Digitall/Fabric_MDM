@@ -145,6 +145,14 @@ export type AppFunctionsSchema = {
     input: { input: { modelCode: string; hierarchyCode: string; pageSize: number; after?: undefined | string } };
     output: { rows: HierarchyRow[]; nextCursor: null | string };
   };
+  publishHierarchy: {
+    input: { input: { modelCode: string; hierarchyCode: string; note?: undefined | string } };
+    output: { ok: false; errors: FieldError[] } | { ok: true; value: HierarchyReleaseDto };
+  };
+  listHierarchyReleases: {
+    input: { input: { modelCode: string; hierarchyCode: string } };
+    output: HierarchyReleaseDto[];
+  };
   validateMembers: {
     input: { input: EntityRef & { after?: undefined | string; startedAt?: undefined | string } };
     output: { ok: false; errors: FieldError[] } | { ok: true; value: { checked: number; warnings: number; errors: number; nextCursor: null | string; startedAt: string } };

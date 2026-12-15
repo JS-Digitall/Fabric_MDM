@@ -62,6 +62,18 @@ describe('configuration promotion (B-31)', () => {
     expect(again.plan.steps).toEqual([]);
   });
 
+  test('hierarchies travel with the package and import is idempotent', async () => {
+    const code = uniqueCode('cfg');
+    const pkg = sample(code);
+    pkg.models[0].hierarchies = [{ code: 'ByCountry', name: 'By country', description: 'x', leaf: { modelCode: code, entityCode: 'Customer' }, steps: [{ attributeCode: 'country' }] }];
+    const first = await importConfig(admin.functions, pkg, { apply: true, allowConflicts: false, withReferenceData: false, log: quiet });
+    expect(first.plan.steps.at(-1)?.fn).toBe('saveHierarchy');
+    const exported = only(await exportConfig(admin.functions, { withReferenceData: false }), code)!;
+    expect(exported.hierarchies).toEqual(pkg.models[0].hierarchies);
+    const again = await importConfig(admin.functions, pkg, { apply: true, allowConflicts: false, withReferenceData: false, log: quiet });
+    expect(again.plan.steps).toEqual([]);
+  });
+
   test('without apply nothing is created', async () => {
     const code = uniqueCode('cfg');
     const r = await importConfig(admin.functions, sample(code), { apply: false, allowConflicts: false, withReferenceData: true, log: quiet });

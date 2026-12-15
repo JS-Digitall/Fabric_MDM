@@ -1,6 +1,6 @@
 // Configuration packages (B-31): export a model design from one environment and plan its import into another.
 // Pure: no I/O. The runner turns a plan into ordinary Function calls.
-import type { BusinessRuleDto, CatalogDto, RuleDefinition, DataType, DuplicateRuleField, EntityRef, FieldAccess, FieldRule, MdmFunctionsSchema, MemberValue, Role, ScopeAttrs } from '@rayfin-app/shared';
+import type { BusinessRuleDto, CatalogDto, HierarchyDefinition, RuleDefinition, DataType, DuplicateRuleField, EntityRef, FieldAccess, FieldRule, MdmFunctionsSchema, MemberValue, Role, ScopeAttrs } from '@rayfin-app/shared';
 
 export const FORMAT = 'fabric-mdm-config';
 export const VERSION = 1;
@@ -22,7 +22,12 @@ export interface ConfigEntity {
   /** Reference entities only, and only when exported with reference data. */
   members?: ConfigMember[];
 }
-export interface ConfigModel { code: string; name: string; description: string | null; entities: ConfigEntity[] }
+export interface ConfigHierarchy extends HierarchyDefinition { code: string; name: string; description: string | null }
+export interface ConfigModel {
+  code: string; name: string; description: string | null; entities: ConfigEntity[];
+  /** Absent when the model has none; matched by code on import. */
+  hierarchies?: ConfigHierarchy[];
+}
 export interface ConfigPackage { format: typeof FORMAT; version: typeof VERSION; exportedAt: string; models: ConfigModel[] }
 
 export type Step = { fn: keyof MdmFunctionsSchema; input: unknown; why: string };
@@ -36,11 +41,14 @@ const fieldsOf = (x: unknown): string[] => Array.isArray(x) ? x.flatMap(fieldsOf
   : x && typeof x === 'object' ? Object.entries(x).flatMap(([k, v]) => (k === 'field' && typeof v === 'string' ? [v] : fieldsOf(v))) : [];
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
+const hierarchyOf = (h: ConfigHierarchy): ConfigHierarchy => ({ code: h.code, name: h.name, description: h.description, leaf: h.leaf, steps: h.steps });
+
 export function buildPackage(catalog: CatalogDto, rules: Record<string, FieldRule[]>, members?: Record<string, ConfigMember[]>, now = new Date(), businessRules: Record<string, BusinessRuleDto[]> = {}): ConfigPackage {
   return {
     format: FORMAT, version: VERSION, exportedAt: now.toISOString(),
     models: catalog.models.map((m) => ({
       code: m.code, name: m.name, description: m.description,
+      ...(m.hierarchies?.length ? { hierarchies: m.hierarchies.map(hierarchyOf) } : {}),
       entities: m.entities.map((e) => {
         const key = `${m.code}.${e.code}`;
         const entity: ConfigEntity = {
@@ -165,6 +173,33 @@ export function planConfig(pkg: ConfigPackage, target: TargetState): Plan {
       plan.conflicts.push(`${where}: reference rows carry an attribute retired in the target (not imported)`);
     }
     for (const r of tDup) if (!e.duplicateRules.some((x) => x.name === r.name)) plan.notes.push(`${where}: duplicate rule "${r.name}" is only in the target (kept)`);
+  }
+
+  // After every attribute, since a level may need one added above. Saving is create-or-replace by code.
+  const pEntity = (m: string, e: string) => pkg.models.find((x) => x.code === m)?.entities.find((x) => x.code === e);
+  /** A non-retired attribute from the package, else the target. */
+  const attrOf = (m: string, e: string, a: string) => tEntity(m, e)?.retired?.some((x) => x.code === a) ? undefined
+    : pEntity(m, e)?.attributes.find((x) => x.code === a) ?? tEntity(m, e)?.attributes.find((x) => x.code === a);
+  for (const m of pkg.models) {
+    const tHs = tModels.get(m.code)?.hierarchies ?? [];
+    for (const h of m.hierarchies ?? []) {
+      const where = `${m.code}: hierarchy "${h.code}"`;
+      const known = (r: EntityRef) => !!(pEntity(r.modelCode, r.entityCode) ?? tEntity(r.modelCode, r.entityCode));
+      let at: EntityRef = h.leaf;
+      let missing = known(at) ? null : `${at.modelCode}.${at.entityCode}`;
+      for (const s of h.steps) {
+        if (missing) break;
+        const ref = attrOf(at.modelCode, at.entityCode, s.attributeCode)?.reference;
+        if (!ref) missing = `${at.modelCode}.${at.entityCode}.${s.attributeCode}`;
+        else if (!known(ref)) missing = `${ref.modelCode}.${ref.entityCode}`;
+        else at = ref;
+      }
+      if (missing) { plan.conflicts.push(`${where} reaches ${missing}, which is neither in the package nor in the target (not saved)`); continue; }
+      const th = tHs.find((x) => x.code === h.code);
+      if (!th) step('saveHierarchy', { modelCode: m.code, ...hierarchyOf(h) }, `${where} is missing`);
+      else if (!same(hierarchyOf(h), hierarchyOf(th))) step('saveHierarchy', { modelCode: m.code, ...hierarchyOf(h) }, `${where} differs`);
+    }
+    for (const th of tHs) if (!m.hierarchies?.some((x) => x.code === th.code)) plan.notes.push(`${m.code}: hierarchy "${th.code}" is only in the target (kept)`);
   }
 
   const pModels = new Map(pkg.models.map((m) => [m.code, m]));

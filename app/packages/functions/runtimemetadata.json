@@ -727,6 +727,56 @@
       "capabilities": []
     },
     {
+      "functionName": "publishHierarchy",
+      "delegateParameters": [
+        {
+          "name": "input",
+          "type": "In<'publishHierarchy'>",
+          "optional": false,
+          "hasDefault": false,
+          "position": 0,
+          "isFabricParameter": false
+        },
+        {
+          "name": "ctx",
+          "type": "RayfinContext",
+          "optional": false,
+          "hasDefault": false,
+          "position": 1,
+          "isFabricParameter": false
+        }
+      ],
+      "contextAudiences": [
+        "Sql"
+      ],
+      "capabilities": []
+    },
+    {
+      "functionName": "listHierarchyReleases",
+      "delegateParameters": [
+        {
+          "name": "input",
+          "type": "In<'listHierarchyReleases'>",
+          "optional": false,
+          "hasDefault": false,
+          "position": 0,
+          "isFabricParameter": false
+        },
+        {
+          "name": "ctx",
+          "type": "RayfinContext",
+          "optional": false,
+          "hasDefault": false,
+          "position": 1,
+          "isFabricParameter": false
+        }
+      ],
+      "contextAudiences": [
+        "Sql"
+      ],
+      "capabilities": []
+    },
+    {
       "functionName": "previewImport",
       "delegateParameters": [
         {
