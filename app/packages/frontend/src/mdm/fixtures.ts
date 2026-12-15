@@ -41,7 +41,7 @@ export function catalogFixture(admin = true): CatalogDto {
 export function memberFixture(code: string, x: Partial<MemberRow> = {}, values: Record<string, MemberValue> = {}): MemberRow {
   return {
     id: `id-${code}`, code, name: `Name ${code}`, status: 'active', version: 1, modifiedBy: 'admin@example.com',
-    modifiedAt: '2026-01-02T03:04:05.000Z', masked: [], ...x,
+    modifiedAt: '2026-01-02T03:04:05.000Z', masked: [], validationStatus: 'notValidated', validationIssues: [], ...x,
     values: { region: 'EMEA', revenue: '10.0000', segment: 'SMB', founded: null, ...values },
   };
 }

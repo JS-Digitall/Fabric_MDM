@@ -149,6 +149,9 @@ export interface MemberRow {
   masked: string[];
   /** Only on approval entities with an open request; requestId is null when the viewer can't see it. */
   pending?: { requestId: string | null; mine: boolean };
+  /** Outcome of the business rules at the last save or validate all; issues on fields the viewer can't read are masked. */
+  validationStatus: ValidationStatus;
+  validationIssues: ValidationIssue[];
 }
 
 export type FilterOp = 'eq' | 'ne' | 'lt' | 'le' | 'gt' | 'ge' | 'contains' | 'startsWith' | 'in' | 'isNull';
@@ -215,7 +218,11 @@ export interface ImportRow { code: string; name?: string; version?: number; valu
 /** `field` is `'name'` or an attribute code; `from` is null for creates and for values the caller can't read. */
 export interface ImportChange { field: string; from: MemberValue; to: MemberValue }
 export type ImportPreviewRow =
-  | { code: string; action: 'create' | 'update' | 'unchanged'; baseVersion: number | null; changes: ImportChange[]; duplicates?: string[]; duplicatesUnchecked?: true }
+  | {
+    code: string; action: 'create' | 'update' | 'unchanged'; baseVersion: number | null; changes: ImportChange[]; duplicates?: string[]; duplicatesUnchecked?: true;
+    /** Business-rule warnings the save would store (direct entities). */
+    warnings?: ValidationIssue[];
+  }
   | { code: string; action: 'error'; errors: FieldError[] };
 /** `expectedVersion` null means create. */
 export type ImportCommitRow = ImportRow & { expectedVersion: number | null };

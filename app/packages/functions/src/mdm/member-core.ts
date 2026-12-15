@@ -1,8 +1,8 @@
 // Member write core, shared by the direct write Functions and change requests.
-// A write is a check step (lock + read within scope → version → change → field rules → references → new-row scope)
+// A write is a check step (lock + read within scope → version → change → business rules → field rules → references → new-row scope)
 // followed by a write step (versioned UPDATE or INSERT → history snapshot), both in the caller's transaction.
 import sql from 'mssql';
-import type { FieldError, MemberRow, MemberStatus, MemberValue, Result, ScopeAttrs } from '@rayfin-app/shared';
+import type { FieldError, MemberRow, MemberStatus, MemberValue, Result, ScopeAttrs, ValidationIssue, ValidationStatus } from '@rayfin-app/shared';
 import { getPool, loadCaller, type SqlContext } from '../db.js';
 import { bindParams, ident, ParamBag, schemaIdent, scopePredicate, selectList, SYSTEM_FIELDS, type FieldDef, type ScopeGroup } from '../query.js';
 import {
@@ -12,6 +12,7 @@ import { loadEntity, loadRules, toField, type EntityMeta } from './catalog.js';
 import { canSeeRequest, isRequester } from './change-requests.js';
 import { memberCodeError, TRANSITIONS, validateValues } from './validate.js';
 import { emit } from './outbox.js';
+import { evaluateRules, issuesJson, maskIssues, statusOf, type RuleRow } from './rules.js';
 import { refuse } from './refuse.js';
 import { fe } from './errors.js';
 export { fe };
@@ -26,6 +27,10 @@ const STATUS_FIELD = SYSTEM_FIELDS.find((f) => f.code === 'status')!;
 const INT_FIELD: FieldDef = { code: 'version', type: 'int', mandatory: true };
 const scopeField = (i: number): FieldDef => ({ code: `scope${i + 1}`, type: 'text', length: 100, mandatory: false });
 const BY_FIELD: FieldDef = { code: 'modifiedBy', type: 'text', length: 254, mandatory: false };
+const VSTATUS_FIELD: FieldDef = { code: 'validationStatus', type: 'text', length: 20, mandatory: true };
+const VISSUES_FIELD: FieldDef = { code: 'validationIssues', type: 'text', length: 4000, mandatory: false };
+/** Columns read for a member: the entity's fields plus the stored rule outcome. */
+export const memberFields = (meta: EntityMeta): FieldDef[] => [...meta.fields, VSTATUS_FIELD, VISSUES_FIELD];
 
 export const ok = <T>(value: T): Result<T> => ({ ok: true, value });
 export const fail = <T>(errors: FieldError[]): Result<T> => ({ ok: false, errors });
@@ -59,6 +64,13 @@ function toValue(f: FieldDef, v: unknown): MemberValue {
   return v as MemberValue;
 }
 
+/** Stored issues; a `{ truncated: n }` marker becomes an issue saying how many more there are. */
+function parseIssues(json: unknown): ValidationIssue[] {
+  if (typeof json !== 'string') return [];
+  return (JSON.parse(json) as (ValidationIssue | { truncated: number })[]).map((i) => ('truncated' in i
+    ? { ruleId: null, ruleName: null, field: null, template: '{n} more issues', params: { n: String(i.truncated) } } : i));
+}
+
 export function toMember(meta: EntityMeta, r: Record<string, unknown>): MemberRow {
   return {
     id: String(r.id), code: String(r.code), name: (r.name as string | null) ?? null, status: r.status as MemberStatus,
@@ -66,6 +78,8 @@ export function toMember(meta: EntityMeta, r: Record<string, unknown>): MemberRo
     modifiedAt: r.modifiedAt instanceof Date ? r.modifiedAt.toISOString() : String(r.modifiedAt),
     values: Object.fromEntries(meta.attributes.map((a) => [a.code, toValue(toField(a), r[a.code])])),
     masked: [],
+    validationStatus: (r.validationStatus as ValidationStatus | undefined) ?? 'notValidated',
+    validationIssues: parseIssues(r.validationIssues),
   };
 }
 
@@ -76,7 +90,7 @@ export async function readRow(rq: () => sql.Request, meta: EntityMeta, code: str
   const sp = scopePredicate(scope, bag);
   if (sp) where.push(sp);
   const r = await bindParams(rq(), bag.params)
-    .query(`SELECT ${selectList(meta.fields)} FROM ${table(meta)}${lock ? ' WITH (UPDLOCK, HOLDLOCK)' : ''} WHERE ${where.join(' AND ')}`);
+    .query(`SELECT ${selectList(memberFields(meta))} FROM ${table(meta)}${lock ? ' WITH (UPDLOCK, HOLDLOCK)' : ''} WHERE ${where.join(' AND ')}`);
   return (r.recordset[0] as Record<string, unknown> | undefined) ?? null;
 }
 
@@ -104,14 +118,34 @@ export function scopeOf(meta: EntityMeta, values: Record<string, unknown>): (str
   return meta.scopeAttrs.map((attr) => (attr === null ? null : ((values[attr] as string | null | undefined) ?? null)));
 }
 
-/** Drops attribute values the caller can't read on this row (judged by the row's own scope) and lists them in `masked`. */
+/** Drops attribute values the caller can't read on this row (judged by the row's own scope), lists them in `masked`, and masks issues on them. */
 export function maskMember(meta: EntityMeta, policy: FieldPolicy, row: MemberRow): MemberRow {
   const readable = readableIn(policy, scopeOf(meta, row.values));
   return {
     ...row,
     values: Object.fromEntries(Object.entries(row.values).filter(([k]) => readable.has(k))),
     masked: meta.attributes.map((a) => a.code).filter((c) => !readable.has(c)),
+    validationIssues: maskIssues(row.validationIssues, canRead(readable)),
   };
+}
+
+const canRead = (readable: Set<string>) => (field: string) => field === 'code' || field === 'name' || readable.has(field);
+/** Issues as the caller may see them on a row with `rowScope`. */
+export const shownIssues = (policy: FieldPolicy, issues: ValidationIssue[], rowScope: (string | null)[]) => maskIssues(issues, canRead(readableIn(policy, rowScope)));
+
+/**
+ * Runs the entity's business rules on the full next row: returns the row as the rules leave it and the warnings,
+ * or throws Refusal with the errors (masked where the caller can't read the field on `rowScope`).
+ */
+function runRules(c: Ctx, row: RuleRow, rowScope: (string | null)[]): { row: RuleRow; warnings: ValidationIssue[] } {
+  const r = evaluateRules(c.meta.rules, row, c.meta.attributes, 'save');
+  if (r.errors.length) {
+    const readable = canRead(readableIn(c.policy, rowScope));
+    throw new Refusal(r.errors.map((i) => (i.field !== null && readable(i.field)
+      ? fe(i.field, 'rule', i.template, i.params)
+      : fe(null, 'rule', "A rule refused this change on a field you can't see"))));
+  }
+  return { row: r.row, warnings: r.warnings };
 }
 
 /** A given attribute must be writable on every one of `rowScopes` (new row and, for updates, stored row). */
@@ -169,8 +203,10 @@ export async function inTx<T>(db: sql.ConnectionPool, fn: (tx: sql.Transaction) 
 }
 
 export interface Next { values: Record<string, unknown>; name: string | null; status: MemberStatus }
-export type Change = (stored: MemberRow, meta: EntityMeta) => Next | FieldError[];
-export interface Checked { stored: MemberRow; next: Next; rowScope: (string | null)[] }
+/** `statusOnly`: rules don't run and the stored validation outcome is kept. */
+export type Change = ((stored: MemberRow, meta: EntityMeta) => Next | FieldError[]) & { statusOnly?: true };
+/** `warnings` null: keep the stored validation outcome (status-only change). */
+export interface Checked { stored: MemberRow; next: Next; rowScope: (string | null)[]; warnings: ValidationIssue[] | null }
 
 /**
  * Locks and reads the row within `c.scope`, checks version, applies `change`, references, and — when `rights` —
@@ -189,6 +225,13 @@ export async function checkUpdate(
   // Before reference checks: they only see changed values, so their answer would reveal a hidden stored value.
   const hidden = rights ? forbiddenErrors(meta, policy, given, scopeOf(meta, stored.values)) : [];
   if (hidden.length) throw new Refusal(hidden);
+  let warnings: ValidationIssue[] | null = null;
+  if (!change.statusOnly) {
+    const r = runRules(c, { code: stored.code, name: next.name, values: next.values }, scopeOf(meta, stored.values));
+    next.name = r.row.name;
+    next.values = r.row.values;
+    warnings = r.warnings;
+  }
   // Only changed references are checked: an existing link to a since-retired member doesn't block other edits.
   const changed = Object.fromEntries(Object.entries(next.values).filter(([k, val]) => val !== stored.values[k]));
   const refErrors = await referenceErrors(tx, meta, changed);
@@ -200,12 +243,12 @@ export async function checkUpdate(
     const forbidden = forbiddenErrors(meta, policy, given, rowScope);
     if (forbidden.length) throw new Refusal(forbidden);
   }
-  return { stored, next, rowScope };
+  return { stored, next, rowScope, warnings };
 }
 
 /** Versioned UPDATE of a checked change plus its history snapshot. Returns the unmasked row. */
 export async function writeUpdate(
-  tx: sql.Transaction, meta: EntityMeta, { stored, next, rowScope }: Checked, expectedVersion: number, by: string, channel: Channel,
+  tx: sql.Transaction, meta: EntityMeta, { stored, next, rowScope, warnings }: Checked, expectedVersion: number, by: string, channel: Channel,
   changeRequestId: string | null, restoredFrom: number | null = null,
 ): Promise<MemberRow> {
   const bag = new ParamBag();
@@ -215,6 +258,7 @@ export async function writeUpdate(
     ...rowScope.map((s, i) => `[scope${i + 1}] = ${bag.add(scopeField(i), s)}`),
     `[version] = [version] + 1`, `[modifiedBy] = ${bag.add(BY_FIELD, by)}`,
     `[modifiedAt] = SYSUTCDATETIME()`,
+    ...(warnings ? [`[validationStatus] = ${bag.add(VSTATUS_FIELD, statusOf(warnings))}`, `[validationIssues] = ${bag.add(VISSUES_FIELD, issuesJson(warnings))}`] : []),
   ];
   // Build the whole text first: bindParams binds only the parameters added so far.
   const text = `UPDATE ${table(meta)} SET ${sets.join(', ')} WHERE [code] = ${bag.add(CODE_FIELD, stored.code)} AND [version] = ${bag.add(INT_FIELD, expectedVersion)}`;
@@ -225,7 +269,9 @@ export async function writeUpdate(
   return row;
 }
 
-export interface CheckedCreate { code: string; name: string | null; values: Record<string, unknown>; rowScope: (string | null)[]; status: 'draft' | 'active' }
+export interface CheckedCreate {
+  code: string; name: string | null; values: Record<string, unknown>; rowScope: (string | null)[]; status: 'draft' | 'active'; warnings: ValidationIssue[];
+}
 
 /** Code/name/value validation and references; when `rights`, field rules and scope. Duplicate code (member exists) → Refusal duplicate. */
 export async function checkCreate(
@@ -248,16 +294,19 @@ export async function checkCreate(
   }
   if (errors.length || !v.ok) throw new Refusal(errors);
   const code = input.code as string;
-  const refErrors = await referenceErrors(tx, meta, v.values);
+  const named = typeof input.name === 'string' ? input.name.trim() || null : null;
+  const ruled = runRules(c, { code, name: named, values: v.values }, scopeOf(meta, v.values));
+  const values = ruled.row.values;
+  const refErrors = await referenceErrors(tx, meta, values);
   if (refErrors.length) throw new Refusal(refErrors);
-  const rowScope = scopeOf(meta, v.values);
+  const rowScope = scopeOf(meta, values);
   if (rights) {
     if (!inScope(scope, rowScope)) throw new Refusal([scopeError(meta)]);
     const forbidden = forbiddenErrors(meta, policy, given, rowScope);
     if (forbidden.length) throw new Refusal(forbidden);
   }
   if (await readRow(() => tx.request(), meta, code, [{}], true)) throw new Refusal([fe('code', 'duplicate', 'A member with this code already exists')]);
-  return { code, name: typeof input.name === 'string' ? input.name.trim() || null : null, values: v.values, rowScope, status: input.status ?? 'draft' };
+  return { code, name: ruled.row.name, values, rowScope, status: input.status ?? 'draft', warnings: ruled.warnings };
 }
 
 /** INSERT of a checked create plus its history snapshot. Returns the unmasked row. */
@@ -265,11 +314,12 @@ export async function insertMember(
   tx: sql.Transaction, meta: EntityMeta, checked: CheckedCreate, by: string, channel: Channel, changeRequestId: string | null,
 ): Promise<MemberRow> {
   const bag = new ParamBag();
-  const cols = ['[code]', '[name]', '[scope1]', '[scope2]', '[scope3]', '[status]', '[modifiedBy]', ...meta.attributes.map((a) => ident(a.code))];
+  const cols = ['[code]', '[name]', '[scope1]', '[scope2]', '[scope3]', '[status]', '[modifiedBy]', '[validationStatus]', '[validationIssues]', ...meta.attributes.map((a) => ident(a.code))];
   const vals = [
     bag.add(CODE_FIELD, checked.code), bag.add(NAME_FIELD, checked.name),
     ...checked.rowScope.map((s, i) => bag.add(scopeField(i), s)),
     bag.add(STATUS_FIELD, checked.status), bag.add(BY_FIELD, by),
+    bag.add(VSTATUS_FIELD, statusOf(checked.warnings)), bag.add(VISSUES_FIELD, issuesJson(checked.warnings)),
     ...meta.attributes.map((a) => bag.add(toField(a), checked.values[a.code] ?? null)),
   ];
   try {
@@ -298,12 +348,12 @@ export const editMember = (input: { name?: string | null; values?: Record<string
   };
 };
 
-export const statusChange = (status: unknown): Change => (stored) => {
+export const statusChange = (status: unknown): Change => Object.assign((stored: MemberRow): Next | FieldError[] => {
   if (!STATUSES.has(status as MemberStatus) || !TRANSITIONS[stored.status].includes(status as MemberStatus)) {
     return [fe('status', 'transition', 'Cannot change status from {status} to {p}', { status: stored.status, p: String(status) })];
   }
   return { values: { ...stored.values }, name: stored.name, status: status as MemberStatus };
-};
+}, { statusOnly: true as const });
 
 /** Marks members of approval entities that have an open change request; the id only when the caller may see the request. */
 export async function withPending(c: Pick<Ctx, 'db' | 'caller' | 'meta'>, rows: MemberRow[]): Promise<MemberRow[]> {

@@ -8,7 +8,7 @@ const a = (code: string, name: string, dataType: string, displayOrder: number, a
 const entity = { attributes: [a('born', 'Born', 'date', 3), a('hidden', 'Hidden', 'text', 2, 'none'), a('city', 'City', 'text', 1),
   a('amount', 'Amount', 'decimal', 4), a('ro', 'Locked', 'text', 5, 'read')] } as unknown as EntityDto;
 const member = (code: string, version: number, values: MemberRow['values']): MemberRow =>
-  ({ id: code, code, name: `N ${code}`, status: 'active', version, modifiedBy: null, modifiedAt: '', values, masked: [] });
+  ({ id: code, code, name: `N ${code}`, status: 'active', version, modifiedBy: null, modifiedAt: '', values, masked: [], validationStatus: 'notValidated', validationIssues: [] });
 const rows = [member('A', 3, { city: 'Berlin, DE', born: '2026-03-01', amount: '12.50', ro: 'x' }),
   member('B', 1, { city: 'Köln', born: '2026-03-01T10:30:00.000Z', amount: null, ro: 'y' })];
 

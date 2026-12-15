@@ -10,7 +10,7 @@ import type { SqlContext } from '../db.js';
 import { bindParams, buildSelect, cursorFor, SYSTEM_FIELDS } from '../query.js';
 import { readableIn, requireScope } from './authz.js';
 import {
-  channelOf, checkCreate, checkUpdate, context, editMember, fail, fe, inTx, insertMember, maskMember, ok, readRow, scopeOf,
+  channelOf, checkCreate, checkUpdate, context, editMember, fail, fe, inTx, insertMember, maskMember, memberFields, ok, readRow, scopeOf,
   statusChange, toMember, withPending, writeUpdate, type Change, type Channel, type Ctx,
 } from './member-core.js';
 
@@ -51,8 +51,9 @@ udf.func('queryMembers', async (input: In<'queryMembers'>, ctx: SqlContext): Pro
   const { db, meta, scope, policy } = c;
   const req = { search: input.search, filters: input.filters ?? [], orderBy: input.orderBy ?? [], pageSize: input.pageSize, after: input.after };
   // A filter or sort on a field hidden in any read group would leak values by elimination.
-  const filterable = meta.fields.filter((f) => SYSTEM_FIELDS.some((s) => s.code === f.code) || policy.readEverywhere.has(f.code));
-  const q = buildSelect(meta.modelCode, meta.code, meta.fields, req, scope, filterable);
+  const fields = memberFields(meta);
+  const filterable = fields.filter((f) => SYSTEM_FIELDS.some((s) => s.code === f.code) || f.code === 'validationStatus' || policy.readEverywhere.has(f.code));
+  const q = buildSelect(meta.modelCode, meta.code, fields, req, scope, filterable);
   const rows = (await bindParams(db.request(), q.params).query(q.text)).recordset as Record<string, unknown>[];
   const last = rows.at(-1);
   const total = q.count ? Number((await bindParams(db.request(), q.params).query(q.count)).recordset[0].total) : undefined;

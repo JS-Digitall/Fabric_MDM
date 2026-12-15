@@ -149,7 +149,7 @@ Read the catalog at the start of each run, not once at build time, because admin
 - Paging is keyset based: the cursor holds the last row's sort values plus `id`. With the default order (`id`) or a sort on a field that does not change during the run, it never skips or repeats a member while other people edit. When you sort on a field that can change (`name`, `modifiedAt`, an attribute), a member edited mid-run can come back on a later page or, if it moves before the cursor, be missed until the next run. Make your downstream upsert idempotent.
 - Filter operators: `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `contains`, `startsWith`, `in` (at most 500 values) and `isNull` (`value: false` means "is not null").
 - `search` matches the start of `code` or `name`, which uses their indexes. Start it with `*` to match anywhere (`*GmbH`); that reads the whole entity, so it is slower on large ones.
-- Besides attributes, you can filter and sort on the system fields `code`, `name`, `status`, `version`, `modifiedBy` and `modifiedAt`.
+- Besides attributes, you can filter and sort on the system fields `code`, `name`, `status`, `version`, `modifiedBy`, `modifiedAt` and `validationStatus` (`{ field: 'validationStatus', op: 'eq', value: 'warnings' }`).
 
 **A `MemberRow`** has these fields:
 
@@ -165,6 +165,8 @@ Read the catalog at the start of each run, not once at build time, because admin
 | `values` | Attribute code → value |
 | `masked` | Attribute codes left out of `values` because the account may not read them |
 | `pending` | Present when the member has an open change request |
+| `validationStatus` | `valid`, `warnings` or `notValidated` (not saved or validated since rules apply) |
+| `validationIssues` | The warnings of the last save: `{ ruleId, ruleName, field, template, params }`. An issue on a field you may not read shows as "An issue on a field you can't see" with `field`, `ruleId` and `ruleName` null |
 
 A value that is not in `values` and is listed in `masked` is hidden, not empty.
 
@@ -283,6 +285,8 @@ For a system-to-system sync, prefer `updateMembers` or `submitChangeRequests`. T
 | `deleteBusinessRule` | Administrator (*app administration*) | Delete a rule |
 
 Every save and delete marks the entity's rules as changed and writes a security-log entry (`businessRule`). An attribute used by an enabled rule cannot be retired until the rule is disabled or changed. Each member carries `validationStatus` (`valid`, `warnings`, `notValidated`) and `validationIssues`.
+
+Every create and every change of name or values runs the entity's enabled rules, in priority order then by name, on every path: the save Functions, the grid, import, change request submit and approve (approve runs them again on the current member), and rollback. `default` and `derive` set their field even where you may not write it. An `error` rule that fails refuses the save with field errors of code `rule` (`params` name the field and the rule); on a field you may not read the error has `field` null and says "A rule refused this change on a field you can't see". A `warning` rule saves and is stored in `validationIssues`; `previewImport` lists them per row as `warnings`. Status changes do not run rules and keep the stored outcome, so a member breaking a new error rule can still be retired; any other edit of it is refused until it fixes the breach.
 
 ### Publication
 
