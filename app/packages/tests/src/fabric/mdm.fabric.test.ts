@@ -144,6 +144,23 @@ describe.skipIf(!fabricEnabled)('Fabric dev deployment', () => {
     expect(seen.map((t) => t.toLowerCase())).toContainEqual(expect.stringMatching(new RegExp(`mdm_pub.*${want}$`)));
   }, 12 * 60_000);
 
+  // 1.3: widening a published attribute ALTERs the mirrored pub table; Fabric reseeds that table, so it must stay mirrored.
+  test('widening a published attribute: the next release carries the longer value and stays in the Lakehouse', async () => {
+    ok(await c.functions.updateAttribute.invoke({ input: { ...item, code: 'color', length: 200 } }));
+    const cur = await c.functions.getMember.invoke({ input: { ...item, code: 'I4' } });
+    ok(await c.functions.updateMember.invoke({ input: { ...item, code: 'I4', expectedVersion: cur!.version, values: { color: 'b'.repeat(120) } } }));
+    expect(ok(await c.functions.publishEntity.invoke({ input: { ...item, note: 'After widening' } }))).toMatchObject({ number: 2, memberCount: 2 });
+    const want = `${m}_Item`.toLowerCase();
+    const deadline = Date.now() + 10 * 60_000;
+    let seen: string[] = [];
+    while (Date.now() < deadline) {
+      seen = await lakehouseTables();
+      if (seen.some((t) => t.toLowerCase().endsWith(want))) break;
+      await new Promise((res) => setTimeout(res, 20_000));
+    }
+    expect(seen.map((t) => t.toLowerCase())).toContainEqual(expect.stringMatching(new RegExp(`mdm_pub.*${want}$`)));
+  }, 12 * 60_000);
+
   // Phase 6: the ops commands work against the deployment and change nothing when dry.
   // Outbox only: a forced retention run would really delete what the environment's policies expire.
   test('a model administrator switches notifications on and off', async () => {
