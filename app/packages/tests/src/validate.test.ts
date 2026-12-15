@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { AttributeDto } from '@rayfin-app/shared';
 import { toField, type EntityMeta } from '../../functions/src/mdm/catalog.js';
-import { coerce, validateValues } from '../../functions/src/mdm/validate.js';
+import { coerce, memberCodeError, validateValues } from '../../functions/src/mdm/validate.js';
 import { SYSTEM_FIELDS, type FieldDef } from '../../functions/src/query.js';
 
 const f = (x: Partial<FieldDef>): FieldDef => ({ code: 'a', type: 'text', mandatory: false, ...x });
@@ -80,4 +80,10 @@ describe('validateValues', () => {
     const r = validateValues(meta, { region: 'EMEA', segment: 'x'.repeat(21), qty: 'abc', founded: '2026-13-40' }, 'create');
     expect(r.ok ? [] : r.errors.map((e) => `${e.field}:${e.code}`)).toEqual(['segment:tooLong', 'qty:type', 'founded:type']);
   });
+});
+
+describe('memberCodeError', () => {
+  test.each(['-1', 'N/A', 'A B', 'Ä-01', 'x'.repeat(100)])('member code %s is allowed', (c) => expect(memberCodeError(c)).toBeNull());
+  test.each(['', ' A', 'A ', 'A\tB', 'x'.repeat(101), 42, null])('member code %s is refused', (c) =>
+    expect(memberCodeError(c)).toMatchObject({ field: 'code', code: 'invalid' }));
 });

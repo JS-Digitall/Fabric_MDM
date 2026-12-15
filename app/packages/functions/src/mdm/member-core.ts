@@ -10,7 +10,7 @@ import {
 } from './authz.js';
 import { loadEntity, loadRules, toField, type EntityMeta } from './catalog.js';
 import { canSeeRequest, isRequester } from './change-requests.js';
-import { TRANSITIONS, validateValues } from './validate.js';
+import { memberCodeError, TRANSITIONS, validateValues } from './validate.js';
 import { emit } from './outbox.js';
 import { refuse } from './refuse.js';
 import { fe } from './errors.js';
@@ -19,7 +19,6 @@ export { fe };
 export type Channel = 'ui' | 'grid' | 'import' | 'api' | 'rollback';
 
 const NO_SCOPE: ScopeAttrs = [null, null, null];
-const MEMBER_CODE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
 const STATUSES = new Set<MemberStatus>(['draft', 'active', 'inactive', 'blocked', 'retired']);
 const CODE_FIELD = SYSTEM_FIELDS.find((f) => f.code === 'code')!;
 const NAME_FIELD = SYSTEM_FIELDS.find((f) => f.code === 'name')!;
@@ -235,7 +234,8 @@ export async function checkCreate(
   const { meta, scope, policy } = c;
   const given = input.values ?? {};
   const errors: FieldError[] = [];
-  if (typeof input.code !== 'string' || !MEMBER_CODE.test(input.code)) errors.push(fe('code', 'invalid', 'Use letters, digits, _ . - (max 100), starting with a letter or digit'));
+  const codeErr = memberCodeError(input.code);
+  if (codeErr) errors.push(codeErr);
   if (input.name !== undefined && input.name !== null && (typeof input.name !== 'string' || input.name.length > 200)) errors.push(fe('name', 'tooLong', 'At most 200 characters'));
   const v = validateValues(meta, given, 'create');
   if (!v.ok) {

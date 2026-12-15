@@ -318,3 +318,10 @@ export interface RetentionRun {
 
 /** One published release of an entity. `table` is the publication table, e.g. `pub.CRM_Customer`. */
 export interface ReleaseDto { number: number; publishedBy: string; publishedAt: string; memberCount: number; note: string | null; table: string }
+
+// Names that must never become a model (SQL schema) or an attribute column; lower case.
+export const RESERVED_SCHEMAS: readonly string[] = ['mdm', 'dbo', 'sys', 'guest', 'information_schema', 'pub'];
+// System columns of every entity table, plus the publication table's own columns.
+export const RESERVED_ATTRIBUTE_CODES: readonly string[] = [
+  'id', 'code', 'name', 'status', 'scope1', 'scope2', 'scope3', 'version', 'modifiedby', 'modifiedat', 'releasenumber', 'publishedat',
+];

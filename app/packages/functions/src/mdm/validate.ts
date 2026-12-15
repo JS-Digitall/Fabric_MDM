@@ -69,6 +69,13 @@ export function coerce(f: FieldDef, v: unknown): Coerced {
   }
 }
 
+const MEMBER_CODE = /^\S(?:[^\p{Cc}]{0,98}\S)?$/u;
+/** 1-100 characters, no control characters, no whitespace at either end. */
+export function memberCodeError(code: unknown): FieldError | null {
+  return typeof code === 'string' && MEMBER_CODE.test(code) && !/\p{Cc}/u.test(code) ? null
+    : { field: 'code', code: 'invalid', message: 'Up to 100 characters, without control characters or spaces at either end' };
+}
+
 /** Allowed lifecycle moves (B-06). Retired is final; there is no delete. */
 export const TRANSITIONS: Record<MemberStatus, MemberStatus[]> = {
   draft: ['active', 'retired'],
