@@ -27,7 +27,7 @@ npm run ops -- mds migrate --pkg <file> [--apply] [--model-code <code>] [--repor
 
 ## 3. Re-running
 
-Running the same package again changes nothing: the configuration plan is empty and every member is unchanged. A member changed in Fabric MDM since the first run is overwritten by the package value, like any import. If a run stops (an invalid member, for example), entities already imported stay and the entity that failed has nothing written; fix the cause and run again.
+Running the same package again changes nothing: the configuration plan is empty and every member is unchanged. A member changed in Fabric MDM since the first run is overwritten by the package value, like any import. If a run stops (an invalid member, for example), entities already imported stay. The preview of an entity runs first, so an invalid member stops it before anything is written; but if a commit fails in a later 500-row part, the earlier parts of that entity may already be written. Re-running is safe: fix the cause and run again.
 
 ## What becomes what
 
@@ -45,7 +45,7 @@ Running the same package again changes nothing: the configuration plan is empty 
 | Mandatory | Always `false` (MDS expresses it as a rule, which E13b migrates) |
 | Leaf members | Members, `active`, with their values; a domain value becomes the referenced member's code; empty values are left out |
 
-Codes: model, entity and attribute codes take the MDS name with characters outside `[A-Za-z0-9_]` replaced by `_`, a leading digit prefixed with `x`, cut to 64; a clash gets `_2`, `_3` and so on. Every changed code is in the report. **Member codes are never changed**; one is refused (conversion error) only when it is longer than 100 characters, has control characters, or has leading or trailing whitespace.
+Codes: model, entity and attribute codes take the MDS name with characters outside `[A-Za-z0-9_]` replaced by `_`, a leading digit prefixed with `x`, cut to 64; a clash gets `_2`, `_3` and so on. Every changed code is in the report. **Member codes are never changed**; one is refused (conversion error) only when it is longer than 100 characters, has control or invisible characters, or has leading or trailing whitespace.
 
 Member names are limited to 200 characters (MDS allows 250): a longer name stops the run at that entity, naming the member.
 
@@ -57,8 +57,7 @@ Reported with the count and the epic that covers it.
 |---|---|
 | Business rules | E13b |
 | Derived hierarchies | E10 |
-| Explicit hierarchies, collections, consolidated members | Not scheduled |
-| Attribute groups | E10b (unscheduled) |
+| Explicit hierarchies, collections, consolidated members, attribute groups | E10b (unscheduled) |
 | File attributes | Not scheduled |
 | Subscription views | Not scheduled |
 | Security (users, permissions) | None: set roles on the Security screen |

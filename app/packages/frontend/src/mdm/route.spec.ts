@@ -20,6 +20,10 @@ describe('route', () => {
   it.each(routes)('round-trips %o', (r) => {
     expect(parseRoute(formatRoute(r))).toEqual(r);
   });
+  it.each(['N/A', '%', '-1', 'a b'])('round-trips member code %s', (code) => {
+    const r: Route = { view: 'member', model: 'crm', entity: 'Customer', code };
+    expect(parseRoute(formatRoute(r))).toEqual(r);
+  });
   it('uses the documented hash format', () => {
     expect(formatRoute({ view: 'member', model: 'crm', entity: 'Customer', code: 'C1' })).toBe('#/m/crm/e/Customer/c/C1');
     expect(formatRoute({ view: 'newMember', model: 'crm', entity: 'Customer' })).toBe('#/m/crm/e/Customer/new');

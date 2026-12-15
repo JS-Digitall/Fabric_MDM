@@ -108,6 +108,11 @@ describe('inline packages', () => {
     expect(c.errors).toEqual([expect.objectContaining({ entity: 'E', member: ' A' })]);
   });
 
+  test.each(['😀'.repeat(51), 'A\u200BB', '\u200BA', 'A\u200B', 'A\u202EB'])('member code %j is a conversion error', (code) => {
+    const c = convertPackage(pkg('M', [{ name: 'E', members: [{ code }] }]));
+    expect(c.errors).toEqual([expect.objectContaining({ entity: 'E', member: code })]);
+  });
+
   test('members of an entity not in the metadata are an error, not dropped', () => {
     const xml = pkg('M', [{ name: 'E', members: [{ code: 'A' }] }]).replace('<a:EntityId><a:Name>E</a:Name>', '<a:EntityId><a:Name>Ghost</a:Name>');
     expect(convertPackage(xml).errors).toEqual([expect.objectContaining({ entity: 'Ghost', member: 'A' })]);

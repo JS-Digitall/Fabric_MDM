@@ -26,7 +26,7 @@ const list = (v: X): X[] => (Array.isArray(v) ? v : []);
 const text = (v: X): string => (typeof v === 'string' ? v : typeof v?.['#text'] === 'string' ? v['#text'] : '');
 const int = (v: X): number | null => (/^\d+$/.test(text(v).trim()) ? Number(text(v)) : null);
 
-const MEMBER_CODE = /^\S(?:[^\p{Cc}]{0,98}\S)?$/u; // same rule as memberCodeError in functions
+const MEMBER_CODE = /^\S(?:[^\p{Cc}]{0,98}\S)?$/u; // same rule as memberCodeError in functions (plus length and Cf checks at the call)
 const MIDNIGHT = /^(\d{4}-\d{2}-\d{2})T00:00:00(?:\.0*)?$/;
 
 /** `[A-Za-z0-9_]`, starting with a letter, at most 64; `taken` holds lower-case codes in use and gets the result. */
@@ -145,8 +145,8 @@ export function convertPackage(xml: string, o: { modelCode?: string; now?: Date 
       if (type !== 'Leaf') continue;
       const code = text(m.MemberId?.Code);
       if (!byName) { errors.push({ entity: ename, member: code, message: `Member of an entity not in the package metadata: ${ename}` }); continue; }
-      if (!MEMBER_CODE.test(code)) {
-        errors.push({ entity: ename, member: code, message: 'Member code not allowed: up to 100 characters, without control characters or spaces at either end' });
+      if (!MEMBER_CODE.test(code) || code.length > 100 || /[\p{Cc}\p{Cf}]/u.test(code)) {
+        errors.push({ entity: ename, member: code, message: 'Member code not allowed: up to 100 characters, without control or invisible characters or spaces at either end' });
         continue;
       }
       const values: Record<string, MemberValue> = {};

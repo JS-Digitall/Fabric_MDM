@@ -29,7 +29,7 @@ An MDS team moves a model to Fabric MDM with one command: structure and members 
 1. Input is the `.pkg` file, not a live MDS database. MDS is removed in SQL Server 2025, so no dev machine can run one; a package works offline and in CI.
 2. Reference model: the Microsoft sample packages are not published anywhere reachable, so **Northwind** from [zinykov/NorthwindBI](https://github.com/zinykov/NorthwindBI) (MIT) is used instead. The four packages are committed in `samples/mds/northwind/` with the licence.
 3. Approach **B**: convert, plus `--apply` through the existing configuration import and member import.
-4. **Member codes keep their MDS form.** The member-code rule is relaxed for every member, not only migration: any printable characters, 1 to 100, no leading or trailing whitespace. The old rule (letter or digit first, then `_ . -`) dates from phase 1 and protects nothing specific; codes never reach URLs. It refused the `-1` and `N/A` "unknown" placeholders in three of the four Northwind packages.
+4. **Member codes keep their MDS form.** The member-code rule is relaxed for every member, not only migration: any printable characters, 1 to 100, no leading or trailing whitespace. The old rule (letter or digit first, then `_ . -`) dates from phase 1 and protects nothing specific; codes in URLs are encoded. It refused the `-1` and `N/A` "unknown" placeholders in three of the four Northwind packages.
 5. **Migrated members arrive active.** Import rows take an optional `status`, applied on create only; the migration sends `active`. Without it members land as `draft` and publication serves nothing until someone activates them by hand.
 
 ## 4. Approaches

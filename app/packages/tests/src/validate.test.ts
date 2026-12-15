@@ -84,6 +84,6 @@ describe('validateValues', () => {
 
 describe('memberCodeError', () => {
   test.each(['-1', 'N/A', 'A B', 'Ä-01', 'x'.repeat(100)])('member code %s is allowed', (c) => expect(memberCodeError(c)).toBeNull());
-  test.each(['', ' A', 'A ', 'A\tB', 'x'.repeat(101), 42, null])('member code %s is refused', (c) =>
+  test.each(['', ' A', 'A ', 'A\tB', 'x'.repeat(101), '😀'.repeat(51), 'A\u200B', '\u200BA', 'A\u200BB', 'A\u202EB', 42, null])('member code %s is refused', (c) =>
     expect(memberCodeError(c)).toMatchObject({ field: 'code', code: 'invalid' }));
 });
