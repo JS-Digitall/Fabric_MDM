@@ -57,6 +57,24 @@ export type Result<T> = { ok: true; value: T } | { ok: false; errors: FieldError
 
 export interface EntityRef { modelCode: string; entityCode: string }
 
+/** A derived hierarchy: the leaf entity and reference attributes followed bottom up. */
+export interface HierarchyDefinition {
+  leaf: { modelCode: string; entityCode: string };
+  steps: { attributeCode: string }[];
+}
+export interface HierarchyDto extends HierarchyDefinition {
+  code: string; name: string; description: string | null; updatedBy: string; updatedAt: string;
+}
+/** `null` = the top nodes, `'none'` = the (none) node. */
+export type HierarchyParent = { level: number; code: string } | 'none' | null;
+export interface HierarchyNode {
+  level: number; modelCode: string; entityCode: string; code: string; name: string | null; hasChildren: boolean;
+}
+export interface HierarchyRow {
+  level: number; modelCode: string; entityCode: string; code: string; name: string | null;
+  parentLevel: number | null; parentCode: string | null;
+}
+
 export interface AccessGrant {
   id: string; userEmail: string; role: Role; modelCode: string | null; entityCode: string | null;
   scopes: [string | null, string | null, string | null]; grantedBy: string | null; grantedAt: string | null;
