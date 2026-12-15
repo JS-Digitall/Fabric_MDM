@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.0 (unreleased)
+
+- **MDS migration (E13a):** `npm run ops -- mds migrate --pkg <file> [--apply]` moves an MDS model deployment package (model design and leaf members) into Fabric MDM through the normal Functions and reports what it did not migrate. See [mds-migration.md](docs/mds-migration.md).
+- **Member codes:** any printable characters, 1 to 100, without leading or trailing whitespace (was letter or digit first, then `_ . -`). `-1` and `N/A` are now valid codes.
+- **Import rows take an optional `status`** (`draft` or `active`), applied only when the row creates a member; an error on approval entities.
+
 ## 1.3.0 (2026-12-15)
 
 "Prove it": attribute changes and job visibility. Deployed to the dev workspace and verified there (18 of 18). The 100,000-member load test and the restore rehearsal are still not run, so production readiness stays with the go-live gate of [the roadmap](docs/superpowers/specs/2026-12-14-roadmap-design.md).

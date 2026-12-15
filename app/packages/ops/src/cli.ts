@@ -5,13 +5,15 @@ import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { JobName, RetentionCategory } from '@rayfin-app/shared';
 import { queryFailures } from './alerts.js';
-import { exportConfig, importConfig, type Fns } from './runner.js';
+import { convertPackage } from './mds.js';
+import { exportConfig, importConfig, migrateMds, type Fns } from './runner.js';
 import { signInDeployment } from './target.js';
 
 const USAGE = `Usage (from app/): npm run ops -- <command>
 
   config export --out <file> [--with-reference-data]
   config import --file <file> [--apply] [--allow-conflicts] [--with-reference-data]
+  mds migrate --pkg <file> [--apply] [--model-code <code>] [--report <file>]
   retention show
   retention set <history|changeRequests|securityLog|releases|outbox|attachments> <days|off>
   retention run [--apply]
@@ -34,7 +36,7 @@ async function main(argv: string[]): Promise<void> {
   const { values: o, positionals: [area, cmd, ...rest] } = parseArgs({
     args: argv, allowPositionals: true,
     options: {
-      out: { type: 'string' }, file: { type: 'string' }, deployment: { type: 'string' },
+      out: { type: 'string' }, pkg: { type: 'string' }, 'model-code': { type: 'string' }, report: { type: 'string' }, file: { type: 'string' }, deployment: { type: 'string' },
       apply: { type: 'boolean', default: false }, 'allow-conflicts': { type: 'boolean', default: false },
       'with-reference-data': { type: 'boolean', default: false }, help: { type: 'boolean', short: 'h', default: false },
       job: { type: 'string' }, timespan: { type: 'string', default: 'PT1H' }, force: { type: 'boolean', default: false }, dead: { type: 'boolean', default: false },
@@ -55,6 +57,13 @@ async function main(argv: string[]): Promise<void> {
     if (!o.file) throw new Error('config import needs --file <file>');
     const raw: unknown = JSON.parse(readFileSync(path(o.file), 'utf8'));
     await importConfig(await connect(), raw, { apply: o.apply, allowConflicts: o['allow-conflicts'], withReferenceData, log: console.log });
+    return;
+  }
+  if (area === 'mds' && cmd === 'migrate') {
+    if (!o.pkg) throw new Error('mds migrate needs --pkg <file>');
+    const conv = convertPackage(readFileSync(path(o.pkg), 'utf8'), { ...(o['model-code'] ? { modelCode: o['model-code'] } : {}) });
+    if (o.report) writeFileSync(path(o.report), JSON.stringify({ report: conv.report, errors: conv.errors, versionName: conv.versionName }, null, 2) + '\n');
+    await migrateMds(await connect(), conv, { apply: o.apply, log: console.log });
     return;
   }
   if (area === 'retention' && cmd === 'show') {

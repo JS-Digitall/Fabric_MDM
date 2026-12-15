@@ -160,6 +160,7 @@ The [new-client guide](docs/new-client.md) takes you from an empty workspace to 
 | Task | Where |
 |---|---|
 | Deploy another environment, check a deployment, read errors | [docs/deploy.md](docs/deploy.md) |
+| Migrate a Microsoft MDS model | [docs/mds-migration.md](docs/mds-migration.md) |
 | Backup and point-in-time restore | [operations.md → Backup and restore](docs/operations.md#backup-and-restore-b-27) |
 | Monitoring with telemetry queries | [operations.md → Observability](docs/operations.md#observability-b-28) |
 | Retention of old versions, requests and the security log | [operations.md → Retention](docs/operations.md#retention-b-18) |
