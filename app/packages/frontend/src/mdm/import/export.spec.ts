@@ -97,6 +97,17 @@ describe('masked values', () => {
     const s = await parseFile(new File([await toXlsx(exportColumns(e), [m])], 'x.xlsx'));
     expect(s.rows[0].slice(4)).toEqual(['(hidden)', '(hidden)']);
   });
+  it('are left out when the export is imported again', async () => {
+    const v = { ...member('B', 2, { city: 'Köln', amount: 3 }), masked: [] };
+    for (const file of [new File([toCsv(exportColumns(e), [m, v])], 'x.csv'), new File([await toXlsx(exportColumns(e), [m, v])], 'x.xlsx')]) {
+      const sheet = await parseFile(file);
+      const { rows: out, errors } = toImportRows(sheet, autoMap(sheet.headers, e), e);
+      expect(errors).toEqual([]);
+      expect(out[0].row).toEqual({ code: 'A', name: 'N A', version: 1, values: {} });
+      // CSV numbers come back as text, Excel ones as numbers; the server reads both
+      expect(out[1].row).toMatchObject({ code: 'B', values: { city: 'Köln', amount: expect.anything() } });
+    }
+  });
 });
 
 describe('hierarchy export', () => {

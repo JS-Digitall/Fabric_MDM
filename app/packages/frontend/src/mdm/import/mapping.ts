@@ -1,5 +1,6 @@
 import Papa from 'papaparse';
 import type { EntityDto, FieldError, ImportRow } from '@rayfin-app/shared';
+import { HIDDEN } from './export';
 import type { Cell, Sheet } from './parse';
 
 export type { Cell, Sheet };
@@ -56,7 +57,8 @@ export function toImportRows(sheet: Sheet, targets: Target[], entity: EntityDto)
       const raw = cells[c] ?? null;
       // drop the quote the export puts before formula-like text
       const cell = typeof raw === 'string' ? raw.trim().replace(/^'(?=[=+\-@])/, '') : raw;
-      if (t.kind === 'ignore' || cell === null || cell === '') return;
+      // a value the export could not show (masked) is left out, as an empty cell is, so the server keeps it
+      if (t.kind === 'ignore' || cell === null || cell === '' || cell === HIDDEN) return;
       if (t.kind === 'version') {
         const v = typeof cell === 'number' ? cell : /^\d+$/.test(String(cell)) ? Number(cell) : NaN;
         if (Number.isInteger(v)) row.version = v;
