@@ -129,6 +129,10 @@ export type AppFunctionsSchema = {
     input: { input: EntityRef & { id: string } };
     output: { ok: false; errors: FieldError[] } | { ok: true; value: null };
   };
+  validateMembers: {
+    input: { input: EntityRef & { after?: undefined | string; startedAt?: undefined | string } };
+    output: { ok: false; errors: FieldError[] } | { ok: true; value: { checked: number; warnings: number; errors: number; nextCursor: null | string; startedAt: string } };
+  };
   previewImport: {
     input: { input: EntityRef & { rows: ImportRow[] } };
     output: { ok: false; errors: FieldError[] } | { ok: true; value: ({ code: string; action: 'create' | 'update' | 'unchanged'; baseVersion: null | number; changes: ImportChange[]; duplicates?: undefined | string[]; duplicatesUnchecked?: undefined | true } | { code: string; action: 'error'; errors: FieldError[] })[] };

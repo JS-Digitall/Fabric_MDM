@@ -15,6 +15,7 @@ export interface EntityMeta extends Omit<EntityDto, 'canAdmin' | 'canWrite' | 'c
   rules: BusinessRuleDto[];
   /** When a rule last changed (ISO); "validate all" compares it with its own start. */
   rulesChangedAt: string | null;
+  rulesValidatedAt: string | null;
 }
 
 interface AttrRow {
@@ -27,7 +28,7 @@ interface AttrRow {
 interface EntityRow {
   id: string; modelCode: string; code: string; name: string; description: string | null; isReference: boolean;
   editMode: 'direct' | 'approval'; scopeAttr1: string | null; scopeAttr2: string | null; scopeAttr3: string | null;
-  owners: string | null; rulesChangedAt: Date | null;
+  owners: string | null; rulesChangedAt: Date | null; rulesValidatedAt: Date | null;
 }
 
 const ATTR_SELECT = `
@@ -39,7 +40,7 @@ const ATTR_SELECT = `
 
 const ENTITY_SELECT = `
   SELECT e.id, m.code AS modelCode, e.code, e.name, e.description, e.isReference, e.editMode,
-         e.scopeAttr1, e.scopeAttr2, e.scopeAttr3, e.owners, e.rulesChangedAt
+         e.scopeAttr1, e.scopeAttr2, e.scopeAttr3, e.owners, e.rulesChangedAt, e.rulesValidatedAt
   FROM mdm.Entity e JOIN mdm.Model m ON m.id = e.modelId`;
 
 type BusinessRuleRow = Parameters<typeof rowToRule>[0] & { entityId: string };
@@ -86,6 +87,7 @@ function toMeta(e: EntityRow, rows: AttrRow[], rules: DuplicateRuleDto[], busine
     attributes: sorted, owners: parseOwners(e.owners), fields: [...SYSTEM_FIELDS, ...sorted.map(toField)], duplicateRules: rules,
     retiredAttributes: rows.filter((r) => r.retiredAt).map(toAttributeDto).sort(byOrder),
     rules: [...businessRules].sort(byPriority), rulesChangedAt: e.rulesChangedAt ? e.rulesChangedAt.toISOString() : null,
+    rulesValidatedAt: e.rulesValidatedAt ? e.rulesValidatedAt.toISOString() : null,
   };
 }
 

@@ -78,6 +78,7 @@ async function entityDto(db: sql.ConnectionPool, meta: EntityMeta, caller: Calle
     canSubmit: scopeFor(caller, modelCode, code, 'submit', scopeAttrs) !== null,
     canApprove: scopeFor(caller, modelCode, code, 'approve', scopeAttrs) !== null,
     owners: meta.owners,
+    ...(canAdmin ? { rulesChangedAt: meta.rulesChangedAt, rulesValidatedAt: meta.rulesValidatedAt } : {}),
     ...(canAdmin && meta.retiredAttributes.length ? { retired: meta.retiredAttributes.map((a) => ({ code: a.code, name: a.name })) } : {}),
   };
 }

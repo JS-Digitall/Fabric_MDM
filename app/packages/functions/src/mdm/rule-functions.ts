@@ -5,11 +5,14 @@ import { UserDataFunctions } from '@microsoft/fabric-user-data-functions';
 import type { BusinessRuleDto, FieldError, MdmFunctionsSchema, Result } from '@rayfin-app/shared';
 import type { SqlContext } from '../db.js';
 import { rowToRule } from './catalog.js';
-import { context, fail, fe, inTx, ok } from './member-core.js';
-import { checkDefinition } from './rules.js';
+import { context, fail, fe, inTx, memberFields, ok, table, toMember } from './member-core.js';
+import { BUDGET_MS } from './retention.js';
+import { checkDefinition, evaluateRules, issuesJson, statusOf } from './rules.js';
+import { selectList } from '../query.js';
 import { writeLog } from './security-log.js';
 
 type In<K extends keyof MdmFunctionsSchema> = MdmFunctionsSchema[K]['input']['input'];
+type Out<K extends keyof MdmFunctionsSchema> = Extract<MdmFunctionsSchema[K]['output'], { ok: true }>['value'];
 
 const udf = new UserDataFunctions();
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -80,3 +83,59 @@ udf.func('deleteBusinessRule', async (input: In<'deleteBusinessRule'>, ctx: SqlC
 
 const touch = (tx: sql.Transaction, entityId: string) =>
   tx.request().input('e', sql.UniqueIdentifier, entityId).query('UPDATE mdm.Entity SET rulesChangedAt = SYSUTCDATETIME() WHERE id = @e');
+
+const BATCH = 500;
+
+/**
+ * Re-evaluates the rules over every member in code order and stores status and issues only: no values, history or outbox.
+ * Error-rule failures are stored as issues too (nothing is being saved). Stops starting batches at the Function budget and returns the cursor.
+ * shortcut: runs over the whole entity whatever the admin's row scope; status columns only, so nothing is exposed.
+ */
+udf.func('validateMembers', async (input: In<'validateMembers'>, ctx: SqlContext): Promise<Result<Out<'validateMembers'>>> => {
+  const deadline = Date.now() + BUDGET_MS;
+  const c = await context(ctx, input.modelCode, input.entityCode, 'admin');
+  const { db, meta } = c;
+  let after: string | null = typeof input.after === 'string' ? input.after : null;
+  let startedAt: Date;
+  if (after === null) {
+    startedAt = (await db.request().query<{ t: Date }>('SELECT CAST(SYSUTCDATETIME() AS datetime2(3)) AS t')).recordset[0].t;
+    await inTx(db, async (tx) => {
+      await writeLog(tx, { byEmail: c.caller.email, action: 'validate', modelCode: meta.modelCode, entityCode: meta.code, before: null, after: { startedAt: startedAt.toISOString() } });
+      return ok(null);
+    });
+  } else {
+    startedAt = new Date(String(input.startedAt));
+    if (Number.isNaN(startedAt.getTime())) return fail([fe('startedAt', 'invalid', 'Continue with the startedAt of the first call')]);
+  }
+  const out = { checked: 0, warnings: 0, errors: 0 };
+  let done = false;
+  while (!done && Date.now() < deadline) {
+    const rows = (await db.request().input('a', sql.NVarChar(100), after)
+      .query(`SELECT TOP (${BATCH}) ${selectList(memberFields(meta))} FROM ${table(meta)} WHERE @a IS NULL OR [code] > @a ORDER BY [code]`)).recordset as Record<string, unknown>[];
+    const upd = rows.map((raw) => {
+      const m = toMember(meta, raw);
+      const r = evaluateRules(meta.rules, { code: m.code, name: m.name, values: m.values }, meta.attributes, 'audit');
+      if (r.errors.length) out.errors++;
+      if (r.warnings.length) out.warnings++;
+      const all = [...r.errors, ...r.warnings];
+      return { c: m.code, v: m.version, s: statusOf(all), i: issuesJson(all) };
+    });
+    if (upd.length) {
+      await inTx(db, async (tx) => {
+        // The version guard leaves a member saved meanwhile alone: its own save stored a fresher outcome.
+        await tx.request().input('j', sql.NVarChar(sql.MAX), JSON.stringify(upd)).query(`UPDATE t SET validationStatus = j.s, validationIssues = j.i
+          FROM ${table(meta)} t JOIN OPENJSON(@j) WITH (c nvarchar(100) '$.c', v int '$.v', s nvarchar(20) '$.s', i nvarchar(4000) '$.i') j
+          ON t.[code] = j.c AND t.[version] = j.v`);
+        return ok(null);
+      });
+      after = upd[upd.length - 1].c;
+      out.checked += upd.length;
+    }
+    done = upd.length < BATCH;
+  }
+  if (done) {
+    await db.request().input('e', sql.UniqueIdentifier, meta.id).input('t', sql.DateTime2(3), startedAt)
+      .query('UPDATE mdm.Entity SET rulesValidatedAt = @t WHERE id = @e');
+  }
+  return ok({ ...out, nextCursor: done ? null : after, startedAt: startedAt.toISOString() });
+});

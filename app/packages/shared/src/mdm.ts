@@ -106,6 +106,9 @@ export interface EntityDto {
   duplicateRules: DuplicateRuleDto[];
   /** Retired attributes, for administrators of the entity only. */
   retired?: { code: string; name: string }[];
+  /** Administrators only: when a rule last changed, and the start of the last finished validate all (ISO). Rules changed = changed is later than validated. */
+  rulesChangedAt?: string | null;
+  rulesValidatedAt?: string | null;
 }
 
 /** exact: same value (text ignoring case and outer spaces); normalized: also ignoring accents, punctuation and spacing; fuzzy: similar text. */
@@ -307,6 +310,8 @@ export type MdmFunctionsSchema = {
   /** Administrators; creates when `id` is absent, else replaces the rule. */
   saveBusinessRule: { input: { input: EntityRef & { id?: string; name: string; description?: string | null; enabled: boolean; priority: number; definition: RuleDefinition } }; output: Result<BusinessRuleDto> };
   deleteBusinessRule: { input: { input: EntityRef & { id: string } }; output: Result<null> };
+  /** Administrators of the entity: re-runs the rules over every member (code order, 500 per batch) and stores status and issues only. Call again with `after: nextCursor` and `startedAt` until `nextCursor` is null. */
+  validateMembers: { input: { input: EntityRef & { after?: string; startedAt?: string } }; output: Result<{ checked: number; warnings: number; errors: number; nextCursor: string | null; startedAt: string }> };
   /** Possible duplicates of a new or edited member among those the caller can read (best 20). `code`: the member itself, excluded. */
   findDuplicates: { input: { input: EntityRef & { code?: string; name?: string | null; values: Record<string, MemberValue> } }; output: DuplicateResult };
   /** Model or entity administrators; appends a snapshot of the active members to the entity's publication table. */
