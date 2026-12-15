@@ -8,8 +8,9 @@ import { catalogFixture } from './fixtures';
 vi.mock('@/lib/mdm', () => ({ mdm: vi.fn() }));
 const mdmMock = vi.mocked(mdm);
 const noJobs = { jobs: [], outbox: { pending: 0, done: 0, dead: 0 } };
-/** The catalog for getCatalog, no jobs for listJobs (the admin home page asks), `rest` for anything else. */
-const answer = (catalog: unknown, rest: unknown = catalog) => async (name: string) => (name === 'getCatalog' ? catalog : name === 'listJobs' ? noJobs : rest) as never;
+/** The catalog for getCatalog, no jobs for listJobs (the admin home page asks), no business rules, `rest` for anything else. */
+const answer = (catalog: unknown, rest: unknown = catalog) => async (name: string) =>
+  (name === 'getCatalog' ? catalog : name === 'listJobs' ? noJobs : name === 'listBusinessRules' ? { ok: true, value: [] } : rest) as never;
 
 describe('AppShell', () => {
   beforeEach(() => {

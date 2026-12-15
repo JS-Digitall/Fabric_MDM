@@ -6,7 +6,7 @@ import {
   Button, changedFields, controlClass, EmptyState, ErrorState, Field, FormErrors, formatDateTime, InlineConfirm, LoadingState, MaskedValue,
   Notice, RevisionTable, StageStrip, StatusBadge, TitleBlock,
 } from '@/ui';
-import { show, useAction, writableValues } from './form';
+import { issueText, show, useAction, writableValues } from './form';
 import { DuplicateNotice } from './DuplicateNotice';
 import { MOVE_LABEL, STATUS_LABEL, TRANSITIONS } from './lifecycle';
 import { formatRoute } from './route';
@@ -385,6 +385,15 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
           <DuplicateNotice modelCode={modelCode} entityCode={entityCode} code={member?.code} name={form.name} values={form.values} rules={entity.duplicateRules} />
         )}
       </form>
+
+      {!!member?.validationIssues.length && (
+        <section aria-labelledby="issues-h" className="flex flex-col gap-1 border-b border-border p-4">
+          <h3 id="issues-h" className="text-110 font-semibold uppercase tracking-[0.06em] text-muted-foreground">Issues</h3>
+          <ul className="flex flex-col gap-0.5 text-130">
+            {member.validationIssues.map((i, k) => <li key={k}>{issueText(i, attrs)}</li>)}
+          </ul>
+        </section>
+      )}
 
       {member && (
         <section aria-labelledby="revisions-h" className="flex flex-col gap-1 p-4">

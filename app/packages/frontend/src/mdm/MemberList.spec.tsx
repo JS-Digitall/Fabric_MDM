@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { getGridApi } from 'ag-grid-community';
 import { axe } from 'vitest-axe';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { MemberQuery } from '@rayfin-app/shared';
 import { mdm } from '@/lib/mdm';
 import { catalogFixture, memberFixture, requestFixture } from './fixtures';
 import { formatDecimal, formatInt } from '@/ui';
@@ -150,6 +151,36 @@ describe('MemberList', () => {
     expect(status.querySelector('[aria-hidden]')).not.toBeNull();
     expect(screen.getByText('C3').closest('.ag-row')).toHaveClass('is-retired');
     expect(screen.getByText('C1').closest('.ag-row')).not.toHaveClass('is-retired');
+  });
+
+  it('shows rule outcomes with an issue count on rows with warnings', async () => {
+    const issue = { ruleId: 'b1', ruleName: 'R', field: 'segment', template: '{field} is required', params: { field: 'segment', rule: 'R' } };
+    mdmMock.mockResolvedValue({ rows: [
+      memberFixture('C1', { validationStatus: 'warnings', validationIssues: [issue, issue] }),
+      memberFixture('C2', { validationStatus: 'valid' }),
+      memberFixture('C3', { validationStatus: 'warnings', validationIssues: [issue, { ruleId: null, ruleName: null, field: null, template: '{n} more issues', params: { n: '4' } }] }),
+    ], nextCursor: null });
+    const { container } = renderList();
+    await screen.findByText('C3');
+    const cell = (code: string) => document.querySelector(`.ag-row[row-id="id-${code}"] [col-id="validationStatus"]`)!;
+    expect(cell('C1')).toHaveTextContent('2 issues');
+    expect(cell('C2')).toHaveTextContent('Valid');
+    expect(cell('C3')).toHaveTextContent('5 issues');
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it('filters to members with warnings', async () => {
+    renderList();
+    await screen.findByText('C1');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Has warnings' }));
+    await waitFor(() => expect((lastQuery() as MemberQuery).filters).toContainEqual({ field: 'validationStatus', op: 'eq', value: 'warnings' }));
+  });
+
+  it('tells administrators the stored outcomes are out of date', async () => {
+    const catalog = catalogFixture();
+    Object.assign(catalog.models[0].entities[1], { rulesChangedAt: '2026-12-15T10:00:00Z', rulesValidatedAt: null });
+    render(<MemberList catalog={catalog} modelCode="crm" entityCode="Customer" />);
+    expect(await screen.findByText('Rules changed since the last validate all')).toBeVisible();
   });
 
   it('hides masked values, and does not sort by a field the caller cannot read everywhere', async () => {

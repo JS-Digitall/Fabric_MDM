@@ -61,7 +61,7 @@ Results (nothing rehearsed yet). As with the load test, a rehearsal on the dev w
 ### Export-based backup
 
 For a copy outside Fabric, or to rebuild an environment from scratch:
-- the configuration: `npm run ops -- config export --out mdm-config.json --with-reference-data` (models, entities, attributes, field rules, duplicate rules and reference members);
+- the configuration: `npm run ops -- config export --out mdm-config.json --with-reference-data` (models, entities, attributes, field rules, duplicate rules, business rules and reference members);
 - the members of each entity: **Export** in the member grid (CSV or Excel).
 
 This does not include history, change requests, roles or the security log.

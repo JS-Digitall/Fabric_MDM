@@ -4,7 +4,7 @@ import {
   type RowClassRules, type SortChangedEvent, type ValueSetterParams,
 } from 'ag-grid-community';
 import { AgGridReact } from 'ag-grid-react';
-import { CircleAlert, Clock } from 'lucide-react';
+import { CircleAlert, Clock, TriangleAlert } from 'lucide-react';
 import type {
   BatchRowInput, BatchRowResult, BatchSubmitResult, CatalogDto, FieldError, Filter, MemberRow, MemberStatus, MemberValue, OrderBy, Result,
 } from '@rayfin-app/shared';
@@ -16,14 +16,15 @@ import { ReleasesButton } from './ReleasePanel';
 import { STATUS_LABEL } from './lifecycle';
 import { formatRoute } from './route';
 import { chunk, parseTsv, toCellValue, withEdit, type RowEdits } from './grid-edit';
-import { Button, controlClass, formatDate, formatDecimal, formatInt, gridTheme, LoadingState, MaskedValue, PageHeader, StatusBadge } from '@/ui';
+import { issueCount, rulesChanged } from './form';
+import { Button, controlClass, formatDate, formatDecimal, formatInt, gridTheme, LoadingState, MaskedValue, Notice, PageHeader, StatusBadge } from '@/ui';
 
 ModuleRegistry.registerModules([AllCommunityModule]);
 
 const PAGE = 100;
 const LIVE: MemberStatus[] = ['draft', 'active', 'inactive', 'blocked'];
 
-type Query = { search: string; status: string; orderBy: OrderBy[] };
+type Query = { search: string; status: string; warnings: boolean; orderBy: OrderBy[] };
 type Page = { rows: MemberRow[]; nextCursor: string | null; total?: number };
 type Edits = Record<string, RowEdits>;
 type Errors = Record<string, FieldError[]>;
@@ -75,7 +76,7 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
   const approval = entity?.editMode === 'approval';
   const canEdit = !!entity && (approval ? entity.canSubmit : entity.canWrite);
   const [draft, setDraft] = useState('');
-  const [q, setQ] = useState<Query>({ search: '', status: 'live', orderBy: [] });
+  const [q, setQ] = useState<Query>({ search: '', status: 'live', warnings: false, orderBy: [] });
   const [page, setPage] = useState<Page | null>(null);
   const [imports, setImports] = useState(0); // bumped after an import, to reload the page
   // Which query the shown page answers; while it differs from the current one, a request is running.
@@ -122,6 +123,7 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
 
   const currentQuery = () => {
     const filters: Filter[] = q.status === 'all' ? [] : [{ field: 'status', op: 'in', value: q.status === 'live' ? LIVE : [q.status] }];
+    if (q.warnings) filters.push({ field: 'validationStatus', op: 'eq', value: 'warnings' });
     return { modelCode, entityCode, filters, orderBy: q.orderBy, ...(q.search ? { search: q.search } : {}) };
   };
   const request = (after?: string) => mdm('queryMembers', { ...currentQuery(), pageSize: PAGE, ...(after ? { after } : {}) });
@@ -295,6 +297,13 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
         // Numbers are edited as shown (de "12,5"): toCellValue reads that locale, so a raw "12.500" must not reach the editor.
         cellEditorParams: a.dataType === 'int' || a.dataType === 'decimal' ? { useFormatter: true } : undefined,
       })),
+      // Last, so a pasted block runs from status straight into the attributes.
+      { colId: 'validationStatus', headerName: 'Rules', field: 'validationStatus', initialWidth: 120, sortable: false,
+        cellRenderer: (p: ICellRendererParams<MemberRow>) => {
+          if (p.data?.validationStatus !== 'warnings') return <span className="text-muted-foreground">{p.data?.validationStatus === 'valid' ? 'Valid' : 'Not validated'}</span>;
+          const n = issueCount(p.data.validationIssues);
+          return <span className="inline-flex items-center gap-1 font-semibold text-status-draft"><TriangleAlert aria-hidden className="size-3.5 shrink-0" />{formatInt(n)} {n === 1 ? 'issue' : 'issues'}</span>;
+        } },
     ];
     // memberHref and parseCell depend only on modelCode/entityCode/entity
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -336,6 +345,9 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
             <option value="all">All statuses</option>
             {Object.entries(STATUS_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
+          <label className="inline-flex items-center gap-2 text-130">
+            <input type="checkbox" disabled={dirty} checked={q.warnings} onChange={(e) => setQ((s) => ({ ...s, warnings: e.target.checked }))} />Has warnings
+          </label>
           {entity && <ExportButton key={`${modelCode}/${entityCode}`} entity={entity} query={currentQuery()} disabled={dirty} />}
           {entity && <ReleasesButton key={`rel:${modelCode}/${entityCode}`} modelCode={modelCode} entity={entity} disabled={dirty} />}
           {canEdit && <ImportWizard key={entityKey} modelCode={modelCode} entity={entity} disabled={dirty} onImported={() => setImports((n) => n + 1)} />}
@@ -348,6 +360,7 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
           )}
         </div>
       </div>
+      {rulesChanged(entity) && <Notice tone="info" className="mx-4 mt-3">Rules changed since the last validate all</Notice>}
       {saveError && <p role="alert" className="px-4 py-3 text-130 text-destructive">{saveError}</p>}
       {error && <p role="alert" className="px-4 py-3 text-130 text-destructive">Members could not load: {error}</p>}
       {page === null && !error && <div className="px-4 py-3"><LoadingState label="Loading members…" /></div>}

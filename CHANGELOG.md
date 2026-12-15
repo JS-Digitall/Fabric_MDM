@@ -5,6 +5,7 @@
 - **MDS migration (E13a):** `npm run ops -- mds migrate --pkg <file> [--apply]` moves an MDS model deployment package (model design and leaf members) into Fabric MDM through the normal Functions and reports what it did not migrate. See [mds-migration.md](docs/mds-migration.md).
 - **Member codes:** any printable characters, 1 to 100, without leading or trailing whitespace (was letter or digit first, then `_ . -`). `-1` and `N/A` are now valid codes.
 - **Import rows take an optional `status`** (`draft` or `active`), applied only when the row creates a member; an error on approval entities.
+- **Business rules (E9):** administrators define rules per entity in the Designer ("Business rules": conditions, then and else actions, severity, optional message). Every create and change of name or values runs the enabled rules on every path; an error rule refuses the save, a warning rule saves and keeps the issue on the member (`validationStatus`, `validationIssues`). "Validate all" re-checks every member, and the Designer and grid say when rules changed since the last run. The grid has a Rules column with the issue count and a "Has warnings" filter; the member detail lists its issues; the import preview shows warnings per row. Releases carry `validationStatus`; configuration packages carry the rules. See [api.md](docs/api.md).
 
 ## 1.3.0 (2026-12-15)
 

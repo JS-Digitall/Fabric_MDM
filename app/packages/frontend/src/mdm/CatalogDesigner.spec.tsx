@@ -6,6 +6,7 @@ import { CatalogDesigner } from './CatalogDesigner';
 import { catalogFixture } from './fixtures';
 
 vi.mock('@/lib/mdm', () => ({ mdm: vi.fn() }));
+vi.mock('./BusinessRules', () => ({ BusinessRules: () => <p>Business rules editor</p> })); // tested in BusinessRules.spec
 const mdmMock = vi.mocked(mdm);
 
 describe('CatalogDesigner', () => {
@@ -80,5 +81,13 @@ describe('CatalogDesigner', () => {
     const customer = screen.getByRole('region', { name: /customer/i });
     expect(within(customer).getByRole('heading', { name: 'Duplicate rules' })).toBeVisible();
     expect(within(customer).getByText('Same segment: Segment (Exact)')).toBeVisible();
+  });
+
+  it('shows business rules to admins only', () => {
+    const { unmount } = render(<CatalogDesigner catalog={catalogFixture()} model="crm" onChanged={vi.fn()} />);
+    expect(within(screen.getByRole('region', { name: /customer/i })).getByText('Business rules editor')).toBeVisible();
+    unmount();
+    render(<CatalogDesigner catalog={catalogFixture(false)} model="crm" onChanged={vi.fn()} />);
+    expect(screen.queryByText('Business rules editor')).toBeNull();
   });
 });

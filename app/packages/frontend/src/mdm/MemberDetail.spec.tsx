@@ -195,6 +195,26 @@ describe('MemberDetail', () => {
     expect(within(v2).getByRole('img', { name: 'hidden — no access' })).toBeInTheDocument();
   });
 
+  it('lists stored rule issues with rule name and message, masked ones as given', async () => {
+    serve(memberFixture('C1', { validationStatus: 'warnings', validationIssues: [
+      { ruleId: 'b1', ruleName: 'Revenue needed', field: 'revenue', template: '{field} is required', params: { field: 'revenue', rule: 'Revenue needed' } },
+      { ruleId: null, ruleName: null, field: null, template: "An issue on a field you can't see", params: {} },
+    ] }));
+    const { container } = renderDetail();
+    const issues = await screen.findByRole('region', { name: 'Issues' });
+    expect(within(issues).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'Revenue needed: Revenue is required', "An issue on a field you can't see",
+    ]);
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it('shows no Issues section for a member without issues', async () => {
+    serve(memberFixture('C1', { validationStatus: 'valid' }));
+    renderDetail();
+    await screen.findByRole('region', { name: 'Revisions' });
+    expect(screen.queryByRole('region', { name: 'Issues' })).toBeNull();
+  });
+
   it('sends an unticked Yes/No as false on create', async () => {
     const catalog = catalogFixture();
     catalog.models[0].entities[1].attributes.push({ code: 'vip', name: 'VIP', dataType: 'bool', mandatory: true, defaultValue: null,

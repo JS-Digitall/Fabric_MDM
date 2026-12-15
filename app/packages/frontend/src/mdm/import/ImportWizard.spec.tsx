@@ -217,6 +217,18 @@ describe('ImportWizard', () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 
+  it('lists rule warnings per row in the preview', async () => {
+    server((r) => (r.code === 'C1' ? { ...createAll(r), warnings: [
+      { ruleId: 'b1', ruleName: 'Segment set', field: 'segment', template: '{field} is required', params: { field: 'segment', rule: 'Segment set' } },
+    ] } : createAll(r)), okAll());
+    const { container } = open(customer());
+    await upload('Code,Name\nC1,A\nC2,B\n');
+    next(); next();
+    expect(await screen.findByText('Segment set: Segment is required')).toBeVisible();
+    expect(screen.getAllByText(/is required/)).toHaveLength(1);
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
   it('shows Not checked for duplicates', async () => {
     server((r) => (r.code === 'C1' ? { ...createAll(r), duplicatesUnchecked: true } : createAll(r)), okAll());
     open(customer());
