@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'vitest';
 import sql from 'mssql';
 import {
-  buildSelect, columnType, RESERVED_ATTRIBUTE_CODES, schemaIdent, SYSTEM_FIELDS, type FieldDef,
+  buildSelect, columnType, RESERVED_ATTRIBUTE_CODES, RESERVED_SCHEMAS, schemaIdent, SYSTEM_FIELDS, type FieldDef,
 } from '../../functions/src/query.js';
-import { RESERVED_ATTRIBUTE_CODES as SHARED_RESERVED } from '@rayfin-app/shared';
+import { RESERVED_ATTRIBUTE_CODES as SHARED_RESERVED, RESERVED_SCHEMAS as SHARED_RESERVED_SCHEMAS } from '@rayfin-app/shared';
 import type { MemberQuery } from '@rayfin-app/shared';
 
 type Req = Omit<MemberQuery, 'modelCode' | 'entityCode'>;
@@ -91,8 +91,11 @@ describe('buildSelect (pure)', () => {
     expect(RESERVED_ATTRIBUTE_CODES.has('modifiedat')).toBe(true);
     expect(RESERVED_ATTRIBUTE_CODES.has('status')).toBe(true);
   });
-  test('shared reserved attribute codes cover every system field', () =>
-    expect(SYSTEM_FIELDS.every((f) => SHARED_RESERVED.includes(f.code.toLowerCase()))).toBe(true));
+  // Functions keep their own Sets (no runtime import from shared); ops use the shared arrays. They must agree.
+  test('shared reserved attribute codes equal the functions set', () =>
+    expect([...SHARED_RESERVED].sort()).toEqual([...RESERVED_ATTRIBUTE_CODES].sort()));
+  test('shared reserved schemas equal the functions set', () =>
+    expect([...SHARED_RESERVED_SCHEMAS].sort()).toEqual([...RESERVED_SCHEMAS].sort()));
 });
 
 describe('columnType (pure)', () => {

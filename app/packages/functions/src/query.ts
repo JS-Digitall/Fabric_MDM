@@ -1,6 +1,5 @@
 // Runtime DDL from metadata + typed filter -> parameterized, keyset-paged SQL.
 import sql from 'mssql';
-import { RESERVED_ATTRIBUTE_CODES as SHARED_RESERVED_ATTRIBUTE_CODES, RESERVED_SCHEMAS as SHARED_RESERVED_SCHEMAS } from '@rayfin-app/shared';
 import type { DataType, FilterOp, MemberQuery, OrderBy } from '@rayfin-app/shared';
 import { ENTITY_INDEXES } from './migrations/index.js';
 import { refuse } from './mdm/refuse.js';
@@ -30,7 +29,7 @@ export const SYSTEM_FIELDS: FieldDef[] = [
 ];
 
 // releaseNumber/publishedAt are the publication table's own columns (phase 5b).
-export const RESERVED_ATTRIBUTE_CODES = new Set(SHARED_RESERVED_ATTRIBUTE_CODES);
+export const RESERVED_ATTRIBUTE_CODES = new Set([...SYSTEM_FIELDS.map((f) => f.code.toLowerCase()), 'releasenumber', 'publishedat']);
 
 /** One assignment's row scope; groups are OR'ed, keys inside a group AND'ed. `{}` = unrestricted. */
 export type ScopeGroup = Partial<Record<'scope1' | 'scope2' | 'scope3', string>>;
@@ -47,7 +46,7 @@ export function ident(name: string): string {
 }
 
 // Model codes become SQL schemas; these hold system objects and must never be reachable.
-export const RESERVED_SCHEMAS = new Set(SHARED_RESERVED_SCHEMAS);
+export const RESERVED_SCHEMAS = new Set(['mdm', 'dbo', 'sys', 'guest', 'information_schema', 'pub']);
 
 export function schemaIdent(model: string): string {
   if (typeof model === 'string' && RESERVED_SCHEMAS.has(model.toLowerCase())) throw refuse(`Reserved schema name: ${model}`);
