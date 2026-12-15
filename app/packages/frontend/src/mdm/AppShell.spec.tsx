@@ -7,6 +7,9 @@ import { catalogFixture } from './fixtures';
 
 vi.mock('@/lib/mdm', () => ({ mdm: vi.fn() }));
 const mdmMock = vi.mocked(mdm);
+const noJobs = { jobs: [], outbox: { pending: 0, done: 0, dead: 0 } };
+/** The catalog for getCatalog, no jobs for listJobs (the admin home page asks), `rest` for anything else. */
+const answer = (catalog: unknown, rest: unknown = catalog) => async (name: string) => (name === 'getCatalog' ? catalog : name === 'listJobs' ? noJobs : rest) as never;
 
 describe('AppShell', () => {
   beforeEach(() => {
@@ -15,7 +18,7 @@ describe('AppShell', () => {
   });
 
   it('lists models, and the entities of the current model, from the catalog', async () => {
-    mdmMock.mockResolvedValue(catalogFixture());
+    mdmMock.mockImplementation(answer(catalogFixture()));
     window.location.hash = '#/m/crm';
     const { container } = render(<AppShell />);
     const nav = await screen.findByRole('navigation', { name: /models/i });
@@ -28,7 +31,7 @@ describe('AppShell', () => {
   });
 
   it('shows where you are: breadcrumb and current rail item', async () => {
-    mdmMock.mockImplementation(async (name: string) => (name === 'getCatalog' ? catalogFixture() : { rows: [], nextCursor: null }) as never);
+    mdmMock.mockImplementation(answer(catalogFixture(), { rows: [], nextCursor: null }));
     window.location.hash = '#/m/crm/e/Customer';
     const { container } = render(<AppShell />);
     const crumbs = await screen.findByRole('navigation', { name: 'Breadcrumb' });
@@ -48,7 +51,7 @@ describe('AppShell', () => {
   });
 
   it('shows the Security rail item to admins only', async () => {
-    mdmMock.mockResolvedValue(catalogFixture());
+    mdmMock.mockImplementation(answer(catalogFixture()));
     const { unmount } = render(<AppShell />);
     expect(await screen.findByRole('link', { name: 'Security' })).toHaveAttribute('href', '#/security');
     unmount();
@@ -59,7 +62,7 @@ describe('AppShell', () => {
   });
 
   it('links to change requests with the count waiting for me', async () => {
-    mdmMock.mockImplementation(async (name: string) => (name === 'getCatalog' ? catalogFixture() : { rows: [], nextCursor: null, total: 3 }) as never);
+    mdmMock.mockImplementation(answer(catalogFixture(), { rows: [], nextCursor: null, total: 3 }));
     render(<AppShell />);
     const link = await screen.findByRole('link', { name: /^Change requests/ });
     expect(link).toHaveAccessibleName('Change requests, 3 waiting for you');
@@ -70,10 +73,24 @@ describe('AppShell', () => {
   it('shows no count when nothing waits or the count fails', async () => {
     mdmMock.mockImplementation(async (name: string) => {
       if (name === 'getCatalog') return catalogFixture() as never;
+      if (name === 'listJobs') return noJobs as never;
       throw new Error('Forbidden: nope');
     });
     render(<AppShell />);
     expect(await screen.findByRole('link', { name: 'Change requests' })).toBeVisible();
+  });
+
+  it('shows background jobs on the home page to global administrators only', async () => {
+    mdmMock.mockImplementation(answer(catalogFixture(), { total: 0 }));
+    const { unmount } = render(<AppShell />);
+    expect(await screen.findByRole('heading', { name: 'Background jobs' })).toBeVisible();
+    unmount();
+    mdmMock.mockReset();
+    mdmMock.mockImplementation(async (name: string) => (name === 'getCatalog' ? catalogFixture(false) : { total: 0 }) as never);
+    render(<AppShell />);
+    await screen.findByRole('navigation', { name: /models/i });
+    expect(screen.queryByRole('heading', { name: 'Background jobs' })).toBeNull();
+    expect(mdmMock).not.toHaveBeenCalledWith('listJobs', {});
   });
 
   it('shows an actionable error when the catalog cannot load', async () => {

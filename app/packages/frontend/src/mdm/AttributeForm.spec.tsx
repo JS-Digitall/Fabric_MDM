@@ -34,7 +34,7 @@ describe('AttributeForm', () => {
     fireEvent.change(screen.getByLabelText('Code'), { target: { value: 'qty' } });
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Quantity' } });
     fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'int' } });
-    fireEvent.click(screen.getByLabelText('Mandatory'));
+    fireEvent.click(screen.getByLabelText('Required'));
     fireEvent.click(screen.getByRole('button', { name: /add attribute/i }));
     expect(mdmMock).toHaveBeenCalledWith('addAttribute', expect.objectContaining({
       modelCode: 'crm', entityCode: 'Customer', attribute: expect.objectContaining({ code: 'qty', dataType: 'int', mandatory: true, defaultValue: null }),

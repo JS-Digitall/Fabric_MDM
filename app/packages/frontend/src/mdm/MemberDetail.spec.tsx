@@ -101,7 +101,7 @@ describe('MemberDetail', () => {
     renderDetail();
     fireEvent.click(await screen.findByRole('button', { name: 'Retire' }));
     expect(mdmMock).not.toHaveBeenCalledWith('setMemberStatus', expect.anything());
-    expect(screen.getByText('Retire permanently?')).toBeVisible();
+    expect(screen.getByText("Retire C1? It stays in the history and can't be edited again.")).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Retire' }));
     expect(mdmMock).toHaveBeenCalledWith('setMemberStatus', expect.objectContaining({ status: 'retired', expectedVersion: 1 }));
   });
@@ -582,6 +582,9 @@ describe('MemberDetail', () => {
       await act(() => vi.advanceTimersByTimeAsync(500));
       expect(dupCalls()[0]).toEqual(expect.objectContaining({ modelCode: 'crm', entityCode: 'Customer', code: 'C1', name: 'Name C1' }));
       expect(await screen.findByRole('link', { name: 'C9 · Name C1 · 100%' })).toBeVisible();
+      // Below the action row: a late-arriving notice must not push the button the user is about to press.
+      const save = screen.getByRole('button', { name: /^(Save|Submit for approval)$/ });
+      expect(save.compareDocumentPosition(screen.getByRole('link', { name: 'C9 · Name C1 · 100%' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Other' } });
       await act(() => vi.advanceTimersByTimeAsync(500));
       expect(dupCalls().at(-1)).toEqual(expect.objectContaining({ code: 'C1', name: 'Other' }));

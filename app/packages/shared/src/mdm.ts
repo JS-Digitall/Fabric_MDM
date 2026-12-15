@@ -32,7 +32,7 @@ export interface AccessGrant {
 }
 export interface FieldRule { attributeCode: string; role: Role; access: FieldAccess; isDefault: boolean }
 export interface SecurityLogEntry {
-  id: number; at: string; byEmail: string; action: 'grant' | 'update' | 'revoke' | 'fieldAccess' | 'owners' | 'retention' | 'jobs' | 'notifications';
+  id: number; at: string; byEmail: string; action: 'grant' | 'update' | 'revoke' | 'fieldAccess' | 'owners' | 'retention' | 'jobs' | 'notifications' | 'attribute';
   modelCode: string | null; entityCode: string | null; before: unknown; after: unknown;
 }
 export interface GrantInput { userEmail: string; role: Role; modelCode: string | null; entityCode: string | null; scopes: [string | null, string | null, string | null] }
@@ -72,6 +72,8 @@ export interface EntityDto {
   owners: string[];
   /** Possible-duplicate rules (B-11): a member matching any rule is flagged, never blocked. */
   duplicateRules: DuplicateRuleDto[];
+  /** Retired attributes, for administrators of the entity only. */
+  retired?: { code: string; name: string }[];
 }
 
 /** exact: same value (text ignoring case and outer spaces); normalized: also ignoring accents, punctuation and spacing; fuzzy: similar text. */
@@ -223,7 +225,8 @@ export type MdmFunctionsSchema = {
     output: Result<AttributeDto>;
   };
   updateAttribute: {
-    input: { input: EntityRef & { code: string; name?: string; description?: string; displayOrder?: number; displayWidth?: number | null; isSensitive?: boolean } };
+    input: { input: EntityRef & { code: string; name?: string; description?: string; displayOrder?: number; displayWidth?: number | null; isSensitive?: boolean; retired?: boolean;
+      mandatory?: boolean; length?: number | null; precision?: number; scale?: number; defaultValue?: string | null } };
     output: Result<AttributeDto>;
   };
   setScopeAttrs: { input: { input: EntityRef & { scopeAttrs: ScopeAttrs } }; output: Result<EntityDto> };

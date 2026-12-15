@@ -52,7 +52,7 @@ A restore always creates a **new** database next to the old one; nothing is over
 
 Rehearse on a production-like test environment before prod goes live, and again after a change to the restore steps. Use the runbook above and time each step with a stopwatch: the restore itself (step 1), repointing and `rayfin up` (step 2), the shortcut (step 3), the check (step 4). RTO is the total; RPO is the gap between the last change you made before picking the point in time and the newest change you find in the restored database.
 
-Results (nothing rehearsed yet; release 1.1 is not yet run on a production-like environment):
+Results (nothing rehearsed yet). As with the load test, a rehearsal on the dev workspace would be indicative only; the production proof is the go-live gate of [the roadmap](superpowers/specs/2026-12-14-roadmap-design.md).
 
 | Date | Capacity | Database size | RPO | RTO | Steps that surprised |
 |---|---|---|---|---|---|
@@ -80,7 +80,7 @@ npm run test:fabric -- load
 - The scoped-caller row needs a second identity: set `MDM_SCOPED_EMAIL` and `MDM_SCOPED_ENTRA_TOKEN` for an account that is not an administrator. The test grants it read-only on region `R1` and signs in as it. Without both, that row is left out.
 - If a p95 is over 2,000 ms, record the numbers below and stop; tuning is a separate task.
 
-Results (not yet run; the 1.1 exit still needs a run on a production-like environment):
+Results (not yet run). A dev-workspace run on a Trial capacity for 1.3 was interrupted on 2026-12-15 while seeding and then skipped; it may have left a partly seeded model `load_20261215` on dev. Results from a dev workspace would be indicative only: the production proof is the go-live gate of [the roadmap](superpowers/specs/2026-12-14-roadmap-design.md).
 
 | Date | Capacity | Members | First page p50 / p95 | Search p50 / p95 | Status filter p50 / p95 | Scoped first page p50 / p95 | previewImport 500 rows p50 / p95 |
 |---|---|---|---|---|---|---|---|

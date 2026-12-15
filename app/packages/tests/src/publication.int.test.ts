@@ -116,3 +116,33 @@ describe('listReleases', () => {
     expect(list[4]).toMatchObject({ memberCount: 2, note: 'first', table: `pub.${m}_Item` });
   });
 });
+
+describe('publication after an attribute change', () => {
+  test('publishing after widening an attribute carries the longer value', async () => {
+    const ref = { modelCode: m, entityCode: 'Wide' };
+    value(await admin.functions.createEntity.invoke({ input: { modelCode: m, code: 'Wide', name: 'Wide', isReference: false } }));
+    value(await admin.functions.addAttribute.invoke({ input: { ...ref, attribute: attr({ code: 'label', dataType: 'text', length: 5 }) } }));
+    value(await admin.functions.createMember.invoke({ input: { ...ref, code: 'W1', values: { label: 'short' } } }));
+    value(await admin.functions.setMemberStatus.invoke({ input: { ...ref, code: 'W1', expectedVersion: 1, status: 'active' } }));
+    await publish(admin, 'Wide');
+    value(await admin.functions.updateAttribute.invoke({ input: { ...ref, code: 'label', length: 20 } as never }));
+    value(await admin.functions.updateMember.invoke({ input: { ...ref, code: 'W1', expectedVersion: 2, values: { label: 'x'.repeat(20) } } }));
+    const r = await publish(admin, 'Wide');
+    const pub = (await (await sqlAdmin()).request().query<{ label: string }>(`SELECT label FROM [pub].[${m}_Wide] WHERE releaseNumber = ${r.number}`)).recordset;
+    expect(pub).toEqual([{ label: 'x'.repeat(20) }]);
+  });
+
+  test('widening leaves alone a release table of another entity with the same table name', async () => {
+    const own = { modelCode: m, entityCode: 'Twin_Pair' }, other = { modelCode: `${m}_Twin`, entityCode: 'Pair' };
+    value(await admin.functions.createEntity.invoke({ input: { modelCode: m, code: 'Twin_Pair', name: 'Twin', isReference: false } }));
+    value(await admin.functions.addAttribute.invoke({ input: { ...own, attribute: attr({ code: 'tag', dataType: 'text', length: 5 }) } }));
+    await publish(admin, 'Twin_Pair');
+    value(await admin.functions.createModel.invoke({ input: { code: other.modelCode, name: 'Twin' } }));
+    value(await admin.functions.createEntity.invoke({ input: { modelCode: other.modelCode, code: 'Pair', name: 'Pair', isReference: false } }));
+    value(await admin.functions.addAttribute.invoke({ input: { ...other, attribute: attr({ code: 'tag', dataType: 'text', length: 5 }) } }));
+    value(await admin.functions.updateAttribute.invoke({ input: { ...other, code: 'tag', length: 30 } as never }));
+    const col = (await (await sqlAdmin()).request().query<{ n: number }>(
+      `SELECT max_length AS n FROM sys.columns WHERE object_id = OBJECT_ID('[pub].[${m}_Twin_Pair]') AND name = 'tag'`)).recordset;
+    expect(col).toEqual([{ n: 10 }]);
+  });
+});

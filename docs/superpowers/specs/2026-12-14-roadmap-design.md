@@ -1,6 +1,6 @@
-# Fabric MDM roadmap after 1.0 (design)
+# Fabric MDM roadmap after 1.2 (design)
 
-Date: 2026-12-14. Inputs: a Product Owner review, a Solution Architect review of the code, and online market research (sources at the end). Decisions marked **(PO)** were made by the human product owner; everything else is a proposal the next phase specs may refine.
+Date: 2026-12-14, revised the same day after 1.2 was merged. Inputs: Product Owner, Solution Architect and over-engineering ("ponytail") reviews of the roadmap and the code, and the market research behind the first version (sources at the end). Decisions marked **(PO)** were made by the human product owner; everything else is a proposal the next phase specs may refine.
 
 ## 1. Intent
 
@@ -13,8 +13,9 @@ Date: 2026-12-14. Inputs: a Product Owner review, a Solution Architect review of
 ## 2. Goals, non-goals, anti-goals
 
 **Goals (next 12 months)**
-- 1.x: safe to run in production at 100k+ members per entity.
-- 2.0: an MDS model with business rules and a hierarchy migrates and runs without workarounds.
+- 1.3: everything that can be proven without a production workspace is proven, and the gaps that would block daily use are closed.
+- 2.0: an MDS model with business rules and a derived hierarchy migrates and runs without workarounds.
+- Go-live (whenever a production-like workspace exists): safe to run in production at 100k+ members per entity.
 - 3.0 (after): golden records from several sources.
 
 **Non-goals (next 12 months)**
@@ -22,71 +23,95 @@ Date: 2026-12-14. Inputs: a Product Owner review, a Solution Architect review of
 - PIM features, multi-domain relationship graphs.
 - An Excel add-in: import, export and grid paste are the answer.
 - Own hosting or SaaS; two-way OneLake sync.
-- A Fabric Workload Hub listing (see 4).
+- A Fabric Workload Hub listing (see 3).
+- Explicit (hand-ordered) hierarchies, collections and multi-step approval, until a client asks.
 
 **Anti-goals** (unchanged from the master design): client-specific code, UI-only security, physical deletion, features that cannot be tested on rayfin-local without isolation.
 
-## 3. Decisions (PO, 2026-12-14)
+## 3. Decisions
+
+**(PO), 2026-12-14**
 
 1. **Segment:** MDS lift-and-shift first, golden record after.
 2. **Platform:** stay on Rayfin / Fabric Apps. No Extensibility Toolkit spike, no Workload Hub listing until a client asks.
-3. **1.1 exit:** a production-like test environment, not a real production tenant.
-4. **Release order:** approach A, foundations first (see 5).
-5. **Alert check moves to 1.2.** The Rayfin sign-in has no access to the app's Application Insights, so alerting is built as a scheduled telemetry query plus a notification on the 1.2 job runner.
+3. **Order:** 1.3 "Prove it" before new MDS features, then a slimmer 2.0.
+4. **No production-ready workspace exists yet.** Nothing that needs one may block a release.
 
-Calls I made, open to correction:
-- **Source lineage from 2.0:** each member and each outbox event records `sourceSystem` and `sourceKey`, so 3.0 does not need a data migration.
-- **Heavy matching in 3.0** runs as a Fabric notebook (Spark) writing back through the database, with the app in Rayfin around it; the 240 s Function limit does not fit it. Validate with a spike at the start of 3.0.
-- **MCP:** read-only agent access, same security, over the existing API: stretch goal in 1.2.
-- **i18n:** no translation yet. In 1.2 the server returns message codes alongside text, so a later German UI needs no server change.
+**Calls I made, open to correction**
 
-## 4. Approaches considered for the release order
+- 1.3 measures on the dev workspace. Those numbers are indicative, not the production proof.
+- Production proof is a **go-live gate** (section 5) with no date and no version. Until it passes, the app is not declared production-ready.
+- Attributes are **retired** (hidden), never deleted: the column and history stay.
+- An attribute's type cannot be changed. Add a new attribute and import the values.
+- **Source lineage** (`sourceSystem`, `sourceKey`) moves to 3.0: no second source exists yet, and adding nullable columns later is cheap. Cost: members changed before 3.0 carry no source key.
+- **Heavy matching in 3.0** runs as a Fabric notebook (Spark) writing back through the database; the 240 s Function limit does not fit it. Spike first.
+- **Message codes** shipped in 1.2; a German UI needs no server change.
+
+## 4. Approaches considered for this revision
 
 | | Order | Trade-off |
 |---|---|---|
-| **A (chosen)** | Production-ready, then jobs/notifications/service principal, then MDS parity, then golden record | Follows the code's dependencies; 1.1 stays small and testable. MDS teams wait longest for rules and hierarchies |
-| B | Rules and hierarchies first | Faster MDS wins, but hierarchies built before the scale fixes likely get reworked, and SSIS jobs still cannot connect without a service principal |
-| C | 1.1 = production-ready + rules engine | Rules ship earlier without breaking dependencies, but 1.1 grows and production readiness slips |
-
-Why A: every later epic assumes scale, stable identity and an outbox. If a real MDS team appears and is blocked on rules, the rules engine (E9) can move into 1.2 without disturbing anything else; it has no dependency on the 1.x work.
+| **A (chosen, PO)** | 1.3 "Prove it", then a slimmer 2.0 | New MDS features wait one release |
+| B | Keep the releases, only correct status and cut scope | Smallest edit, but production proof keeps no owner or gate |
+| C | Straight to the slimmer 2.0, prove production with the first client | Fastest to MDS features, but the first client finds the problems |
 
 ## 5. Releases
 
-### 1.1 "Production-ready"
-- **E1 Hardening:** CI on GitHub Actions hosted runners for lint, unit and frontend tests on every PR; the integration suite (needs SQL Server and rayfin-local) stays a local pre-release check, with no self-hosted runner because the repo is public; pin Rayfin SDK versions; add indexes on entity `modifiedAt`, `scope1..3`, `name`, and on `mdm.MemberHistory (changeRequestId)` and `(model, entity, changedAt)`.
-- **E2a Scale (cheap part):** grid shows a server-side total and stops accumulating rows; set-based duplicate blocking in SQL instead of loading 50,000 rows; the import preview reports when it stopped flagging instead of stopping silently.
-- **E3 Identity:** role assignments and owners keyed on the Entra object id, email kept for display. First check that Rayfin exposes an object-id claim (`authz.ts` reads only `email` today); if it does not, E3 becomes platform-gated like E6. Existing installs are upgraded by filling the object id on each user's next sign-in, matched by email, so no Graph permission is needed; fix the bootstrap-admin re-grant (it should fire only on an empty database, not whenever no administrator exists).
-- **E4 Ops:** a correlation id from UI to Function to history; a rehearsed restore; axe checks in CI. Alerts move to 1.2 (see 3).
-- **Exit:** on a production-like test environment: load test at 100k members per entity passes the agreed latency (target and capacity size set in the 1.1 spec), restore rehearsed with RPO/RTO recorded, CI green.
+### Shipped
 
-### 1.2 "Never miss a change"
-- **E5 Outbox and job runner:** an `mdm.Outbox` row written in the same transaction as history; a Fabric pipeline or notebook runs jobs (retention, publication pruning, outbox dispatch).
-- **E7 Notifications:** email and Teams for new, decided and commented change requests.
-- **E4b Alerts:** a scheduled telemetry query on the job runner notifies operators of Function errors and publication failures (B-28).
-- **E8 Attachments** on change requests (B-17), with a retention category (B-18).
-- **E2b Scale (rest):** indexed search replacing `LIKE '%x%'`, reference picker beyond 500, chunked publication, `setScopeAttrs` in batches.
-- **E6 Service-principal API**, if Fabric Apps allows it; otherwise the blocker is documented.
-- Message codes from the server (i18n groundwork). Stretch: **E16 read-only MCP**.
-- **Exit:** approvers are notified within minutes; one alert fires end to end; retention and publication run on a schedule; an integration runs without a user account, or the platform blocker is documented.
+| Release | Content | Exit criteria still open (moved to 1.3 or the go-live gate) |
+|---|---|---|
+| 1.0 | MDS core: models, members, security, stewardship, import/export, API, publication | none |
+| 1.1 | CI, pinned SDK, indexes, stable identity, grid cap, restore runbook, load test written | load test not run, restore not rehearsed |
+| 1.2 | Outbox and jobs, notifications, alerts, attachments, indexed search, reference picker, message codes | notification delivery and alert not tested end to end |
+
+Two 1.2 items are closed without building them:
+- **Service-principal API:** the platform does not allow it yet ([api.md](../../api.md#2-access)). Watch Fabric Apps.
+- **Publication on a schedule:** the job runner handles the outbox and retention only. Publishing stays a deliberate administrator action.
+
+### 1.3 "Prove it"
+
+- **Load and restore on dev:** run the 100k load test and the restore rehearsal on the dev workspace and record them with the capacity size in [operations.md](../../operations.md). Fix only what the numbers show.
+- **Jobs that can't stop unnoticed:** administrators see when jobs last ran, with a warning when they are overdue. Document running the task on an always-on host.
+- **Attribute changes:** retire an attribute; make it mandatory or optional (refused while existing members would break it); widen length or precision; change the default. This is the one new feature, because today one modelling mistake is permanent.
+- **Exit:** load and restore results recorded from dev; an overdue job is visible in the app; a wrong attribute can be corrected without the database; CI and the local integration suite green.
 
 ### 2.0 "MDS parity"
-- **E9 Business rules:** conditional validation, defaults and derived values, evaluated inside the existing check step.
-- **E10 Hierarchies:** explicit and derived hierarchies and collections, with export (B-10), API (B-24) and publication.
-- **E12 Versions:** lock and commit, period snapshots (B-12).
-- **E13 MDS migration utility:** model, members and rules from an MDS database.
-- **E11 Multi-step approval** with task queues.
-- Source lineage (`sourceSystem`, `sourceKey`) on members and events.
-- **Exit:** a reference MDS model with rules and a hierarchy migrates and runs end to end without workarounds.
+
+In this order:
+
+1. **E13a MDS migration, model and members:** a CLI that reads an MDS database and produces the configuration package and member imports the app already accepts.
+2. **E9 Business rules:** conditional validation, defaults and derived values in the existing check step, plus a **validate all** report over existing members.
+3. **E10 Derived hierarchies:** a tree view over the existing reference attributes, with export (B-10), API (B-24) and publication.
+4. **E12 Lock and commit** (B-12). No version copies: published releases are already the fixed snapshots.
+5. **E13b MDS migration, rules.**
+
+- **Exit:** a reference MDS model with rules and a derived hierarchy migrates and runs end to end on dev without workarounds.
+
+### Go-live gate (not a release)
+
+Runs when a production-like workspace and a tenant with mail and Teams exist, at the latest before the first real go-live:
+
+- Load test at 100k members per entity passes the agreed latency, on the capacity the client will use.
+- Restore rehearsed there, with RPO and RTO recorded.
+- A change request reaches the approver by email and Teams within minutes; one alert fires end to end.
+- Deployed with a service account; jobs run unattended for a week on an always-on host.
 
 ### 3.0 "Golden record"
-- **E18 Match, merge and survivorship:** set-based matching (notebook spike first), match-pair review for stewards, survivorship rules, merge as a versioned change that never deletes.
-- Depends on E2, E5, E9 and source lineage.
 
-### Unscheduled (pull in when someone takes them)
+- **E18 Match, merge and survivorship:** set-based matching (notebook spike first), match-pair review for stewards, survivorship rules, merge as a versioned change that never deletes. Includes source lineage.
+- Depends on 2.0 rules.
+
+### Unscheduled (pull in when someone takes them or a client asks)
+
+- E10b explicit hierarchies and collections.
+- E11 multi-step approval with task queues. To my knowledge MDS has no built-in equivalent; verify before treating it as parity.
 - E14 admin screens for retention and configuration promotion.
 - E15 OneLake catalog endorsement ("master data") and semantic model generation. Purview Data Governance retires in November 2027, so target the OneLake catalog, not Purview.
+- E16 read-only MCP for agents over the existing API.
 - E17 German UI on top of the message codes.
-- Reference data in the ops configuration export (B-31): confirm whether it is already covered.
+
+Dropped: chunked publication and batched scope updates. Each is already one set-based statement; revisit only if the load test says so.
 
 ## 6. Requirements still partly open
 
@@ -94,21 +119,22 @@ Why A: every later epic assumes scale, stable identity and an outbox. If a real 
 |---|---|---|
 | B-10 | No hierarchy export | 2.0 (E10) |
 | B-12 | No versions with lock and commit | 2.0 (E12) |
-| B-17, B-18 | No attachments; retention runs by hand | 1.2 (E8, E5) |
-| B-24, B-25, B-32 | No hierarchy read; delegated accounts only | 1.1 (E3), 1.2 (E6), 2.0 (E10) |
-| B-27 | Restore not rehearsed | 1.1 (E4) |
-| B-28 | No alerts or correlation | 1.1 (E4, correlation), 1.2 (E4b, alerts) |
-| B-29 | Little automated accessibility testing | 1.1 (E4) |
+| B-24 | No hierarchy read | 2.0 (E10) |
+| B-24, B-25, B-32 | Delegated accounts only, no service principal | platform |
+| B-27 | Restore not rehearsed | 1.3 on dev, go-live gate for real |
+| B-28 | Alerts not tested end to end | go-live gate |
 
 ## 7. Risks
 
-- **Platform:** Rayfin and Fabric Apps are in preview; service-principal support and a scheduler are outside our control. 1.2 has a documented fallback for both.
-- **Scale is unmeasured** on Fabric beyond the 100k spike locally; 1.1 measures it first.
-- **OneLake mirror ignores MDM security**, and attributes made sensitive after publishing stay in earlier releases. Keep documenting; consider pruning old releases with the 1.2 job runner.
+- **No production workspace:** problems that only show on real capacity, tenant policies or mail will surface late. The go-live gate keeps them visible.
+- **Platform:** Rayfin and Fabric Apps are in preview; service principals and a native scheduler are outside our control.
+- **Jobs depend on a CLI sign-in** on one machine; an interactive-login prompt stops notifications, alerts and retention. 1.3 makes that visible, it does not remove it.
+- **Notifications are unverified** past the Eventstream; Teams channel posts may not work ([e7 design](2026-12-14-e7-notifications-design.md)).
+- **OneLake mirror ignores MDM security**, and published releases keep attributes that field rules hide from some roles. Keep documenting.
 
 ## 8. Left to each phase spec
 
-The test environment (workspace, capacity size), latency targets, notification transport (Graph, Logic App or a Fabric activator), attachment storage (Rayfin storage or OneLake), rule syntax, hierarchy tables, the matching algorithm.
+The MDS objects the migration reads, rule syntax, how "validate all" stays within the Function time limit, the tree view, what lock and commit blocks, the test workspace for the go-live gate, latency targets, the matching algorithm.
 
 ## Sources
 

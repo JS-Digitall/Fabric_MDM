@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import type { AttributeDto, CatalogDto, ChangeRequestDetail, HistoryEntry, MemberRow, MemberStatus, MemberValue } from '@rayfin-app/shared';
+import { X } from 'lucide-react';
 import { mdm } from '@/lib/mdm';
 import {
   Button, changedFields, controlClass, EmptyState, ErrorState, Field, FormErrors, formatDateTime, InlineConfirm, LoadingState, MaskedValue,
@@ -68,6 +69,7 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
   const [restoring, setRestoring] = useState<number | null>(null); // the version whose restore preview is open
   const [restoreRan, setRestoreRan] = useState(false); // the action errors come from the open preview, not an earlier action
   const revisionsHeading = useRef<HTMLHeadingElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const focusBack = useRef<number | null>(null); // the version whose Restore trigger takes focus back after Cancel
   if (request !== shownRequest) {
     setShownRequest(request);
@@ -118,6 +120,11 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
     return () => { live = false; };
   }, [modelCode, entityCode, code, reloads]);
 
+  // Opening a member moves focus into it (Tab then reaches its first field); once per opened member.
+  const ready = load.state === 'ready';
+  const focused = useRef(false);
+  useEffect(() => { if (ready && !focused.current) { focused.current = true; heading.current?.focus(); } }, [ready]);
+
   useEffect(() => {
     if (!ownId) return;
     let live = true;
@@ -153,7 +160,10 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
 
   if (!model || !entity) return <p className="p-4 text-muted-foreground">No entity “{entityCode}”, or you have no access to it.</p>;
   const listHref = formatRoute({ view: 'entity', model: modelCode, entity: entityCode });
-  const back = showBack && <a href={listHref} className="text-200 font-semibold text-brand-foreground underline-offset-2 hover:underline">← Back to list</a>;
+  const back = showBack
+    ? <a href={listHref} className="text-200 font-semibold text-brand-foreground underline-offset-2 hover:underline">← Back to list</a>
+    : <a href={listHref} aria-label="Close member" title="Close (Esc)"
+        className="ml-auto inline-flex size-7 items-center justify-center rounded-[var(--radius)] text-muted-foreground transition-colors duration-[120ms] hover:bg-accent hover:text-foreground"><X aria-hidden className="size-4" /></a>;
   if (load.state === 'loading') return <div className="p-4"><LoadingState label="Loading member…" /></div>;
   if (load.state === 'missing') return <div className="flex flex-col gap-2 p-4">{back}<EmptyState title={`No member “${code}” in ${entity.name}`}>It may not exist, or it is outside your scope.</EmptyState></div>;
   if (load.state === 'error') return <div className="p-4"><ErrorState title="The member could not load." message={load.message} onRetry={() => setReloads((n) => n + 1)} /></div>;
@@ -274,8 +284,8 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
   const fields = changedFields(load.history);
   return (
     <div className="@container flex flex-col">
-      {back && <div className="px-4 pt-3">{back}</div>}
-      <h2 className="sr-only">{member ? member.name ?? member.code : `New ${entity.name.toLowerCase()}`}</h2>
+      <div className="flex px-4 pt-3">{back}</div>
+      <h2 ref={heading} tabIndex={-1} className="sr-only">{member ? member.name ?? member.code : `New ${entity.name.toLowerCase()}`}</h2>
       {member ? (
         <TitleBlock label="Member" cells={[
           { label: 'Name', value: member.name ?? '—', span: 2 },
@@ -348,9 +358,6 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
             );
           })}
         </div>
-        {entity.duplicateRules.length > 0 && (
-          <DuplicateNotice modelCode={modelCode} entityCode={entityCode} code={member?.code} name={form.name} values={form.values} rules={entity.duplicateRules} />
-        )}
         {!inPreview && failure}
         {!readOnly && (
           <div className="flex flex-wrap items-center gap-2">
@@ -364,7 +371,7 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
                 ))}
                 {moves.includes('retired') && (
                   <div className="ml-4">
-                    <InlineConfirm label={MOVE_LABEL.retired} question="Retire permanently?" confirmLabel={MOVE_LABEL.retired}
+                    <InlineConfirm label={MOVE_LABEL.retired} question={approval ? `Ask to retire ${member!.code}? An approver decides.` : `Retire ${member!.code}? It stays in the history and can't be edited again.`} confirmLabel={MOVE_LABEL.retired}
                       busy={busy} disabled={dirty} onConfirm={() => move('retired')} />
                   </div>
                 )}
@@ -372,6 +379,10 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
             )}
             {member && dirty && moves.length > 0 && <p className="w-full text-200 text-muted-foreground">Save or undo your changes before changing the status.</p>}
           </div>
+        )}
+        {/* After the action row: a notice that arrives late must not push the button under the pointer. */}
+        {entity.duplicateRules.length > 0 && (
+          <DuplicateNotice modelCode={modelCode} entityCode={entityCode} code={member?.code} name={form.name} values={form.values} rules={entity.duplicateRules} />
         )}
       </form>
 

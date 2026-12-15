@@ -112,6 +112,7 @@ Refusals keep their message on Fabric too: the error's `errorCode` is `UserThrow
 - Member values are `string | number | boolean | null`.
 - Decimals and dates travel as **strings**, so no precision is lost: `"1234.50"`, `"2026-12-08"`.
 - References hold the referenced member's `code`.
+- A **retired** attribute is gone from `getCatalog`, member reads and history; sending a value for it is an `invalid` error, like any unknown attribute. Drop it from your mapping when `getCatalog` stops listing it.
 
 **Statuses:**
 - `draft`
@@ -219,7 +220,7 @@ Some changes do not touch `modifiedAt`, so the watermark does not see them. Run 
 | `createModel` | Administrator (*app administration*) | Create a model |
 | `createEntity` | Administrator (*app administration*) | Create an entity |
 | `addAttribute` | Administrator (*app administration*) | Add an attribute |
-| `updateAttribute` | Administrator (*app administration*) | Rename, reorder, describe or mark an attribute sensitive |
+| `updateAttribute` | Administrator (*app administration*) | Rename, reorder, describe or mark an attribute sensitive; make it mandatory or optional, widen its length or precision, change its default; `retired: true` hides it, `retired: false` restores it |
 | `setScopeAttrs` | Administrator (*app administration*) | Choose the row-scope attributes |
 | `setEditMode` | Administrator (*app administration*) | Switch between direct and approval |
 

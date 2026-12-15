@@ -76,6 +76,14 @@ describe('MemberList', () => {
     expect(screen.queryByRole('button', { name: /load more/i })).toBeNull();
   });
 
+  it('counts one member in the singular', async () => {
+    mdmMock.mockResolvedValue({ rows: [memberFixture('C1')], nextCursor: null, total: 1 });
+    renderList();
+    await screen.findByText('C1');
+    expect(screen.getByRole('status')).toHaveTextContent('1 shown of 1 member');
+    expect(screen.getByRole('status')).not.toHaveTextContent('members');
+  });
+
   it('shows the total', async () => {
     mdmMock.mockResolvedValue({ rows: [memberFixture('C1')], nextCursor: 'c', total: 12345 });
     renderList();

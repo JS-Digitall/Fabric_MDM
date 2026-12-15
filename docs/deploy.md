@@ -67,6 +67,8 @@ All commands run from `app/`.
    Set-ScheduledTask -TaskName "Fabric MDM jobs (dev)" -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 10))
    ```
    Then check `npm run ops -- jobs show` after ten minutes: `lastStartedAt` of `outbox` moves with every run. The task runs only while that account is signed in to Windows, uses whatever branch the checkout is on, and stops working when the CLI sign-in needs an interactive login. See [operations.md](operations.md#jobs).
+
+   That is fine for dev. For test and prod, run the task on an always-on host (a VM or build agent, not a laptop) under a dedicated service account whose CLI sign-in does not need interactive renewal. When the jobs stop, the app's home page warns global administrators ("Jobs are not running") once a job has not started for three of its intervals, at least 15 minutes.
 9. **Notifications** (1.2, optional). Change requests can notify approvers and requesters by email and post to a Teams channel per model. The app sends each message to an Eventstream; a Fabric Activator rule turns it into an email or a Teams post. Without this step nothing is sent.
    1. In the workspace, create an **Eventstream** `mdm-notify` with a **Custom endpoint** source. On the source's *Event Hub* tab, *SAS Key Authentication*, copy the **connection string–primary key**.
    2. Set the secrets and deploy again (step 2):
@@ -99,7 +101,7 @@ The suite signs in as the CLI's cached account through the Entra token exchange,
 
 It never resets the database. Models can't be deleted, so each run leaves its test model behind. Use a dev environment for it, not prod. The account needs to be an administrator in that environment.
 
-Last verified 2026-12-09 (phase 6): 15 of 15 green on dev. The local unit and integration suites (on SQL Server) cover the full role matrix. That needs several users with passwords, so it can't run on Fabric with a single Entra account.
+Last verified 2026-12-15 (release 1.3): 18 of 18 green on dev, including widening an attribute of a published entity (the release table stays in the Lakehouse; Fabric reseeds a mirrored table after `ALTER COLUMN`). The local unit and integration suites (on SQL Server) cover the full role matrix. That needs several users with passwords, so it can't run on Fabric with a single Entra account.
 
 ## Who the app runs as
 

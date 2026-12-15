@@ -28,7 +28,7 @@ export function InlineConfirm({ label, question, confirmLabel, onConfirm, disabl
 
   if (!asking) return <Button ref={trigger} variant="danger" disabled={disabled} busy={busy} onClick={() => setAsking(true)}>{label}</Button>;
   return (
-    <div role="group" aria-label={question} className="flex items-center gap-2" onKeyDown={(e) => { if (e.key === 'Escape') stop(); }}
+    <div role="group" aria-label={question} className="flex items-center gap-2" onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); stop(); } }}
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setAsking(false); }}
       // Safari and macOS Firefox do not focus a clicked button; keep focus put so the press does not blur the question away.
       onMouseDown={(e) => e.preventDefault()}>

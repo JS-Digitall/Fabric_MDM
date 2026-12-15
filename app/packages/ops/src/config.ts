@@ -64,6 +64,13 @@ export function validatePackage(x: unknown): ConfigPackage {
 }
 
 /** Ordered Function calls that make the target match the package, additively. Reference data is not planned here. */
+/** Reference entities whose exported rows can be imported: none of their columns is retired in the target. */
+export function referenceToImport(pkg: ConfigPackage, target: TargetState): { m: ConfigModel; e: ConfigEntity }[] {
+  const retired = (m: string, e: string) => target.catalog.models.find((x) => x.code === m)?.entities.find((x) => x.code === e)?.retired ?? [];
+  return pkg.models.flatMap((m) => m.entities.filter((e) => e.isReference && e.members?.length).map((e) => ({ m, e })))
+    .filter(({ m, e }) => !retired(m.code, e.code).some((r) => e.members!.some((x) => r.code in x.values)));
+}
+
 export function planConfig(pkg: ConfigPackage, target: TargetState): Plan {
   const plan: Plan = { steps: [], conflicts: [], notes: [] };
   const step = (fn: Step['fn'], input: unknown, why: string) => plan.steps.push({ fn, input, why });
@@ -89,6 +96,7 @@ export function planConfig(pkg: ConfigPackage, target: TargetState): Plan {
     for (const a of [...e.attributes].sort((x, y) => x.displayOrder - y.displayOrder)) {
       const ta = t?.attributes.find((x) => x.code === a.code);
       const where = `${w}.${a.code}`;
+      if (t?.retired?.some((x) => x.code === a.code)) { plan.conflicts.push(`${where}: retired in the target (restore it there first)`); continue; }
       if (!ta) { step('addAttribute', { ...ref, attribute: a }, `attribute ${where} is missing`); continue; }
       if (ta.dataType !== a.dataType || n(ta.length) !== a.length || n(ta.precision) !== a.precision || n(ta.scale) !== a.scale
         || !same(ta.reference, a.reference) || ta.mandatory !== a.mandatory || ta.defaultValue !== a.defaultValue) {
@@ -104,17 +112,25 @@ export function planConfig(pkg: ConfigPackage, target: TargetState): Plan {
       if (Object.keys(change).length) step('updateAttribute', { ...ref, code: a.code, ...change }, `${where}: ${Object.keys(change).join(', ')} differ`);
     }
   }
+  const importable = referenceToImport(pkg, target);
   for (const { e, t, ref, where } of entities) {
-    if (!same(t?.scopeAttrs ?? [null, null, null], e.scopeAttrs)) step('setScopeAttrs', { ...ref, scopeAttrs: e.scopeAttrs }, `${where}: scope dimensions differ`);
+    // A step that names an attribute retired in the target would fail there and stop the import half-applied.
+    const gone = (code: string | null) => !!code && !!t?.retired?.some((x) => x.code === code);
+    if (!same(t?.scopeAttrs ?? [null, null, null], e.scopeAttrs)) {
+      if (e.scopeAttrs.some(gone)) plan.conflicts.push(`${where}: scope dimensions name an attribute retired in the target (kept as is)`);
+      else step('setScopeAttrs', { ...ref, scopeAttrs: e.scopeAttrs }, `${where}: scope dimensions differ`);
+    }
     if ((t?.editMode ?? 'direct') !== e.editMode) step('setEditMode', { ...ref, editMode: e.editMode }, `${where}: edit mode differs`);
 
     const tRules = (target.rules[where] ?? []).filter((r) => !r.isDefault);
     for (const r of e.fieldAccess) {
+      if (gone(r.attributeCode)) { plan.conflicts.push(`${where}.${r.attributeCode}: field access for ${r.role} not set (retired in the target)`); continue; }
       if (!tRules.some((x) => x.attributeCode === r.attributeCode && x.role === r.role && x.access === r.access)) {
         step('setFieldAccess', { ...ref, ...r }, `${where}.${r.attributeCode}: field access for ${r.role} differs`);
       }
     }
     for (const r of tRules) {
+      if (gone(r.attributeCode)) continue;
       if (!e.fieldAccess.some((x) => x.attributeCode === r.attributeCode && x.role === r.role)) {
         step('setFieldAccess', { ...ref, attributeCode: r.attributeCode, role: r.role, access: null }, `${where}.${r.attributeCode}: back to the default for ${r.role}`);
       }
@@ -122,9 +138,13 @@ export function planConfig(pkg: ConfigPackage, target: TargetState): Plan {
 
     const tDup = t?.duplicateRules ?? [];
     for (const r of e.duplicateRules) {
+      if (r.fields.some((f) => gone(f.field))) { plan.conflicts.push(`${where}: duplicate rule "${r.name}" uses an attribute retired in the target (not saved)`); continue; }
       const tr = tDup.find((x) => x.name === r.name);
       if (!tr) step('saveDuplicateRule', { ...ref, name: r.name, fields: r.fields }, `${where}: duplicate rule "${r.name}" is missing`);
       else if (!same(tr.fields, r.fields)) step('saveDuplicateRule', { ...ref, id: tr.id, name: r.name, fields: r.fields }, `${where}: duplicate rule "${r.name}" differs`);
+    }
+    if (e.isReference && e.members?.length && !importable.some((x) => x.e === e)) {
+      plan.conflicts.push(`${where}: reference rows carry an attribute retired in the target (not imported)`);
     }
     for (const r of tDup) if (!e.duplicateRules.some((x) => x.name === r.name)) plan.notes.push(`${where}: duplicate rule "${r.name}" is only in the target (kept)`);
   }

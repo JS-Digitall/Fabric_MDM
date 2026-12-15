@@ -79,7 +79,7 @@ export function AttributeForm({ catalog, modelCode, entityCode, onAdded }: {
       <Field label="Default value" error={fieldError('defaultValue')} hint={f.mandatory ? 'Fills existing members' : undefined}>
         {(p) => <input {...p} className={controlClass} value={f.defaultValue} onChange={(e) => set('defaultValue', e.target.value)} />}
       </Field>
-      <Field label="Mandatory" inline className="justify-end pb-2">
+      <Field label="Required" inline className="justify-end pb-2">
         {(p) => <input {...p} type="checkbox" className="size-4 accent-[var(--color-primary)]" checked={f.mandatory} onChange={(e) => set('mandatory', e.target.checked)} />}
       </Field>
       <Field label="Sensitive" inline error={fieldError('isSensitive')} hint="Hidden from everyone until granted in Security.">

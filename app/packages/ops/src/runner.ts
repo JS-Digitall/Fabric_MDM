@@ -1,6 +1,6 @@
 // Runs configuration exports and imports through ordinary Function calls, so every change is authorised and logged as usual.
 import type { ImportCommitRow, ImportRow, MdmFunctionsSchema } from '@rayfin-app/shared';
-import { buildPackage, planConfig, validatePackage, type ConfigMember, type ConfigPackage, type Plan, type TargetState } from './config.js';
+import { buildPackage, planConfig, referenceToImport, validatePackage, type ConfigMember, type ConfigPackage, type Plan, type TargetState } from './config.js';
 
 export type Fns = { [K in keyof MdmFunctionsSchema]: { invoke(a: MdmFunctionsSchema[K]['input']): Promise<MdmFunctionsSchema[K]['output']> } };
 type Log = (line: string) => void;
@@ -79,7 +79,8 @@ export interface ImportOptions { apply: boolean; allowConflicts: boolean; withRe
 /** Plans against the target's current state; with `apply`, runs the steps in order and stops at the first failure. */
 export async function importConfig(fns: Fns, raw: unknown, o: ImportOptions): Promise<{ plan: Plan; applied: number; referenceRows: number }> {
   const pkg = validatePackage(raw);
-  const plan = planConfig(pkg, await readTarget(fns));
+  const target = await readTarget(fns);
+  const plan = planConfig(pkg, target);
   o.log(`${plan.steps.length} step(s), ${plan.conflicts.length} conflict(s), ${plan.notes.length} note(s)`);
   plan.steps.forEach((s, i) => o.log(`  ${i + 1}. ${s.fn}: ${s.why}`));
   for (const c of plan.conflicts) o.log(`  conflict: ${c}`);
@@ -99,9 +100,7 @@ export async function importConfig(fns: Fns, raw: unknown, o: ImportOptions): Pr
   }
   let referenceRows = 0;
   if (o.withReferenceData) {
-    for (const m of pkg.models) {
-      for (const e of m.entities) if (e.isReference && e.members?.length) referenceRows += await importReferenceData(fns, m.code, e.code, e.members, o.log);
-    }
+    for (const { m, e } of referenceToImport(pkg, target)) referenceRows += await importReferenceData(fns, m.code, e.code, e.members!, o.log);
   }
   o.log(`Applied ${applied} step(s) and ${referenceRows} reference row(s).`);
   return { plan, applied, referenceRows };

@@ -45,6 +45,26 @@ describe('EntityWorkspace', () => {
     expect(customerQueries()).toBe(1);
   });
 
+  it('closes the side detail with its Close link or Escape, and moves focus into it on open', async () => {
+    window.innerWidth = 1440;
+    window.history.replaceState(null, '', '#/m/crm/e/Customer/c/C1');
+    render(<AppShell />);
+    expect(await screen.findByRole('link', { name: 'Close member' })).toHaveAttribute('href', '#/m/crm/e/Customer');
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Name C1' })).toHaveFocus());
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Name' }), { key: 'Escape' });
+    await waitFor(() => expect(window.location.hash).toBe('#/m/crm/e/Customer'));
+  });
+
+  it('Escape in the retire question cancels the question, not the side detail', async () => {
+    window.innerWidth = 1440;
+    window.history.replaceState(null, '', '#/m/crm/e/Customer/c/C1');
+    render(<AppShell />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Retire' }));
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Cancel' }), { key: 'Escape' });
+    expect(screen.getByRole('button', { name: 'Retire' })).toBeVisible();
+    expect(window.location.hash).toBe('#/m/crm/e/Customer/c/C1');
+  });
+
   it('shows only the detail, with a way back, on narrow screens', async () => {
     window.innerWidth = 1024;
     window.history.replaceState(null, '', '#/m/crm/e/Customer/c/C1');

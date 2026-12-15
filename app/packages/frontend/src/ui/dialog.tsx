@@ -29,7 +29,7 @@ export function Dialog({ open, onClose, title, children, footer, wide }: {
       // Native close without React (Chrome allows preventing `cancel` once per user activation): sync state.
       onClose={() => { if (open) onClose(); }}
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
-      className={`m-auto ${wide ? 'w-[min(64rem,calc(100vw-2rem))]' : 'w-[min(32rem,calc(100vw-2rem))]'} rounded-[var(--radius)] border border-border bg-popover p-0 text-popover-foreground shadow-float backdrop:bg-foreground/40`}
+      className={`m-auto ${wide ? 'w-[min(64rem,calc(100vw-2rem))]' : 'w-[min(32rem,calc(100vw-2rem))]'} rounded-[var(--radius)] border border-border bg-popover p-0 text-popover-foreground shadow-float backdrop:bg-black/50`}
     >
       <h2 id={titleId} className="border-b border-border px-4 py-3 text-130 font-semibold">{title}</h2>
       <div className="px-4 py-3 text-130">{children}</div>

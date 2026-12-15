@@ -88,12 +88,22 @@ export function EntityWorkspace({ catalog, modelCode, entityCode, code, isNew, r
       <Dialog open={pending !== null && !dirty && gridDirty} onClose={() => setPending(null)} title="Discard unsaved grid changes?"
         footer={<>
           <Button variant="ghost" onClick={() => setPending(null)}>Keep editing</Button>
-          <Button onClick={() => { setDiscardToken((n) => n + 1); leave(); }}>Discard</Button>
+          <Button variant="danger" onClick={() => { setDiscardToken((n) => n + 1); leave(); }}>Discard</Button>
         </>}>
         <p>{gridCount === 1 ? '1 row has changes' : `${gridCount} rows have changes`} that are not saved.</p>
       </Dialog>
       {narrowDetail && <div className="min-h-0 flex-1 overflow-auto"><div className="max-w-3xl">{detail}</div></div>}
-      {detail && wide && <aside aria-label="Member" className="w-[560px] shrink-0 overflow-y-auto border-l border-border">{detail}</aside>}
+      {detail && wide && (
+        <aside aria-label="Member" className="w-[560px] shrink-0 overflow-y-auto border-l border-border"
+          // Escape closes the side detail, through the navigation guard; dialogs, popovers and inline confirms keep their own Escape.
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && !e.defaultPrevented && !(e.target as Element).closest('dialog, [popover], [role="combobox"]')) {
+              window.location.hash = formatRoute({ view: 'entity', model: modelCode, entity: entityCode });
+            }
+          }}>
+          {detail}
+        </aside>
+      )}
     </div>
   );
 }

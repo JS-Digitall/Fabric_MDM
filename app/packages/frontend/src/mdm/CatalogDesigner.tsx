@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import type { CatalogDto, EntityDto, ModelDto, ScopeAttrs } from '@rayfin-app/shared';
 import { mdm } from '@/lib/mdm';
+import { AttributeEditor } from './AttributeEditor';
 import { AttributeForm } from './AttributeForm';
 import { DuplicateRules } from './DuplicateRules';
 import { formatRoute } from './route';
@@ -117,6 +118,7 @@ function EntityCard({ catalog, model, entity, onChanged }: { catalog: CatalogDto
       {entity.canAdmin && <EditModeSwitch model={model} entity={entity} onSaved={onChanged} />}
       {entity.canAdmin && attrs.length > 0 && <ScopePicker model={model} entity={entity} onSaved={onChanged} />}
       {entity.canAdmin && <DuplicateRules model={model} entity={entity} onSaved={onChanged} />}
+      {entity.canAdmin && (attrs.length > 0 || !!entity.retired?.length) && <AttributeEditor modelCode={model.code} entity={entity} onSaved={onChanged} />}
       {entity.canAdmin && <AttributeForm catalog={catalog} modelCode={model.code} entityCode={entity.code} onAdded={onChanged} />}
     </section>
   );
