@@ -156,6 +156,14 @@ describe('derived values that do not fit', () => {
     expect(r.errors).toHaveLength(1);
     expect(r.row.values.qty).toBe(3);
   });
+  test('an empty value into a mandatory field is an error even at warning severity, and the value stays', () => {
+    const must = [...attrs, a('code2', 'text', { length: 10, mandatory: true })];
+    const r = evaluateRules([rule('Blank', def([{ kind: 'derive', field: 'code2', parts: [{ field: 'last' }] }], null, { severity: 'warning', message: 'custom' }))],
+      row({ code2: 'K1' }), must, 'save');
+    expect(r.errors).toEqual([expect.objectContaining({ field: 'code2', template: 'The rule {rule} could not set {field}: the value is empty', params: { field: 'code2', rule: 'Blank' } })]);
+    expect(r.warnings).toEqual([]);
+    expect(r.row.values.code2).toBe('K1');
+  });
 });
 
 describe('audit mode', () => {

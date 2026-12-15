@@ -137,15 +137,23 @@ export const shownIssues = (policy: FieldPolicy, issues: ValidationIssue[], rowS
  * Runs the entity's business rules on the full next row: returns the row as the rules leave it and the warnings,
  * or throws Refusal with the errors (masked where the caller can't read the field on `rowScope`).
  */
+const hiddenRuleError = () => fe(null, 'rule', "A rule refused this change on a field you can't see");
+
 function runRules(c: Ctx, row: RuleRow, rowScope: (string | null)[]): { row: RuleRow; warnings: ValidationIssue[] } {
   const r = evaluateRules(c.meta.rules, row, c.meta.attributes, 'save');
   if (r.errors.length) {
     const readable = canRead(readableIn(c.policy, rowScope));
-    throw new Refusal(r.errors.map((i) => (i.field !== null && readable(i.field)
-      ? fe(i.field, 'rule', i.template, i.params)
-      : fe(null, 'rule', "A rule refused this change on a field you can't see"))));
+    throw new Refusal(r.errors.map((i) => (i.field !== null && readable(i.field) ? fe(i.field, 'rule', i.template, i.params) : hiddenRuleError())));
   }
   return { row: r.row, warnings: r.warnings };
+}
+
+/** Reference errors name the value, so one on a field the caller didn't send (a rule set it) or can't read is masked. */
+async function checkedReferences(tx: sql.Transaction, c: Ctx, values: Record<string, unknown>, given: Record<string, unknown>, rowScope: (string | null)[]): Promise<void> {
+  const errors = await referenceErrors(tx, c.meta, values);
+  if (!errors.length) return;
+  const readable = canRead(readableIn(c.policy, rowScope));
+  throw new Refusal(errors.map((e) => (e.field !== null && Object.hasOwn(given, e.field) && readable(e.field) ? e : hiddenRuleError())));
 }
 
 /** A given attribute must be writable on every one of `rowScopes` (new row and, for updates, stored row). */
@@ -234,8 +242,7 @@ export async function checkUpdate(
   }
   // Only changed references are checked: an existing link to a since-retired member doesn't block other edits.
   const changed = Object.fromEntries(Object.entries(next.values).filter(([k, val]) => val !== stored.values[k]));
-  const refErrors = await referenceErrors(tx, meta, changed);
-  if (refErrors.length) throw new Refusal(refErrors);
+  await checkedReferences(tx, c, changed, given, scopeOf(meta, stored.values));
   Object.assign(next.values, changed); // canonical reference codes
   const rowScope = scopeOf(meta, next.values);
   if (rights) {
@@ -297,8 +304,7 @@ export async function checkCreate(
   const named = typeof input.name === 'string' ? input.name.trim() || null : null;
   const ruled = runRules(c, { code, name: named, values: v.values }, scopeOf(meta, v.values));
   const values = ruled.row.values;
-  const refErrors = await referenceErrors(tx, meta, values);
-  if (refErrors.length) throw new Refusal(refErrors);
+  await checkedReferences(tx, c, values, given, scopeOf(meta, values));
   const rowScope = scopeOf(meta, values);
   if (rights) {
     if (!inScope(scope, rowScope)) throw new Refusal([scopeError(meta)]);

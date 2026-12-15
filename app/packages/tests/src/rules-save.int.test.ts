@@ -229,6 +229,23 @@ describe('masking', () => {
     const r = await create(steward, 'M2', { country: 'DE' });
     expect(!r.ok && r.errors).toEqual([expect.objectContaining({ field: null, code: 'rule', message: "A rule refused this change on a field you can't see", params: {} })]);
   });
+
+  test('a derived hidden reference that does not exist is refused without revealing the value', async () => {
+    value(await admin.functions.createEntity.invoke({ input: { modelCode: m, code: 'Account', name: 'Account', isReference: true } }));
+    value(await admin.functions.createEntity.invoke({ input: { modelCode: m, code: 'Lead', name: 'Lead', isReference: false } }));
+    for (const a of [{ code: 'src', length: 30 }, { code: 'note', length: 30 }, { code: 'acct', dataType: 'reference', length: null, reference: { modelCode: m, entityCode: 'Account' } }]) {
+      value(await admin.functions.addAttribute.invoke({ input: { modelCode: m, entityCode: 'Lead', attribute: attr(a) } }));
+    }
+    for (const attributeCode of ['src', 'acct']) {
+      value(await admin.functions.setFieldAccess.invoke({ input: { modelCode: m, entityCode: 'Lead', attributeCode, role: 'steward', access: 'none' } }));
+    }
+    value(await rule('Lead', 'Account from source', 1, { when: { field: 'src', op: 'notBlank' }, then: [{ kind: 'derive', field: 'acct', parts: [{ field: 'src' }] }], else: [], severity: 'error' }));
+    const saved = value(await create(admin, 'L1', { note: 'n' }, 'Named', 'Lead'));
+    await (await sqlAdmin()).request().query(`UPDATE ${m}.Lead SET src = 'SECRET42' WHERE code = 'L1'`);
+    const r = await steward.functions.updateMember.invoke({ input: { ...key('L1', 'Lead'), expectedVersion: saved.version, values: { note: 'changed' } } });
+    expect(!r.ok && r.errors).toEqual([expect.objectContaining({ field: null, code: 'rule', message: "A rule refused this change on a field you can't see", params: {} })]);
+    expect(JSON.stringify(r)).not.toMatch(/SECRET42|Account/);
+  });
 });
 
 test('queryMembers filters on validationStatus', async () => {

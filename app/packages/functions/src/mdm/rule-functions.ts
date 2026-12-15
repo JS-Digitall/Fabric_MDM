@@ -3,7 +3,7 @@
 import sql from 'mssql';
 import { UserDataFunctions } from '@microsoft/fabric-user-data-functions';
 import type { BusinessRuleDto, FieldError, MdmFunctionsSchema, Result } from '@rayfin-app/shared';
-import type { SqlContext } from '../db.js';
+import { getPool, type SqlContext } from '../db.js';
 import { rowToRule } from './catalog.js';
 import { context, fail, fe, inTx, memberFields, ok, table, toMember } from './member-core.js';
 import { BUDGET_MS } from './retention.js';
@@ -93,19 +93,21 @@ const BATCH = 500;
  */
 udf.func('validateMembers', async (input: In<'validateMembers'>, ctx: SqlContext): Promise<Result<Out<'validateMembers'>>> => {
   const deadline = Date.now() + BUDGET_MS;
+  // Before context() loads the rules: a rule saved in between then counts as changed after this run.
+  const now = (await (await getPool(ctx)).request().query<{ t: Date }>('SELECT CAST(SYSUTCDATETIME() AS datetime2(3)) AS t')).recordset[0].t;
   const c = await context(ctx, input.modelCode, input.entityCode, 'admin');
   const { db, meta } = c;
   let after: string | null = typeof input.after === 'string' ? input.after : null;
   let startedAt: Date;
   if (after === null) {
-    startedAt = (await db.request().query<{ t: Date }>('SELECT CAST(SYSUTCDATETIME() AS datetime2(3)) AS t')).recordset[0].t;
+    startedAt = now;
     await inTx(db, async (tx) => {
       await writeLog(tx, { byEmail: c.caller.email, action: 'validate', modelCode: meta.modelCode, entityCode: meta.code, before: null, after: { startedAt: startedAt.toISOString() } });
       return ok(null);
     });
   } else {
     startedAt = new Date(String(input.startedAt));
-    if (Number.isNaN(startedAt.getTime())) return fail([fe('startedAt', 'invalid', 'Continue with the startedAt of the first call')]);
+    if (Number.isNaN(startedAt.getTime()) || startedAt > now) return fail([fe('startedAt', 'invalid', 'Continue with the startedAt of the first call')]);
   }
   const out = { checked: 0, warnings: 0, errors: 0 };
   let done = false;

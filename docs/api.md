@@ -289,6 +289,10 @@ The catalog shows administrators `rulesChangedAt` and `rulesValidatedAt` (start 
 
 Every create and every change of name or values runs the entity's enabled rules, in priority order then by name, on every path: the save Functions, the grid, import, change request submit and approve (approve runs them again on the current member), and rollback. `default` and `derive` set their field even where you may not write it. An `error` rule that fails refuses the save with field errors of code `rule` (`params` name the field and the rule); on a field you may not read the error has `field` null and says "A rule refused this change on a field you can't see". A `warning` rule saves and is stored in `validationIssues`; `previewImport` lists them per row as `warnings`. Status changes do not run rules and keep the stored outcome, so a member breaking a new error rule can still be retired; any other edit of it is refused until it fixes the breach.
 
+A member whose status changes while validate all is running keeps its earlier validation result until its next save or run.
+
+A `default` rule runs after the mandatory checks, so it cannot satisfy a mandatory attribute on create; give the attribute its own default value for that.
+
 ### Publication
 
 | Function | Who | What |

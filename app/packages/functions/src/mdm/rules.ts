@@ -124,6 +124,7 @@ export function evaluateRules(rules: BusinessRuleDto[], row: RuleRow, attrs: Att
             : a.parts.map((p) => { const x = 'field' in p ? get(p.field) : p.value; return x === null || x === undefined ? '' : String(x); }).join('');
           const c = blank(raw) ? { ok: true as const, value: null } : coerce(f, raw);
           if (!c.ok) { issue(f.code, "The rule {rule} could not set {field}: the value doesn't fit", {}, true); break; }
+          if (c.value === null && f.mandatory) { issue(f.code, 'The rule {rule} could not set {field}: the value is empty', {}, true); break; }
           const cur = blank(v) ? null : v;
           if (mode === 'audit') {
             const same = c.value === null || cur === null ? c.value === cur : f.type === 'int' || f.type === 'decimal' ? Number(c.value) === Number(cur) : c.value === cur;

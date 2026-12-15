@@ -109,6 +109,11 @@ describe('validate all', () => {
     expect(t.c!.getTime()).toBeGreaterThan(t.v!.getTime());
   });
 
+  test('a continuation with a startedAt in the future is refused', async () => {
+    const r = await validate('Bare', { after: 'M0002', startedAt: new Date(Date.now() + 3_600_000).toISOString() });
+    expect(errorsOf(r)).toEqual(['startedAt:invalid']);
+  });
+
   test('the catalog shows both times to administrators only', async () => {
     const cat = value({ ok: true, value: await admin.functions.getCatalog.invoke({ input: {} }) } as Result<{ models: { code: string; entities: { code: string; rulesChangedAt?: string | null; rulesValidatedAt?: string | null }[] }[] }>);
     const e = cat.models.find((x) => x.code === m)!.entities.find((x) => x.code === 'Big')!;
