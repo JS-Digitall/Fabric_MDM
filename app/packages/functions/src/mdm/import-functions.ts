@@ -85,6 +85,12 @@ export function blankErrors(row: ImportRow): FieldError[] {
   ].map((f) => fe(f, 'invalid', 'Blank values are not imported'));
 }
 
+/** `status` sets a new member's status only: draft or active, direct entities only. */
+export function statusErrors(meta: EntityMeta, row: ImportRow): FieldError[] {
+  if (row.status === undefined) return [];
+  return meta.editMode === 'direct' && (row.status === 'draft' || row.status === 'active') ? [] : [fe('status', 'invalid', 'Status can be draft or active, on entities without approval')];
+}
+
 type Left = ReturnType<typeof dropEqual>;
 type Proposed = { name?: string; values: Record<string, MemberValue> };
 const isEmpty = (left: Left) => left.name === undefined && !Object.keys(left.values).length;
@@ -131,7 +137,7 @@ async function classify(tx: sql.Transaction, c: Ctx, row: ImportRow): Promise<{ 
   const { meta, policy } = c;
   const approval = meta.editMode === 'approval';
   try {
-    refuse(blankErrors(row));
+    refuse([...blankErrors(row), ...statusErrors(meta, row)]);
     const raw = await readRow(() => tx.request(), meta, row.code, c.scope);
     if (!raw) {
       const given = { name: row.name, values: row.values };
@@ -144,7 +150,7 @@ async function classify(tx: sql.Transaction, c: Ctx, row: ImportRow): Promise<{ 
         to = await checkCreate(tx, c, row, true);
       }
       return {
-        row: { code: row.code, action: 'create', baseVersion: null, changes: changesOf(given, null, to) },
+        row: { code: row.code, action: 'create', baseVersion: null, changes: [...changesOf(given, null, to), ...(row.status ? [{ field: 'status', from: null, to: row.status }] : [])] },
         candidate: { code: row.code, name: to.name ?? null, values: (to.values ?? {}) as Record<string, MemberValue> },
       };
     }
@@ -184,7 +190,7 @@ const forbidden = (c: Ctx, code: string) => userError(`Forbidden: write on ${c.m
 async function commitRow(c: Ctx, row: ImportCommitRow, batchId: string): Promise<ImportResultRow> {
   const { meta, caller } = c;
   const { code, expectedVersion } = row;
-  refuse(blankErrors(row));
+  refuse([...blankErrors(row), ...statusErrors(meta, row)]);
   const done = (action: 'created' | 'updated' | 'requested'): ImportResultRow => ({ code, ok: true, action });
   const result = (r: Result<unknown>, action: 'created' | 'updated' | 'requested') => (r.ok ? done(action) : { code, ok: false as const, errors: r.errors });
   if (meta.editMode === 'approval') {

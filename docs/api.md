@@ -261,6 +261,8 @@ Some changes do not touch `modifiedAt`, so the watermark does not see them. Run 
 | `previewImport` | Steward or requestor | Dry run of up to 500 rows; nothing is written |
 | `importMembers` | Steward or requestor | Create and update up to 500 rows (channel `import`); on approval entities this creates change requests |
 
+A row may carry `status` (`draft` or `active`). It applies only when the row creates a member, and only on direct entities; on an existing member it is ignored, and on an approval entity it is a row error.
+
 For a system-to-system sync, prefer `updateMembers` or `submitChangeRequests`. The import Functions serve the app's file import.
 
 ### Duplicates

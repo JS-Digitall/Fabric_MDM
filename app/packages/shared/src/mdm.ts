@@ -179,7 +179,7 @@ export type BatchDecideResult = { id: string; ok: true; request: ChangeRequestSu
 export type RollbackResult = { applied: MemberRow } | { request: ChangeRequestSummary };
 
 /** One file row. `name`, value keys and `version` are present only for mapped, non-blank cells. */
-export interface ImportRow { code: string; name?: string; version?: number; values: Record<string, MemberValue> }
+export interface ImportRow { code: string; name?: string; version?: number; values: Record<string, MemberValue>; status?: 'draft' | 'active' }
 /** `field` is `'name'` or an attribute code; `from` is null for creates and for values the caller can't read. */
 export interface ImportChange { field: string; from: MemberValue; to: MemberValue }
 export type ImportPreviewRow =

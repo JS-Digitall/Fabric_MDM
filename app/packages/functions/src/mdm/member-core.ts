@@ -225,11 +225,11 @@ export async function writeUpdate(
   return row;
 }
 
-export interface CheckedCreate { code: string; name: string | null; values: Record<string, unknown>; rowScope: (string | null)[] }
+export interface CheckedCreate { code: string; name: string | null; values: Record<string, unknown>; rowScope: (string | null)[]; status: 'draft' | 'active' }
 
 /** Code/name/value validation and references; when `rights`, field rules and scope. Duplicate code (member exists) → Refusal duplicate. */
 export async function checkCreate(
-  tx: sql.Transaction, c: Ctx, input: { code: unknown; name?: unknown; values?: Record<string, unknown> }, rights: boolean,
+  tx: sql.Transaction, c: Ctx, input: { code: unknown; name?: unknown; values?: Record<string, unknown>; status?: 'draft' | 'active' }, rights: boolean,
 ): Promise<CheckedCreate> {
   const { meta, scope, policy } = c;
   const given = input.values ?? {};
@@ -257,7 +257,7 @@ export async function checkCreate(
     if (forbidden.length) throw new Refusal(forbidden);
   }
   if (await readRow(() => tx.request(), meta, code, [{}], true)) throw new Refusal([fe('code', 'duplicate', 'A member with this code already exists')]);
-  return { code, name: typeof input.name === 'string' ? input.name.trim() || null : null, values: v.values, rowScope };
+  return { code, name: typeof input.name === 'string' ? input.name.trim() || null : null, values: v.values, rowScope, status: input.status ?? 'draft' };
 }
 
 /** INSERT of a checked create plus its history snapshot. Returns the unmasked row. */
@@ -265,11 +265,11 @@ export async function insertMember(
   tx: sql.Transaction, meta: EntityMeta, checked: CheckedCreate, by: string, channel: Channel, changeRequestId: string | null,
 ): Promise<MemberRow> {
   const bag = new ParamBag();
-  const cols = ['[code]', '[name]', '[scope1]', '[scope2]', '[scope3]', '[modifiedBy]', ...meta.attributes.map((a) => ident(a.code))];
+  const cols = ['[code]', '[name]', '[scope1]', '[scope2]', '[scope3]', '[status]', '[modifiedBy]', ...meta.attributes.map((a) => ident(a.code))];
   const vals = [
     bag.add(CODE_FIELD, checked.code), bag.add(NAME_FIELD, checked.name),
     ...checked.rowScope.map((s, i) => bag.add(scopeField(i), s)),
-    bag.add(BY_FIELD, by),
+    bag.add(STATUS_FIELD, checked.status), bag.add(BY_FIELD, by),
     ...meta.attributes.map((a) => bag.add(toField(a), checked.values[a.code] ?? null)),
   ];
   try {
