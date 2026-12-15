@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.0 (2026-12-15)
+
+"Prove it": attribute changes and job visibility. Deployed to the dev workspace and verified there (18 of 18). The 100,000-member load test and the restore rehearsal are still not run, so production readiness stays with the go-live gate of [the roadmap](docs/superpowers/specs/2026-12-14-roadmap-design.md).
+
+- **Retire and restore attributes:** an administrator hides an attribute; its column, values and history are kept and every path (validation, import, export, publication, rollback) ignores it. Restore brings it back. Migration v15 adds `mdm.Attribute.retiredAt`.
+- **Change attributes:** `updateAttribute` changes required, size and default. Sizes only grow; a published release table widens with them. Making an attribute required is refused while live members have no value.
+- **Configuration promotion:** an attribute retired in the target, and every step that needs it (field access, duplicate rules, scope dimensions, reference rows), is reported as a conflict, so `--allow-conflicts` applies the rest cleanly.
+- **Designer:** a "Change attribute" section edits, retires and restores attributes.
+- **Jobs:** the home page shows global administrators when each job last started and warns when one is overdue. [deploy.md](docs/deploy.md) step 8 asks for an always-on host and a service account.
+- **Grid and member detail:** the side detail closes with a Close button or Escape and takes focus when opened; dates show the full year; the duplicate notice no longer pushes Save; plainer search, retire and count wording; grid rows no longer animate.
+
 ## 1.2.0 (2026-12-14)
 
 - **Outbox:** every member change, change request event (submitted, updated, withdrawn, decided, commented) and publish writes an outbox event in the same transaction. Keys only, no attribute values.

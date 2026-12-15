@@ -190,6 +190,8 @@ The full design is in [the master design](docs/superpowers/specs/2026-12-06-fabr
 - Published releases keep attributes that field rules hide from some roles; only sensitive attributes are left out. See [Data visibility](docs/operations.md#data-visibility).
 - Jobs (outbox, retention) and alerts run from a scheduled task on a machine with a Rayfin CLI sign-in: Fabric's own schedules cannot call the app's Functions. See [deploy.md](docs/deploy.md) step 8.
 - No admin screens for retention and configuration promotion; the ops CLI covers them.
+- Attribute sizes only grow, and an attribute is retired rather than deleted: its column and values stay.
+- The 100,000-member load test and the restore rehearsal have not been run yet; see [operations.md](docs/operations.md).
 - API access needs a delegated integration account; Fabric Apps does not accept service principals yet ([api.md](docs/api.md#2-access)).
 - Attachments are at most 2 MB each, 5 per request.
 - Notifications go through Eventstream and Fabric Activator, which you set up once ([deploy.md](docs/deploy.md) step 9). Delivery through Activator has not yet been tested on a tenant with mail and Teams.

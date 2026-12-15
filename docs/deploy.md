@@ -101,7 +101,7 @@ The suite signs in as the CLI's cached account through the Entra token exchange,
 
 It never resets the database. Models can't be deleted, so each run leaves its test model behind. Use a dev environment for it, not prod. The account needs to be an administrator in that environment.
 
-Last verified 2026-12-09 (phase 6): 15 of 15 green on dev. The local unit and integration suites (on SQL Server) cover the full role matrix. That needs several users with passwords, so it can't run on Fabric with a single Entra account.
+Last verified 2026-12-15 (release 1.3): 18 of 18 green on dev, including widening an attribute of a published entity (the release table stays in the Lakehouse; Fabric reseeds a mirrored table after `ALTER COLUMN`). The local unit and integration suites (on SQL Server) cover the full role matrix. That needs several users with passwords, so it can't run on Fabric with a single Entra account.
 
 ## Who the app runs as
 
