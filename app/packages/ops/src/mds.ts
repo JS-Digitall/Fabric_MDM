@@ -142,8 +142,9 @@ export function convertPackage(xml: string, o: { modelCode?: string; now?: Date 
       const type = text(m.MemberId?.MemberType) || text(em.MemberType);
       if (type === 'Consolidated') consolidated++;
       if (type === 'Collection') collections++;
-      if (type !== 'Leaf' || !byName) continue;
+      if (type !== 'Leaf') continue;
       const code = text(m.MemberId?.Code);
+      if (!byName) { errors.push({ entity: ename, member: code, message: `Member of an entity not in the package metadata: ${ename}` }); continue; }
       if (!MEMBER_CODE.test(code)) {
         errors.push({ entity: ename, member: code, message: 'Member code not allowed: up to 100 characters, without control characters or spaces at either end' });
         continue;
@@ -153,6 +154,12 @@ export function convertPackage(xml: string, o: { modelCode?: string; now?: Date 
         const a = byName.get(text(v.Identifier?.Name));
         if (!a) continue;
         let value = a.dataType === 'reference' ? text(v.Value?.Code) : text(v.Value);
+        // Nil or empty means no value; anything else without a Code cannot be resolved.
+        const given = typeof v.Value === 'string' ? v.Value !== '' : !!v.Value && Object.keys(v.Value).some((k) => !k.startsWith('@_'));
+        if (value === '' && a.dataType === 'reference' && given) {
+          errors.push({ entity: ename, member: code, message: `${a.name}: domain value has no member code` });
+          continue;
+        }
         if (value === '') continue;
         if (a.dataType === 'date') {
           const d = MIDNIGHT.exec(value);

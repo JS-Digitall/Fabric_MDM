@@ -108,6 +108,16 @@ describe('inline packages', () => {
     expect(c.errors).toEqual([expect.objectContaining({ entity: 'E', member: ' A' })]);
   });
 
+  test('members of an entity not in the metadata are an error, not dropped', () => {
+    const xml = pkg('M', [{ name: 'E', members: [{ code: 'A' }] }]).replace('<a:EntityId><a:Name>E</a:Name>', '<a:EntityId><a:Name>Ghost</a:Name>');
+    expect(convertPackage(xml).errors).toEqual([expect.objectContaining({ entity: 'Ghost', member: 'A' })]);
+  });
+
+  test('a domain value without a member code is an error, not dropped', () => {
+    const c = convertPackage(pkg('M', [{ name: 'T' }, { name: 'E', attrs: [{ name: 'Kind', domain: 'T' }], members: [{ code: 'A', values: { Kind: 'x' } }] }]));
+    expect(c.errors).toEqual([expect.objectContaining({ entity: 'E', member: 'A', message: expect.stringContaining('Kind') })]);
+  });
+
   test('two entities pointing at each other is a cycle', () => {
     const c = convertPackage(pkg('M', [{ name: 'A', attrs: [{ name: 'b', domain: 'B' }] }, { name: 'B', attrs: [{ name: 'a', domain: 'A' }] }]));
     expect(c.errors.map((e) => e.message).join(' ')).toMatch(/cycle/i);
