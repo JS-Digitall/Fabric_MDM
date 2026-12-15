@@ -52,3 +52,24 @@ export const requestFixture = (id: string, x: Partial<ChangeRequestSummary> = {}
   requestedBy: 'ann@example.com', requestedAt: '2026-01-02T03:04:05.000Z', updatedAt: '2026-01-02T03:04:05.000Z',
   decidedBy: null, decidedAt: null, channel: 'ui', batchId: null, stale: false, restoredFrom: null, ...x,
 });
+
+/** Test catalog for hierarchies: model pim with Product → Category (whose parent is a Category) and Brand in model crm. */
+export function hierarchyCatalogFixture(admin = true): CatalogDto {
+  const c = catalogFixture(admin);
+  c.models.push({
+    code: 'pim', name: 'PIM', description: null, canAdmin: admin, owners: [],
+    hierarchies: [{ code: 'ProductTree', name: 'Product tree', description: null, leaf: { modelCode: 'pim', entityCode: 'Product' },
+      steps: [{ attributeCode: 'category' }, { attributeCode: 'parent' }], updatedBy: 'admin@example.com', updatedAt: '2026-12-15T00:00:00.000Z' }],
+    entities: [
+      entity({ code: 'Product', canAdmin: admin, attributes: [
+        attr({ code: 'category', name: 'Category', dataType: 'reference', displayOrder: 1, reference: { modelCode: 'pim', entityCode: 'Category' } }),
+        attr({ code: 'region', name: 'Region', dataType: 'reference', displayOrder: 2, reference: { modelCode: 'crm', entityCode: 'Region' } }),
+        attr({ code: 'weight', name: 'Weight', dataType: 'decimal', displayOrder: 3 }),
+      ] }),
+      entity({ code: 'Category', canAdmin: admin, attributes: [
+        attr({ code: 'parent', name: 'Parent', dataType: 'reference', displayOrder: 1, reference: { modelCode: 'pim', entityCode: 'Category' } }),
+      ] }),
+    ],
+  });
+  return c;
+}

@@ -5,6 +5,7 @@ import { AttributeEditor } from './AttributeEditor';
 import { AttributeForm } from './AttributeForm';
 import { BusinessRules } from './BusinessRules';
 import { DuplicateRules } from './DuplicateRules';
+import { Hierarchies } from './Hierarchies';
 import { formatRoute } from './route';
 import { Button, controlClass, DataTable, EmptyState, Field, FormErrors, PageHeader } from '@/ui';
 import { useAction } from './form';
@@ -87,6 +88,7 @@ function ModelView({ catalog, model, onChanged }: { catalog: CatalogDto; model: 
       </header>
       {model.entities.length === 0 && <EmptyState title="This model has no entities yet." />}
       {model.entities.map((e) => <EntityCard key={e.code} catalog={catalog} model={model} entity={e} onChanged={onChanged} />)}
+      <Hierarchies catalog={catalog} model={model} onSaved={onChanged} />
       {model.canAdmin && <NewEntityForm modelCode={model.code} onCreated={onChanged} />}
     </div>
   );

@@ -4,6 +4,7 @@ export type Route =
   | { view: 'home' }
   | { view: 'model'; model: string }
   | { view: 'entity'; model: string; entity: string }
+  | { view: 'hierarchy'; model: string; hierarchy: string }
   | { view: 'member'; model: string; entity: string; code: string }
   | { view: 'newMember'; model: string; entity: string; request?: string }
   | { view: 'security'; model: string | null; entity: string | null }
@@ -17,6 +18,7 @@ export function formatRoute(r: Route): string {
     case 'home': return '#/';
     case 'model': return `#/m/${enc(r.model)}`;
     case 'entity': return `#/m/${enc(r.model)}/e/${enc(r.entity)}`;
+    case 'hierarchy': return `#/m/${enc(r.model)}/h/${enc(r.hierarchy)}`;
     case 'member': return `#/m/${enc(r.model)}/e/${enc(r.entity)}/c/${enc(r.code)}`;
     case 'newMember': return `#/m/${enc(r.model)}/e/${enc(r.entity)}/new${r.request === undefined ? '' : `/r/${enc(r.request)}`}`;
     case 'security': return `#/security${r.model === null ? '' : `/m/${enc(r.model)}${r.entity === null ? '' : `/e/${enc(r.entity)}`}`}`;
@@ -44,6 +46,7 @@ export function parseRoute(hash: string): Route {
   }
   if (d[0] !== 'm' || !d[1]) return { view: 'home' };
   if (d.length === 2) return { view: 'model', model: d[1] };
+  if (d.length === 4 && d[2] === 'h' && d[3]) return { view: 'hierarchy', model: d[1], hierarchy: d[3] };
   if (d[2] !== 'e' || !d[3]) return { view: 'home' };
   if (d.length === 4) return { view: 'entity', model: d[1], entity: d[3] };
   if (d.length === 5 && d[4] === 'new') return { view: 'newMember', model: d[1], entity: d[3] };

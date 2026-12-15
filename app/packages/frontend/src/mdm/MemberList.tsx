@@ -11,6 +11,7 @@ import type {
 import { mdm } from '@/lib/mdm';
 import { cn } from '@/lib/utils';
 import { ExportButton } from './import/ExportButton';
+import { memberSource } from './import/export';
 import { ImportWizard } from './import/ImportWizard';
 import { ReleasesButton } from './ReleasePanel';
 import { STATUS_LABEL } from './lifecycle';
@@ -348,7 +349,7 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
           <label className="inline-flex items-center gap-2 text-130">
             <input type="checkbox" disabled={dirty} checked={q.warnings} onChange={(e) => setQ((s) => ({ ...s, warnings: e.target.checked }))} />Has warnings
           </label>
-          {entity && <ExportButton key={`${modelCode}/${entityCode}`} entity={entity} query={currentQuery()} disabled={dirty} />}
+          {entity && <ExportButton key={`${modelCode}/${entityCode}`} source={memberSource(entity, currentQuery())} disabled={dirty} />}
           {entity && <ReleasesButton key={`rel:${modelCode}/${entityCode}`} modelCode={modelCode} entity={entity} disabled={dirty} />}
           {canEdit && <ImportWizard key={entityKey} modelCode={modelCode} entity={entity} disabled={dirty} onImported={() => setImports((n) => n + 1)} />}
           {dirty && (

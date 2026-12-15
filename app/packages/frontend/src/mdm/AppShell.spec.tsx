@@ -3,7 +3,7 @@ import { axe } from 'vitest-axe';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { mdm } from '@/lib/mdm';
 import { AppShell } from './AppShell';
-import { catalogFixture } from './fixtures';
+import { catalogFixture, hierarchyCatalogFixture } from './fixtures';
 
 vi.mock('@/lib/mdm', () => ({ mdm: vi.fn() }));
 const mdmMock = vi.mocked(mdm);
@@ -42,6 +42,16 @@ describe('AppShell', () => {
     // The member grid has its own spec; check the shell's parts here.
     expect(await axe(container.querySelector('header')!)).toHaveNoViolations();
     expect(await axe(screen.getByRole('navigation', { name: /models/i }))).toHaveNoViolations();
+  });
+
+  it('lists the current model\'s hierarchies and opens the tree view', async () => {
+    mdmMock.mockImplementation(answer(hierarchyCatalogFixture(), { nodes: [], nextCursor: null, hasNone: false }));
+    window.location.hash = '#/m/pim/h/ProductTree';
+    render(<AppShell />);
+    const nav = await screen.findByRole('navigation', { name: /models/i });
+    expect(nav.querySelector('a[aria-current="page"]')).toHaveTextContent('Product tree');
+    expect(await screen.findByRole('tree', { name: 'Product tree' })).toBeVisible();
+    expect(mdmMock).toHaveBeenCalledWith('getHierarchyChildren', { modelCode: 'pim', hierarchyCode: 'ProductTree', parent: null, pageSize: 100 });
   });
 
   it('hides "New model" from non-admins', async () => {

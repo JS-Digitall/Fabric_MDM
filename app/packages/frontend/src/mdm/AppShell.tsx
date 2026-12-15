@@ -5,6 +5,7 @@ import { useAppTheme } from '@/hooks/use-theme';
 import { mdm } from '@/lib/mdm';
 import { CatalogDesigner } from './CatalogDesigner';
 import { EntityWorkspace } from './EntityWorkspace';
+import { HierarchyView } from './HierarchyView';
 import { JobStatusPanel } from './JobStatusPanel';
 import { MyAccess } from './MyAccess';
 import { RequestDetail } from './requests/RequestDetail';
@@ -116,6 +117,7 @@ function Page({ catalog, route, onChanged, onDecided }: { catalog: CatalogDto; r
       return <EntityWorkspace key={`${route.model}/${route.entity}`} catalog={catalog} modelCode={route.model} entityCode={route.entity}
         code={route.view === 'member' ? route.code : undefined} isNew={route.view === 'newMember'}
         request={route.view === 'newMember' ? route.request : undefined} />;
+    case 'hierarchy': return <HierarchyView catalog={catalog} modelCode={route.model} hierarchyCode={route.hierarchy} />;
     case 'security': return <SecurityScreen catalog={catalog} model={route.model} entity={route.entity} onChanged={onChanged} />;
     case 'requests': return <RequestInbox key={route.tab} catalog={catalog} tab={route.tab} onDecided={onDecided} />;
     case 'request': return <RequestDetail key={route.id} catalog={catalog} id={route.id} onDecided={onDecided} />;
@@ -168,6 +170,15 @@ function Rail({ catalog, route, waiting }: { catalog: CatalogDto; route: Route; 
               </li>
             ))}
           </ul>
+          {model.hierarchies.length > 0 && (<>
+            <p className={`${railLabel} mt-3`}>{model.name} hierarchies</p>
+            <ul>
+              {model.hierarchies.map((h) => {
+                const href = formatRoute({ view: 'hierarchy', model: model.code, hierarchy: h.code });
+                return <li key={h.code}><a href={href} aria-current={href === current ? 'page' : undefined} className={railLink}>{h.name}</a></li>;
+              })}
+            </ul>
+          </>)}
         </>)}
       </nav>
       {canAdminAny(catalog) && (
