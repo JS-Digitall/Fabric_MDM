@@ -29,7 +29,7 @@ export const SYSTEM_FIELDS: FieldDef[] = [
 ];
 
 // releaseNumber/publishedAt are the publication table's own columns (phase 5b).
-export const RESERVED_ATTRIBUTE_CODES = new Set([...SYSTEM_FIELDS.map((f) => f.code.toLowerCase()), 'releasenumber', 'publishedat']);
+export const RESERVED_ATTRIBUTE_CODES = new Set([...SYSTEM_FIELDS.map((f) => f.code.toLowerCase()), 'releasenumber', 'publishedat', 'validationstatus', 'validationissues']);
 
 /** One assignment's row scope; groups are OR'ed, keys inside a group AND'ed. `{}` = unrestricted. */
 export type ScopeGroup = Partial<Record<'scope1' | 'scope2' | 'scope3', string>>;
@@ -250,7 +250,9 @@ const SYSTEM_COLUMNS_DDL = `
   [scope1] nvarchar(100) NULL, [scope2] nvarchar(100) NULL, [scope3] nvarchar(100) NULL,
   [version] int NOT NULL DEFAULT 1,
   [modifiedBy] nvarchar(254) NULL,
-  [modifiedAt] datetime2(3) NOT NULL DEFAULT SYSUTCDATETIME()`;
+  [modifiedAt] datetime2(3) NOT NULL DEFAULT SYSUTCDATETIME(),
+  [validationStatus] nvarchar(20) NOT NULL DEFAULT 'notValidated',
+  [validationIssues] nvarchar(4000) NULL`;
 
 /** Creates `[model].[entity]` with system columns inside the caller's transaction (constraints auto-named). */
 export async function createEntityTable(tx: sql.Transaction, model: string, entity: string): Promise<void> {

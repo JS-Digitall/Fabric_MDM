@@ -64,7 +64,7 @@ export interface AccessGrant {
 }
 export interface FieldRule { attributeCode: string; role: Role; access: FieldAccess; isDefault: boolean }
 export interface SecurityLogEntry {
-  id: number; at: string; byEmail: string; action: 'grant' | 'update' | 'revoke' | 'fieldAccess' | 'owners' | 'retention' | 'jobs' | 'notifications' | 'attribute';
+  id: number; at: string; byEmail: string; action: 'grant' | 'update' | 'revoke' | 'fieldAccess' | 'owners' | 'retention' | 'jobs' | 'notifications' | 'attribute' | 'businessRule' | 'validate';
   modelCode: string | null; entityCode: string | null; before: unknown; after: unknown;
 }
 export interface GrantInput { userEmail: string; role: Role; modelCode: string | null; entityCode: string | null; scopes: [string | null, string | null, string | null] }
@@ -295,6 +295,11 @@ export type MdmFunctionsSchema = {
   /** Administrators; creates when `id` is absent, else replaces the rule. At most 10 rules per entity. */
   saveDuplicateRule: { input: { input: EntityRef & { id?: string; name: string; fields: DuplicateRuleField[] } }; output: Result<DuplicateRuleDto> };
   deleteDuplicateRule: { input: { input: EntityRef & { id: string } }; output: Result<null> };
+  /** Administrators of the entity: its business rules, enabled and disabled. */
+  listBusinessRules: { input: { input: EntityRef }; output: Result<BusinessRuleDto[]> };
+  /** Administrators; creates when `id` is absent, else replaces the rule. */
+  saveBusinessRule: { input: { input: EntityRef & { id?: string; name: string; description?: string | null; enabled: boolean; priority: number; definition: RuleDefinition } }; output: Result<BusinessRuleDto> };
+  deleteBusinessRule: { input: { input: EntityRef & { id: string } }; output: Result<null> };
   /** Possible duplicates of a new or edited member among those the caller can read (best 20). `code`: the member itself, excluded. */
   findDuplicates: { input: { input: EntityRef & { code?: string; name?: string | null; values: Record<string, MemberValue> } }; output: DuplicateResult };
   /** Model or entity administrators; appends a snapshot of the active members to the entity's publication table. */
@@ -355,5 +360,5 @@ export interface ReleaseDto { number: number; publishedBy: string; publishedAt: 
 export const RESERVED_SCHEMAS: readonly string[] = ['mdm', 'dbo', 'sys', 'guest', 'information_schema', 'pub'];
 // System columns of every entity table, plus the publication table's own columns.
 export const RESERVED_ATTRIBUTE_CODES: readonly string[] = [
-  'id', 'code', 'name', 'status', 'scope1', 'scope2', 'scope3', 'version', 'modifiedby', 'modifiedat', 'releasenumber', 'publishedat',
+  'id', 'code', 'name', 'status', 'scope1', 'scope2', 'scope3', 'version', 'modifiedby', 'modifiedat', 'releasenumber', 'publishedat', 'validationstatus', 'validationissues',
 ];

@@ -373,4 +373,33 @@ export const MIGRATIONS: Migration[] = [
          CHECK (action IN ('grant','update','revoke','fieldAccess','owners','retention','jobs','notifications','attribute'))`,
     ],
   },
+  {
+    version: 16,
+    batches: [
+      // E9: business rules per entity, when they last changed / were last run over all members, and each member's stored verdict.
+      `CREATE TABLE mdm.BusinessRule (
+         id uniqueidentifier NOT NULL DEFAULT NEWSEQUENTIALID() PRIMARY KEY,
+         entityId uniqueidentifier NOT NULL REFERENCES mdm.Entity(id),
+         name nvarchar(200) NOT NULL,
+         description nvarchar(1000) NULL,
+         enabled bit NOT NULL,
+         priority int NOT NULL,
+         definition nvarchar(max) NOT NULL,
+         updatedBy nvarchar(254) NOT NULL,
+         updatedAt datetime2(3) NOT NULL DEFAULT SYSUTCDATETIME(),
+         CONSTRAINT UQ_BusinessRule_entity_name UNIQUE (entityId, name))`,
+      `CREATE INDEX IX_BusinessRule_entity ON mdm.BusinessRule (entityId)`,
+      `ALTER TABLE mdm.Entity ADD rulesChangedAt datetime2(3) NULL, rulesValidatedAt datetime2(3) NULL`,
+      `DECLARE @s nvarchar(max) = N'';
+SELECT @s += N'ALTER TABLE ' + QUOTENAME(m.code) + N'.' + QUOTENAME(e.code)
+  + N' ADD validationStatus nvarchar(20) NOT NULL DEFAULT ''notValidated'', validationIssues nvarchar(4000) NULL;'
+FROM mdm.Entity e JOIN mdm.Model m ON m.id = e.modelId
+WHERE OBJECT_ID(QUOTENAME(m.code) + N'.' + QUOTENAME(e.code)) IS NOT NULL
+  AND COL_LENGTH(QUOTENAME(m.code) + N'.' + QUOTENAME(e.code), N'validationStatus') IS NULL;
+EXEC sp_executesql @s;`,
+      `ALTER TABLE mdm.SecurityLog DROP CONSTRAINT CK_SecurityLog_action`,
+      `ALTER TABLE mdm.SecurityLog ADD CONSTRAINT CK_SecurityLog_action
+         CHECK (action IN ('grant','update','revoke','fieldAccess','owners','retention','jobs','notifications','attribute','businessRule','validate'))`,
+    ],
+  },
 ];

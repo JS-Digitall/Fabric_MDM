@@ -1,6 +1,6 @@
 // Loads model/entity/attribute metadata from the mdm schema.
 import sql from 'mssql';
-import type { AttributeDto, DataType, DuplicateRuleDto, EntityDto, ScopeAttrs } from '@rayfin-app/shared';
+import type { AttributeDto, BusinessRuleDto, DataType, DuplicateRuleDto, EntityDto, ScopeAttrs } from '@rayfin-app/shared';
 import type { AttributeRule } from './authz.js';
 import { SYSTEM_FIELDS, type FieldDef } from '../query.js';
 
@@ -11,6 +11,10 @@ export interface EntityMeta extends Omit<EntityDto, 'canAdmin' | 'canWrite' | 'c
   fields: FieldDef[];
   /** Retired attributes: left out of `attributes` and `fields`, so nothing reads or writes them. */
   retiredAttributes: AttributeDto[];
+  /** Business rules, enabled and disabled, by priority then name. */
+  rules: BusinessRuleDto[];
+  /** When a rule last changed (ISO); "validate all" compares it with its own start. */
+  rulesChangedAt: string | null;
 }
 
 interface AttrRow {
@@ -23,7 +27,7 @@ interface AttrRow {
 interface EntityRow {
   id: string; modelCode: string; code: string; name: string; description: string | null; isReference: boolean;
   editMode: 'direct' | 'approval'; scopeAttr1: string | null; scopeAttr2: string | null; scopeAttr3: string | null;
-  owners: string | null;
+  owners: string | null; rulesChangedAt: Date | null;
 }
 
 const ATTR_SELECT = `
@@ -35,15 +39,24 @@ const ATTR_SELECT = `
 
 const ENTITY_SELECT = `
   SELECT e.id, m.code AS modelCode, e.code, e.name, e.description, e.isReference, e.editMode,
-         e.scopeAttr1, e.scopeAttr2, e.scopeAttr3, e.owners
+         e.scopeAttr1, e.scopeAttr2, e.scopeAttr3, e.owners, e.rulesChangedAt
   FROM mdm.Entity e JOIN mdm.Model m ON m.id = e.modelId`;
 
+type BusinessRuleRow = Parameters<typeof rowToRule>[0] & { entityId: string };
 interface RuleRow { entityId: string; id: string; name: string; fields: string }
 const RULE_SELECT = 'SELECT entityId, id, name, fields FROM mdm.DuplicateRule';
 
 /** A mdm.DuplicateRule row; `fields` is the stored JSON DuplicateRuleField[]. */
 export const parseRule = (r: { id: string; name: string; fields: string }): DuplicateRuleDto =>
   ({ id: String(r.id), name: r.name, fields: JSON.parse(r.fields) as DuplicateRuleDto['fields'] });
+const BUSINESS_RULE_SELECT = 'SELECT entityId, id, name, description, enabled, priority, definition, updatedBy, updatedAt FROM mdm.BusinessRule';
+
+/** A mdm.BusinessRule row; `definition` is the stored JSON RuleDefinition. */
+export const rowToRule = (r: { id: string; name: string; description: string | null; enabled: boolean; priority: number; definition: string; updatedBy: string; updatedAt: Date }): BusinessRuleDto => ({
+  id: String(r.id), name: r.name, description: r.description, enabled: !!r.enabled, priority: r.priority,
+  definition: JSON.parse(r.definition) as BusinessRuleDto['definition'], updatedBy: r.updatedBy, updatedAt: r.updatedAt.toISOString(),
+});
+const byPriority = (a: BusinessRuleDto, b: BusinessRuleDto) => a.priority - b.priority || a.name.localeCompare(b.name);
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
 
 /** mdm.Model/Entity.owners: normalized emails joined with ';'. */
@@ -64,7 +77,7 @@ export function toField(a: AttributeDto): FieldDef {
 
 const byOrder = (a: AttributeDto, b: AttributeDto) => a.displayOrder - b.displayOrder || a.code.localeCompare(b.code);
 
-function toMeta(e: EntityRow, rows: AttrRow[], rules: DuplicateRuleDto[]): EntityMeta {
+function toMeta(e: EntityRow, rows: AttrRow[], rules: DuplicateRuleDto[], businessRules: BusinessRuleDto[]): EntityMeta {
   const attrs = rows.filter((r) => !r.retiredAt).map(toAttributeDto);
   const sorted = [...attrs].sort(byOrder);
   return {
@@ -72,6 +85,7 @@ function toMeta(e: EntityRow, rows: AttrRow[], rules: DuplicateRuleDto[]): Entit
     editMode: e.editMode, scopeAttrs: [e.scopeAttr1, e.scopeAttr2, e.scopeAttr3] as ScopeAttrs,
     attributes: sorted, owners: parseOwners(e.owners), fields: [...SYSTEM_FIELDS, ...sorted.map(toField)], duplicateRules: rules,
     retiredAttributes: rows.filter((r) => r.retiredAt).map(toAttributeDto).sort(byOrder),
+    rules: [...businessRules].sort(byPriority), rulesChangedAt: e.rulesChangedAt ? e.rulesChangedAt.toISOString() : null,
   };
 }
 
@@ -84,7 +98,8 @@ export async function loadEntity(db: sql.ConnectionPool | sql.Transaction, model
   if (!row) return null;
   const a = await rq().input('id', sql.UniqueIdentifier, row.id).query<AttrRow>(`${ATTR_SELECT} WHERE a.entityId = @id`);
   const r = await rq().input('id', sql.UniqueIdentifier, row.id).query<RuleRow>(`${RULE_SELECT} WHERE entityId = @id`);
-  return toMeta(row, a.recordset, r.recordset.map(parseRule).sort(byName));
+  const b = await rq().input('id', sql.UniqueIdentifier, row.id).query<BusinessRuleRow>(`${BUSINESS_RULE_SELECT} WHERE entityId = @id`);
+  return toMeta(row, a.recordset, r.recordset.map(parseRule).sort(byName), b.recordset.map(rowToRule));
 }
 
 /** Explicit field-access overrides for one entity, from mdm.AttributePermission. */
@@ -109,9 +124,11 @@ export async function loadAll(db: sql.ConnectionPool): Promise<CatalogModel[]> {
   for (const a of attrs) byEntity.set(a.entityId, [...(byEntity.get(a.entityId) ?? []), a]);
   const rules = new Map<string, DuplicateRuleDto[]>();
   for (const r of (await db.request().query<RuleRow>(RULE_SELECT)).recordset) rules.set(String(r.entityId), [...(rules.get(String(r.entityId)) ?? []), parseRule(r)]);
+  const business = new Map<string, BusinessRuleDto[]>();
+  for (const r of (await db.request().query<BusinessRuleRow>(BUSINESS_RULE_SELECT)).recordset) business.set(String(r.entityId), [...(business.get(String(r.entityId)) ?? []), rowToRule(r)]);
   return models.map((m) => ({
     ...m,
     owners: parseOwners(m.owners),
-    entities: entities.filter((e) => e.modelCode === m.code).map((e) => toMeta(e, byEntity.get(e.id) ?? [], (rules.get(String(e.id)) ?? []).sort(byName))),
+    entities: entities.filter((e) => e.modelCode === m.code).map((e) => toMeta(e, byEntity.get(e.id) ?? [], (rules.get(String(e.id)) ?? []).sort(byName), business.get(String(e.id)) ?? [])),
   }));
 }

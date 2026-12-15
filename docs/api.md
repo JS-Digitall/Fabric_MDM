@@ -274,6 +274,16 @@ For a system-to-system sync, prefer `updateMembers` or `submitChangeRequests`. T
 | `saveDuplicateRule` | Administrator (*app administration*) | Create or replace a duplicate rule (at most 10 per entity) |
 | `deleteDuplicateRule` | Administrator (*app administration*) | Delete a duplicate rule |
 
+### Business rules
+
+| Function | Who | What |
+|---|---|---|
+| `listBusinessRules` | Administrator (*app administration*) | The entity's rules, enabled and disabled, by priority then name |
+| `saveBusinessRule` | Administrator (*app administration*) | Create (no `id`) or replace a rule: `name`, `description?`, `enabled`, `priority`, `definition` (`when`, `then`, `else`, `severity`, `message?`). An invalid definition returns field errors |
+| `deleteBusinessRule` | Administrator (*app administration*) | Delete a rule |
+
+Every save and delete marks the entity's rules as changed and writes a security-log entry (`businessRule`). An attribute used by an enabled rule cannot be retired until the rule is disabled or changed. Each member carries `validationStatus` (`valid`, `warnings`, `notValidated`) and `validationIssues`.
+
 ### Publication
 
 | Function | Who | What |

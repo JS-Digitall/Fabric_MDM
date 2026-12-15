@@ -117,6 +117,18 @@ export type AppFunctionsSchema = {
     input: { input: EntityRef & { id: string } };
     output: { ok: false; errors: FieldError[] } | { ok: true; value: null };
   };
+  listBusinessRules: {
+    input: { input: EntityRef };
+    output: { ok: false; errors: FieldError[] } | { ok: true; value: BusinessRuleDto[] };
+  };
+  saveBusinessRule: {
+    input: { input: EntityRef & { id?: undefined | string; name: string; description?: undefined | null | string; enabled: boolean; priority: number; definition: RuleDefinition } };
+    output: { ok: false; errors: FieldError[] } | { ok: true; value: BusinessRuleDto };
+  };
+  deleteBusinessRule: {
+    input: { input: EntityRef & { id: string } };
+    output: { ok: false; errors: FieldError[] } | { ok: true; value: null };
+  };
   previewImport: {
     input: { input: EntityRef & { rows: ImportRow[] } };
     output: { ok: false; errors: FieldError[] } | { ok: true; value: ({ code: string; action: 'create' | 'update' | 'unchanged'; baseVersion: null | number; changes: ImportChange[]; duplicates?: undefined | string[]; duplicatesUnchecked?: undefined | true } | { code: string; action: 'error'; errors: FieldError[] })[] };

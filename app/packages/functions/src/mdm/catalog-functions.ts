@@ -10,6 +10,7 @@ import { adminReach, bestAccess, canCreateModels, canManage, callerIdentity, fie
 import { openRequestCount } from './member-core.js';
 import { loadAll, loadEntity, loadRules, parseOwners, toField, type EntityMeta } from './catalog.js';
 import { writeLog } from './security-log.js';
+import { rulesUsing } from './rules.js';
 import { coerce, type Coerced } from './validate.js';
 import { publicationTableName } from './publication.js';
 import { refuse } from './refuse.js';
@@ -280,6 +281,8 @@ async function setRetired(
     if (meta.duplicateRules.some((r) => r.fields.some((f) => f.field.toLowerCase() === a.code.toLowerCase()))) {
       return fail([fe('retired', 'invalid', 'Remove it from the duplicate rules first')]);
     }
+    const used = rulesUsing(meta.rules, a.code);
+    if (used.length) return fail([fe('retired', 'invalid', 'Used by business rules: {rules}. Disable or change them first', { rules: used.join(', ') })]);
     // An open request may propose a value for it, which approval would then refuse as unknown.
     const open = await openRequestCount(db, meta.modelCode, meta.code);
     if (open > 0) return fail([fe('retired', 'invalid', '{open} change requests are still open', { open })]);
