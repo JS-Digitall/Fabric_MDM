@@ -52,6 +52,11 @@ describe('member functions', () => {
       values: expect.objectContaining({ region: 'EMEA', segment: 'SMB' }) })]);
   });
 
+  test('createMember ignores a raw status and creates a draft', async () => {
+    const r = await steward.functions.createMember.invoke({ input: { ...key('E1s'), values: { region: 'EMEA' }, status: 'active' } as never });
+    expect(r.ok && r.value.status).toBe('draft');
+  });
+
   test('steward cannot create or move a member outside EMEA', async () => {
     expect(errorsOf(await create(steward, 'X1', { region: 'APAC' }))).toEqual(['region:invalid']);
     await create(steward, 'E2', { region: 'EMEA' });

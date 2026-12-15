@@ -98,7 +98,7 @@ udf.func('createMember', async (input: In<'createMember'>, ctx: SqlContext): Pro
   const c = await writeContext(ctx, input.modelCode, input.entityCode);
   if ('ok' in c) return c;
   return inTx(c.db, async (tx) => {
-    const checked = await checkCreate(tx, c, input, true);
+    const checked = await checkCreate(tx, c, { code: input.code, name: input.name, values: input.values }, true);
     return ok(maskMember(c.meta, c.policy, await insertMember(tx, c.meta, checked, c.caller.email, channelOf(input.channel), null)));
   });
 }, []);
