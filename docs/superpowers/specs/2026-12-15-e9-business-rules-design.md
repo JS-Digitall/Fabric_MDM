@@ -88,7 +88,8 @@ Order, per save:
 3. Validation actions are collected; a rule's failures are errors or warnings by its `severity`.
 4. Derived and default values are coerced to the target attribute's type; a value that does not fit is an error naming the rule.
 
-- Errors refuse the save with field errors (code `rule`, `template` + `params` as the 1.2 message codes; params name fields and the rule, never values).
+- Errors refuse the save with field errors (code `rule`, `template` + `params` as the 1.2 message codes; params name fields and the rule, never values). A failure on a field the caller may not read is masked like a stored issue: field `null`, message "A rule refused this change on a field you can't see", no rule name (rule names are admin text and may describe the hidden value).
+- `default` fills a field that is empty in the next row, on create and on update alike, as MDS does: a user who clears a field that has a default gets the default back. To allow an empty value, give the default rule a condition.
 - Warnings are stored on the member (below) and returned with the saved member so the UI can show them at once.
 - A derived or default value is written even when the user may not write that field: the rule, set up by an administrator, writes it. Field access is still checked for the fields the user sent.
 
@@ -134,7 +135,13 @@ Order, per save:
 - Integration: every save path runs rules (create, update, grid batch, import preview and commit, API, change request submit and approve, rollback); error refuses, warning saves and stores; status-only change ignores rules; validate all across more than one batch; retire refused while a rule uses the attribute; config export/import round-trips rules; publication carries the status.
 - Frontend: Designer rule form round-trip, grid filter, detail issues list.
 
-## 6. Left to the builder
+## 6. Calls made after the builder check (open to correction)
+
+- Save-time rule errors are masked for fields the caller may not read, with no rule name. A condition on a hidden field can still be probed one bit at a time by trying values; that is accepted, as it needs write access to the entity.
+- Defaults re-fill a cleared field (MDS behaviour). The import's "no change" detection compares the stored row with the row **after** rules ran, so a default or derived value never makes an unchanged row look changed.
+- `validationIssues` over 4000 characters keeps the first issues that fit and adds `{ "truncated": n }`; the status stays correct.
+
+## 7. Left to the builder
 
 - Exact generated message templates per action.
 - The Designer form's layout within the existing Title Block system.
