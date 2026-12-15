@@ -181,6 +181,21 @@ Some changes do not touch `modifiedAt`, so the watermark does not see them. Run 
 - `getMember` returns one member by `code`, or `null`.
 - `getMemberHistory` returns every version, newest first. Each version records who changed it, when, and through which `channel`: `ui`, `grid`, `import`, `api` or `rollback`.
 
+**Reading a hierarchy.** A derived hierarchy (listed per model under `hierarchies` in `getCatalog`) is a tree over reference attributes: its top nodes are the members of the top level's entity (for a recursive top level, those with an empty recursive attribute), and each node's children are the members below that point to it.
+
+```ts
+getHierarchyChildren({ modelCode, hierarchyCode, parent: { level, code } | 'none' | null, pageSize, after? })
+// → { nodes: HierarchyNode[], nextCursor: string | null, hasNone: boolean }
+readHierarchy({ modelCode, hierarchyCode, pageSize, after? })
+// → { rows: HierarchyRow[], nextCursor: string | null }
+```
+
+- `parent: null` returns the top nodes. `hasNone` is `true` when the `(none)` node has members; it is not a node itself, so ask for its members with `parent: 'none'`.
+- `(none)` holds every member whose parent you cannot see: the reference is empty, points to a retired member or a member outside your row scope, or you may not read it. A member of a recursive top level that sits on a loop or more than 100 levels below a root also goes there. The hidden parent's code is never returned.
+- A `HierarchyNode` is `{ level, modelCode, entityCode, code, name, hasChildren }`; level 0 is the leaf entity. A `HierarchyRow` is the same without `hasChildren` and with `parentLevel` and `parentCode` (both `null` for top nodes and members of `(none)`). `readHierarchy` returns every node once.
+- Retired members are left out; every other status appears. Results are ordered by level, top first, then code; `pageSize` is clamped to 1–500 and paging is keyset based (pass `nextCursor` as `after`).
+- An unknown hierarchy and one with a level whose entity you cannot read both fail with "Hierarchy not found".
+
 ## 6. Writing back
 
 **Optimistic concurrency.** Every update carries `expectedVersion`, the `version` you read. If someone changed the member in the meantime, the write fails with `conflict` ("Someone else changed this member"). Read the member again, re-apply your change, and retry once. If it fails again, report it. Do not overwrite blindly.
@@ -299,6 +314,8 @@ A `default` rule runs after the mandatory checks, so it cannot satisfy a mandato
 |---|---|---|
 | `saveHierarchy` | Administrator of the model (*app administration*) | Create or replace (by `code`) a derived hierarchy: `code` (entity code rules, unique in the model and never an entity's code), `name`, `description?`, `leaf` (an entity of the model) and 1 to 9 `steps` of reference attributes, bottom up; at most one recursive step, as the last. You must read every level's entity. A bad chain returns field errors. Logged as `hierarchy` |
 | `deleteHierarchy` | Administrator of the model (*app administration*) | Delete a hierarchy. Logged as `hierarchy` |
+| `getHierarchyChildren` | Readers of every level's entity | One page of a node's children, or the top nodes, and whether `(none)` has members (see "Reading a hierarchy" in section 5) |
+| `readHierarchy` | Readers of every level's entity | Every node once with its parent, paged |
 
 `getCatalog` lists a model's hierarchies under `hierarchies`, only those whose every level's entity you can read. An attribute a hierarchy uses cannot be retired until the hierarchy is changed or deleted, and a new entity cannot take a hierarchy's code.
 

@@ -1,13 +1,14 @@
-// Derived hierarchy Functions (E10): model administrators keep a model's hierarchies.
+// Derived hierarchy Functions (E10): model administrators keep a model's hierarchies; readers of every level browse them.
 import sql from 'mssql';
 import { UserDataFunctions } from '@microsoft/fabric-user-data-functions';
-import type { FieldError, HierarchyDto, MdmFunctionsSchema, Result } from '@rayfin-app/shared';
-import { getPool, loadCaller, type SqlContext } from '../db.js';
-import { adminReach, callerIdentity, canManage, requireScope } from './authz.js';
-import { loadAll, rowToHierarchy, type CatalogModel } from './catalog.js';
+import type { FieldError, HierarchyDto, HierarchyNode, HierarchyRow, MdmFunctionsSchema, Result } from '@rayfin-app/shared';
+import { getPool, loadCaller, type CallerRoles, type SqlContext } from '../db.js';
+import { bindParams, ident, ParamBag, scopePredicate } from '../query.js';
+import { adminReach, callerIdentity, canManage, fieldPolicy, readableIn, requireScope } from './authz.js';
+import { loadAll, loadEntity, loadRules, rowToHierarchy, type CatalogModel } from './catalog.js';
 import { codeError, nameError } from './catalog-functions.js';
-import { lookupIn, resolveLevels } from './hierarchy.js';
-import { fail, fe, inTx, ok } from './member-core.js';
+import { buildTree, lookupIn, pageOf, readableLevels, resolveLevels, type Level, type LevelRow, type Tree } from './hierarchy.js';
+import { fail, fe, inTx, ok, scopeOf, table } from './member-core.js';
 import { refuse } from './refuse.js';
 import { writeLog } from './security-log.js';
 
@@ -90,4 +91,61 @@ udf.func('deleteHierarchy', async (input: In<'deleteHierarchy'>, ctx: SqlContext
     await writeLog(tx, { byEmail: caller.email, action: 'hierarchy', modelCode: model.code, entityCode: null, before, after: null });
     return ok(null);
   });
+});
+
+const NOT_FOUND = 'Hierarchy not found';
+
+/**
+ * Each level's non-retired members as tree rows. With a caller: only rows in their read scope, and a reference they may not
+ * read on that row (judged by the row's own scope, as queryMembers masks) counts as empty. `null` = publication: everything.
+ */
+// shortcut: the whole tree is built in memory per read; move children to SQL-side paging if the go-live load test says hierarchy reads are too slow
+export async function loadTree(db: sql.ConnectionPool | sql.Transaction, levels: Level[], caller: CallerRoles | null): Promise<Tree> {
+  const rows: LevelRow[][] = [];
+  for (const l of levels) { // sequential: a transaction runs one request at a time
+    const meta = await loadEntity(db, l.modelCode, l.entityCode);
+    if (!meta) throw refuse(NOT_FOUND);
+    const bag = new ParamBag();
+    const where = ["[status] <> 'retired'"];
+    let readable: ((r: Record<string, unknown>) => Set<string>) | null = null;
+    if (caller) {
+      const sp = scopePredicate(requireScope(caller, meta.modelCode, meta.code, 'read', meta.scopeAttrs), bag);
+      if (sp) where.push(sp);
+      const policy = fieldPolicy(caller, meta, await loadRules(db, meta.modelCode, meta.code));
+      readable = (r) => readableIn(policy, scopeOf(meta, r));
+    }
+    const cols = [...new Set([l.up, l.self, ...meta.scopeAttrs].filter((c): c is string => c !== null))];
+    const res = await bindParams(db.request(), bag.params)
+      .query<Record<string, unknown>>(`SELECT [code], [name]${cols.map((c) => `, ${ident(c)}`).join('')} FROM ${table(meta)} WHERE ${where.join(' AND ')}`);
+    rows.push(res.recordset.map((r) => {
+      const shown = readable?.(r);
+      const ref = (a: string | null) => (a !== null && (!shown || shown.has(a)) ? (r[a] as string | null) ?? null : null);
+      return { code: String(r.code), name: (r.name as string | null) ?? null, up: ref(l.up), self: ref(l.self) };
+    }));
+  }
+  return buildTree(levels, rows);
+}
+
+/** The caller's view of a hierarchy; unknown and unreadable are the same refusal. */
+async function treeFor(ctx: SqlContext, modelCode: unknown, hierarchyCode: unknown): Promise<Tree> {
+  const db = await getPool(ctx);
+  const caller = await loadCaller(db, callerIdentity(ctx));
+  const models = await loadAll(db);
+  const h = models.find((m) => same(m.code, String(modelCode)))?.hierarchies.find((x) => same(x.code, String(hierarchyCode)));
+  const levels = h ? readableLevels(caller, h, models) : null;
+  if (!levels) throw refuse(NOT_FOUND);
+  return loadTree(db, levels, caller);
+}
+
+udf.func('getHierarchyChildren', async (input: In<'getHierarchyChildren'>, ctx: SqlContext): Promise<{ nodes: HierarchyNode[]; nextCursor: string | null; hasNone: boolean }> => {
+  const tree = await treeFor(ctx, input.modelCode, input.hierarchyCode);
+  const p = input.parent ?? null;
+  if (p !== null && p !== 'none' && (typeof p !== 'object' || typeof p.level !== 'number' || typeof p.code !== 'string')) throw refuse('Invalid parent');
+  const page = pageOf(tree.children(p), input.pageSize, input.after);
+  return { nodes: page.items, nextCursor: page.nextCursor, hasNone: tree.hasNone() };
+});
+
+udf.func('readHierarchy', async (input: In<'readHierarchy'>, ctx: SqlContext): Promise<{ rows: HierarchyRow[]; nextCursor: string | null }> => {
+  const page = pageOf((await treeFor(ctx, input.modelCode, input.hierarchyCode)).rows(), input.pageSize, input.after);
+  return { rows: page.items, nextCursor: page.nextCursor };
 });

@@ -334,6 +334,13 @@ export type MdmFunctionsSchema = {
   saveHierarchy: { input: { input: HierarchyDefinition & { modelCode: string; code: string; name: string; description?: string | null } }; output: Result<HierarchyDto> };
   /** Administrators of the model. Logged as `hierarchy`. */
   deleteHierarchy: { input: { input: { modelCode: string; code: string } }; output: Result<null> };
+  /** Readers of every level: one page of a node's children (`parent: null` = top nodes, `'none'` = the (none) node), level descending then code. `hasNone`: the (none) node has members (show it after the top nodes). */
+  getHierarchyChildren: {
+    input: { input: { modelCode: string; hierarchyCode: string; parent: HierarchyParent; pageSize: number; after?: string } };
+    output: { nodes: HierarchyNode[]; nextCursor: string | null; hasNone: boolean };
+  };
+  /** Readers of every level: every node once with its parent, level descending then code. */
+  readHierarchy: { input: { input: { modelCode: string; hierarchyCode: string; pageSize: number; after?: string } }; output: { rows: HierarchyRow[]; nextCursor: string | null } };
   /** Administrators of the entity: re-runs the rules over every member (code order, 500 per batch) and stores status and issues only. Call again with `after: nextCursor` and `startedAt` until `nextCursor` is null. */
   validateMembers: { input: { input: EntityRef & { after?: string; startedAt?: string } }; output: Result<{ checked: number; warnings: number; errors: number; nextCursor: string | null; startedAt: string }> };
   /** Possible duplicates of a new or edited member among those the caller can read (best 20). `code`: the member itself, excluded. */
