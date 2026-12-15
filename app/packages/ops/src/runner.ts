@@ -127,8 +127,14 @@ export async function migrateMds(fns: Fns, conv: MdsConversion, o: { apply: bool
   }
   let members = 0;
   for (const e of conv.order) {
-    const rows: ImportRow[] = (conv.members[e] ?? []).map((r) => ({ code: r.code, ...(r.name !== null ? { name: r.name } : {}), values: r.values, status: 'active' }));
+    // A self-reference may point at a member later in the package: load without it, then set it.
+    const self = new Set(conv.config.models[0].entities.find((x) => x.code === e)!.attributes
+      .filter((a) => a.reference?.modelCode === model && a.reference.entityCode === e).map((a) => a.code));
+    const split = (values: ConfigMember['values'], keep: boolean) => Object.fromEntries(Object.entries(values).filter(([k]) => self.has(k) === keep));
+    const ms = conv.members[e] ?? [];
+    const rows: ImportRow[] = ms.map((r) => ({ code: r.code, ...(r.name !== null ? { name: r.name } : {}), values: split(r.values, false), status: 'active' }));
     members += await importRows(fns, model, e, rows, log);
+    if (self.size) await importRows(fns, model, e, ms.map((r) => ({ code: r.code, values: split(r.values, true) })).filter((r) => Object.keys(r.values).length), log);
   }
   log(`Migrated ${members} member(s).`);
   return { members };

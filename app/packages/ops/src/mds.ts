@@ -2,21 +2,22 @@
 // Pure: no I/O. The runner applies the result with the ordinary config import and member import.
 import { XMLParser } from 'fast-xml-parser';
 import { RESERVED_ATTRIBUTE_CODES, RESERVED_SCHEMAS, type MemberValue } from '@rayfin-app/shared';
-import { FORMAT, VERSION, type ConfigAttribute, type ConfigEntity, type ConfigMember, type ConfigPackage } from './config.js';
+import { FORMAT, VERSION, type ConfigAttribute, type ConfigEntity, type ConfigHierarchy, type ConfigMember, type ConfigPackage } from './config.js';
 
 export interface MdsIssue { entity?: string; member?: string; message: string }
 export interface MdsReportItem { kind: 'notMigrated' | 'renamed'; object: string; detail: string; count?: number; epic?: string }
 export interface MdsConversion {
   config: ConfigPackage;                       // exactly one model
   members: Record<string, ConfigMember[]>;     // by entity code; values without empties
-  order: string[];                             // entity codes, referenced first
+  order: string[];                             // entity codes, referenced first (self-references aside)
+  hierarchies: ConfigHierarchy[];              // also in config.models[0].hierarchies
   report: MdsReportItem[];
   errors: MdsIssue[];                          // non-empty blocks --apply
   versionName: string | null;
 }
 
 const REPEATING = new Set(['Model', 'Entity', 'EntityMemberType', 'MetadataAttribute', 'AttributeGroup', 'EntityMembers', 'Member', 'Attribute',
-  'BusinessRule', 'DerivedHierarchy', 'ExplicitHierarchy', 'ExportView', 'Version']);
+  'BusinessRule', 'DerivedHierarchy', 'DerivedHierarchyLevel', 'ExplicitHierarchy', 'ExportView', 'Version']);
 // trimValues off: member codes must reach the code check exactly as MDS stored them.
 const parser = new XMLParser({ removeNSPrefix: true, ignoreAttributes: false, parseTagValue: false, trimValues: false, isArray: (n) => REPEATING.has(n) });
 
@@ -117,12 +118,12 @@ export function convertPackage(xml: string, o: { modelCode?: string; now?: Date 
       attributes: [...byName.values()], fieldAccess: [], duplicateRules: [],
     });
   }
-  for (const e of config) e.isReference = [...refs.values()].some((r) => r.has(e.code));
+  for (const e of config) e.isReference = [...refs].some(([from, r]) => from !== e.code && r.has(e.code));
 
-  // Referenced entities first; whatever is left over sits on a cycle.
+  // Referenced entities first; whatever is left over sits on a cycle. A self-reference is loaded in a second pass by the runner.
   const order: string[] = [];
   while (order.length < config.length) {
-    const next = config.filter((e) => !order.includes(e.code) && [...refs.get(e.code)!].every((r) => r !== e.code && order.includes(r)));
+    const next = config.filter((e) => !order.includes(e.code) && [...refs.get(e.code)!].every((r) => r === e.code || order.includes(r)));
     if (!next.length) {
       const left = config.filter((e) => !order.includes(e.code)).map((e) => e.code);
       errors.push({ message: `Domain attributes form a cycle between entities: ${left.join(', ')}` });
@@ -172,8 +173,45 @@ export function convertPackage(xml: string, o: { modelCode?: string; now?: Date 
     }
   }
 
+  // Derived hierarchies: levels bottom up (highest LevelNumber first); the first visible level is the leaf.
+  const hierarchies: ConfigHierarchy[] = [];
+  const hierarchyTaken = new Set(config.map((e) => e.code.toLowerCase()));
+  for (const h of list(model.DerivedHierarchies?.DerivedHierarchy)) {
+    const name = text(h.Identifier?.Name);
+    const object = `derived hierarchy ${name}`;
+    const levels = list(h.Levels?.DerivedHierarchyLevel).sort((a, b) => (int(b.LevelNumber) ?? 0) - (int(a.LevelNumber) ?? 0));
+    let leaf: string | null = null, at = ''; // MDS entity names: the leaf, and the entity the chain has reached
+    const steps: { attributeCode: string }[] = [];
+    let why: string | null = null, hidden = false, recursive = false;
+    for (const l of levels) {
+      const lname = text(l.DisplayName) || text(l.Identifier?.Name);
+      if (text(l.IsVisible) === 'false') { hidden = true; report.push({ kind: 'notMigrated', object: `${object}, level ${lname}`, detail: 'hidden level' }); continue; }
+      const type = text(l.ForeignType);
+      if (leaf === null) {
+        leaf = at = text(l.EntityId?.Name);
+        if (!entityCode.has(at)) { why = `level ${lname} is on an entity not in the package`; break; }
+        continue;
+      }
+      if (recursive) { why = 'a recursive level must be the top level'; break; }
+      if (type !== 'DBA') { why = `level ${lname} is a ${type} level`; break; }
+      if (text(l.ForeignEntityId?.Name) !== at) { why = `level ${lname} does not chain to the level below${hidden ? ' once hidden levels are left out' : ''}`; break; }
+      const a = attrCode.get(at)?.get(text(l.ForeignId?.Name));
+      if (!a?.reference) { why = `level ${lname}: attribute ${at}.${text(l.ForeignId?.Name)} is not a migrated domain attribute`; break; }
+      recursive = a.reference.entityCode === entityCode.get(at);
+      steps.push({ attributeCode: a.code });
+      at = text(l.EntityId?.Name);
+    }
+    if (!why && (steps.length < 1 || steps.length > 9)) why = `${steps.length} levels above the leaf; 1 to 9 migrate`;
+    if (why) { report.push({ kind: 'notMigrated', object, detail: why }); continue; }
+    if (text(h.AnchorNullRecursions) === 'false') {
+      report.push({ kind: 'notMigrated', object, detail: 'AnchorNullRecursions false: Fabric MDM always shows members without a parent at the top' });
+    }
+    const code = deriveCode(name, hierarchyTaken);
+    renamed(object, name, code);
+    hierarchies.push({ code, name, description: null, leaf: { modelCode, entityCode: entityCode.get(leaf!)! }, steps });
+  }
+
   notMigrated('business rules', list(pkg.businessRuleSet?.BusinessRules?.BusinessRule).length, 'E13b');
-  notMigrated('derived hierarchies', list(model.DerivedHierarchies?.DerivedHierarchy).length, 'E10');
   // Listed on the model and again on their entity: count each once.
   notMigrated('explicit hierarchies', new Set([model, ...list(model.Entities?.Entity)]
     .flatMap((x) => list(x.ExplicitHierarchies?.ExplicitHierarchy).map((h) => text(h.Identifier?.Id) || text(h.Identifier?.Name)))).size, 'E10b');
@@ -183,8 +221,8 @@ export function convertPackage(xml: string, o: { modelCode?: string; now?: Date 
   notMigrated('subscription views', list(pkg.exportViews?.ExportView).length);
 
   return {
-    config: { format: FORMAT, version: VERSION, exportedAt: (o.now ?? new Date()).toISOString(), models: [{ code: modelCode, name: modelName, description: null, entities: config }] },
-    members, order, report, errors,
+    config: { format: FORMAT, version: VERSION, exportedAt: (o.now ?? new Date()).toISOString(), models: [{ code: modelCode, name: modelName, description: null, entities: config, ...(hierarchies.length ? { hierarchies } : {}) }] },
+    members, order, hierarchies, report, errors,
     versionName: text(list(model.Versions?.Version)[0]?.Identifier?.Name) || null,
   };
 }

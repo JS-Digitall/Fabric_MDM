@@ -4,6 +4,7 @@ import { convertPackage, type MdsConversion } from '../../ops/src/mds.js';
 import { migrateMds } from '../../ops/src/runner.js';
 import { signInAs, type TestClient } from './client.js';
 import { grant, uniqueCode } from './db.js';
+import { dh, pkg } from './mds-pkg.js';
 
 const ADMIN = 'mds-admin@example.com';
 const quiet = () => {};
@@ -74,6 +75,20 @@ describe('mds migrate', () => {
     const row = conv.members.Product.find((r) => r.code === '1')!;
     row.values.Category = 'nope';
     await expect(run(conv)).rejects.toThrow(`'1'`);
+  });
+
+  test('a member referencing a later member of its own entity migrates; the recursive hierarchy reads', async () => {
+    const m = uniqueCode('emp');
+    const conv = convertPackage(pkg('Org', [{ name: 'Employee', attrs: [{ name: 'Manager', domain: 'Employee' }],
+      members: [{ code: 'E1', values: { Manager: { code: 'E9' } } }, { code: 'E9' }] }],
+    dh('Org', [{ entity: 'Employee', foreign: 'Employee', attr: 'Manager', recursive: true }, { entity: 'Employee' }])), { modelCode: m });
+    expect(conv.errors).toEqual([]);
+    expect((await run(conv)).members).toBe(2);
+    const rows = await all(m, 'Employee');
+    expect(rows.map((r) => [r.code, r.status, r.values.Manager])).toEqual([['E1', 'active', 'E9'], ['E9', 'active', null]]);
+    const tree = await admin.functions.readHierarchy.invoke({ input: { modelCode: m, hierarchyCode: 'Org', pageSize: 500 } });
+    expect(tree.rows.map((r) => [r.code, r.parentCode])).toEqual([['E1', 'E9'], ['E9', null]]);
+    expect((await run(conv)).members).toBe(0);
   });
 
   test('conversion errors block apply', async () => {

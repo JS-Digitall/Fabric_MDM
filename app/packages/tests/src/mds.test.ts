@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import { convertPackage, type MdsConversion } from '../../ops/src/mds.js';
+import { dh, pkg, type Level } from './mds-pkg.js';
 
 const northwind = (name: string): MdsConversion =>
   convertPackage(readFileSync(new URL(`../../../../samples/mds/northwind/${name}.pkg`, import.meta.url), 'utf8'));
@@ -25,7 +26,12 @@ describe('Northwind packages', () => {
     expect(c.members.Product.some((m) => m.code === '-1')).toBe(true);
     expect(c.members.Product.find((m) => m.code === '1')).toEqual({ code: '1', name: 'Chai', values: { Category: '1' } });
     expect(c.report).toContainEqual(expect.objectContaining({ kind: 'notMigrated', object: 'business rules', count: 2, epic: 'E13b' }));
-    expect(c.report).toContainEqual(expect.objectContaining({ kind: 'notMigrated', object: 'derived hierarchies', count: 1, epic: 'E10' }));
+    const byCategories = { code: 'by_Categories', name: 'by Categories', description: null,
+      leaf: { modelCode: 'ProductNW', entityCode: 'Product' }, steps: [{ attributeCode: 'Category' }] };
+    expect(c.hierarchies).toEqual([byCategories]);
+    expect(c.config.models[0].hierarchies).toEqual([byCategories]);
+    expect(c.report).toContainEqual(expect.objectContaining({ kind: 'renamed', object: 'derived hierarchy by Categories', detail: 'code by_Categories' }));
+    expect(c.report.some((r) => /derived hierarch/.test(r.object) && r.kind === 'notMigrated')).toBe(false);
     expect(c.versionName).toBe('VERSION_1');
   });
 
@@ -56,34 +62,6 @@ describe('Northwind packages', () => {
     for (const ms of Object.values(c.members)) for (const m of ms) for (const v of Object.values(m.values)) expect(v).not.toBe('');
   });
 });
-
-// A minimal package: entities with attributes and leaf members, in the shape MDS writes.
-type Attr = { name: string; type?: string; dataType?: string; info?: number; domain?: string };
-type Mem = { code: string; name?: string; values?: Record<string, string | { code: string }> };
-function pkg(model: string, entities: { name: string; attrs?: Attr[]; members?: Mem[] }[]): string {
-  const attr = (a: Attr) => `<a:MetadataAttribute><a:Identifier><a:Name>${a.name}</a:Name><a:MemberType>Leaf</a:MemberType></a:Identifier>`
-    + `<a:AttributeType>${a.type ?? (a.domain ? 'Domain' : 'FreeForm')}</a:AttributeType><a:DataType>${a.dataType ?? 'Text'}</a:DataType>`
-    + `<a:DataTypeInformation>${a.info ?? 50}</a:DataTypeInformation><a:DisplayWidth>100</a:DisplayWidth>`
-    + `${a.domain ? `<a:DomainEntityId><a:Name>${a.domain}</a:Name></a:DomainEntityId>` : '<a:DomainEntityId/>'}<a:SortOrder>20</a:SortOrder></a:MetadataAttribute>`;
-  const sys = '<a:MetadataAttribute><a:Identifier><a:Name>Name</a:Name><a:MemberType>Leaf</a:MemberType></a:Identifier><a:AttributeType>FreeForm</a:AttributeType>'
-    + '<a:DataType>Text</a:DataType><a:DataTypeInformation>250</a:DataTypeInformation><a:IsName>true</a:IsName><a:IsSystem>true</a:IsSystem></a:MetadataAttribute>'
-    + '<a:MetadataAttribute><a:Identifier><a:Name>Code</a:Name><a:MemberType>Leaf</a:MemberType></a:Identifier><a:AttributeType>FreeForm</a:AttributeType>'
-    + '<a:DataType>Text</a:DataType><a:DataTypeInformation>250</a:DataTypeInformation><a:IsCode>true</a:IsCode><a:IsSystem>true</a:IsSystem></a:MetadataAttribute>';
-  const value = (v: string | { code: string }) => typeof v === 'string'
-    ? `<a:Value i:type="b:string" xmlns:b="http://www.w3.org/2001/XMLSchema">${v}</a:Value>`
-    : `<a:Value i:type="a:MemberIdentifier"><a:Code>${v.code}</a:Code><a:MemberType>Leaf</a:MemberType></a:Value>`;
-  const member = (m: Mem) => `<a:Member><a:MemberId><a:Name>${m.name ?? m.code}</a:Name><a:Code>${m.code}</a:Code><a:MemberType>Leaf</a:MemberType></a:MemberId>`
-    + `<a:Attributes>${Object.entries(m.values ?? {}).map(([k, v]) => `<a:Attribute><a:Identifier><a:Name>${k}</a:Name></a:Identifier>${value(v)}</a:Attribute>`).join('')}</a:Attributes></a:Member>`;
-  return '<Package xmlns="http://schemas.datacontract.org/2004/07/Microsoft.MasterDataServices.Deployment" xmlns:i="http://www.w3.org/2001/XMLSchema-instance">'
-    + '<metadata xmlns:a="http://schemas.microsoft.com/sqlserver/masterdataservices/2009/09"><a:Models><a:Model>'
-    + `<a:Identifier><a:Name>${model}</a:Name></a:Identifier><a:Entities>`
-    + entities.map((e) => `<a:Entity><a:Identifier><a:Name>${e.name}</a:Name></a:Identifier><a:MemberTypes><a:EntityMemberType><a:Attributes>`
-      + sys + (e.attrs ?? []).map(attr).join('') + '</a:Attributes><a:Type>Leaf</a:Type></a:EntityMemberType></a:MemberTypes></a:Entity>').join('')
-    + '</a:Entities></a:Model></a:Models></metadata><masterData xmlns:a="http://schemas.microsoft.com/sqlserver/masterdataservices/2009/09">'
-    + entities.map((e) => `<a:EntityMembers><a:EntityId><a:Name>${e.name}</a:Name></a:EntityId><a:MemberType>Leaf</a:MemberType>`
-      + `<a:Members>${(e.members ?? []).map(member).join('')}</a:Members></a:EntityMembers>`).join('')
-    + '</masterData></Package>';
-}
 
 describe('inline packages', () => {
   test('attribute codes are derived from names, changes reported', () => {
@@ -126,6 +104,70 @@ describe('inline packages', () => {
   test('two entities pointing at each other is a cycle', () => {
     const c = convertPackage(pkg('M', [{ name: 'A', attrs: [{ name: 'b', domain: 'B' }] }, { name: 'B', attrs: [{ name: 'a', domain: 'A' }] }]));
     expect(c.errors.map((e) => e.message).join(' ')).toMatch(/cycle/i);
+  });
+
+  test('a self-referencing domain attribute and a recursive derived hierarchy convert', () => {
+    const c = convertPackage(pkg('M', [{ name: 'Employee', attrs: [{ name: 'Manager', domain: 'Employee' }],
+      members: [{ code: 'E1', values: { Manager: { code: 'E9' } } }, { code: 'E9' }] }],
+    dh('Org', [{ entity: 'Employee', foreign: 'Employee', attr: 'Manager', recursive: true }, { entity: 'Employee' }])));
+    expect(c.errors).toEqual([]);
+    expect(c.order).toEqual(['Employee']);
+    expect(entity(c, 'Employee').attributes[0]).toMatchObject({ code: 'Manager', dataType: 'reference', reference: { modelCode: 'M', entityCode: 'Employee' } });
+    expect(entity(c, 'Employee').isReference).toBe(false);
+    expect(c.members.Employee[0].values).toEqual({ Manager: 'E9' });
+    expect(c.hierarchies).toEqual([{ code: 'Org', name: 'Org', description: null, leaf: { modelCode: 'M', entityCode: 'Employee' }, steps: [{ attributeCode: 'Manager' }] }]);
+    expect(c.report).toEqual([]);
+  });
+
+  // Product -> Sub -> Cat, with the given changes to the levels (top first: Cat, Sub, Product).
+  const three = (change: (l: Level[]) => void, anchor = true) => {
+    const levels: Level[] = [{ entity: 'Cat', foreign: 'Sub', attr: 'Cat' }, { entity: 'Sub', foreign: 'Product', attr: 'Sub' }, { entity: 'Product' }];
+    change(levels);
+    return convertPackage(pkg('M', [{ name: 'Cat' }, { name: 'Sub', attrs: [{ name: 'Cat', domain: 'Cat' }] }, { name: 'Product', attrs: [{ name: 'Sub', domain: 'Sub' }] }],
+      dh('Tree', levels, anchor)));
+  };
+
+  test('a three-level hierarchy converts bottom up', () => {
+    const c = three(() => {});
+    expect(c.errors).toEqual([]);
+    expect(c.hierarchies).toEqual([expect.objectContaining({ code: 'Tree', leaf: { modelCode: 'M', entityCode: 'Product' }, steps: [{ attributeCode: 'Sub' }, { attributeCode: 'Cat' }] })]);
+  });
+
+  test('a many-to-many level skips the hierarchy, reported', () => {
+    const c = three((l) => { l[0].type = 'ManyToMany'; });
+    expect(c.hierarchies).toEqual([]);
+    expect(c.config.models[0].hierarchies).toBeUndefined();
+    expect(c.report).toContainEqual(expect.objectContaining({ kind: 'notMigrated', object: 'derived hierarchy Tree', detail: expect.stringContaining('ManyToMany') }));
+  });
+
+  test('a level over an explicit hierarchy skips the hierarchy, reported', () => {
+    const c = three((l) => { l[0].type = 'Hierarchy'; });
+    expect(c.hierarchies).toEqual([]);
+    expect(c.report).toContainEqual(expect.objectContaining({ kind: 'notMigrated', object: 'derived hierarchy Tree' }));
+  });
+
+  test('a hidden level that breaks the chain skips the hierarchy, reported', () => {
+    const c = three((l) => { l[1].visible = false; });
+    expect(c.hierarchies).toEqual([]);
+    expect(c.report).toContainEqual(expect.objectContaining({ kind: 'notMigrated', object: 'derived hierarchy Tree', detail: expect.stringContaining('hidden') }));
+  });
+
+  test('a hidden top level is left out and reported; the rest converts', () => {
+    const c = three((l) => { l[0].visible = false; });
+    expect(c.hierarchies).toEqual([expect.objectContaining({ code: 'Tree', steps: [{ attributeCode: 'Sub' }] })]);
+    expect(c.report).toContainEqual(expect.objectContaining({ kind: 'notMigrated', object: 'derived hierarchy Tree, level Cat', detail: expect.stringContaining('hidden') }));
+  });
+
+  test('AnchorNullRecursions false converts and is reported', () => {
+    const c = three(() => {}, false);
+    expect(c.hierarchies).toHaveLength(1);
+    expect(c.report).toContainEqual(expect.objectContaining({ kind: 'notMigrated', object: 'derived hierarchy Tree', detail: expect.stringContaining('AnchorNullRecursions') }));
+  });
+
+  test('a hierarchy named like an entity gets another code', () => {
+    const c = convertPackage(pkg('M', [{ name: 'Cat' }, { name: 'Item', attrs: [{ name: 'Cat', domain: 'Cat' }] }],
+      dh('Item', [{ entity: 'Cat', foreign: 'Item', attr: 'Cat' }, { entity: 'Item' }])));
+    expect(c.hierarchies.map((h) => h.code)).toEqual(['Item_2']);
   });
 
   test('a reserved model code needs modelCode', () => {
