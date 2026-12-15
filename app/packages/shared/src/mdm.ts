@@ -14,11 +14,43 @@ export type ScopeAttrs = [string | null, string | null, string | null];
 export interface FieldError {
   field: string | null;
   code: 'required' | 'type' | 'tooLong' | 'precision' | 'range' | 'reference' | 'conflict'
-    | 'transition' | 'duplicate' | 'invalid' | 'notSupported' | 'forbiddenField' | 'lastAdmin' | 'approvalRequired' | 'pending';
+    | 'transition' | 'duplicate' | 'invalid' | 'notSupported' | 'forbiddenField' | 'lastAdmin' | 'approvalRequired' | 'pending' | 'rule';
   message: string;
   /** The English message with {placeholders}, and their values: the key for a translated UI (1.2). Absent on errors made in the browser. */
   template?: string;
   params?: Record<string, string | number | null>;
+}
+
+export type Operand = { field: string } | { value: string | number | boolean | null };
+export type Condition =
+  | { all: Condition[] } | { any: Condition[] } | { not: Condition }
+  | { field: string; op: 'eq' | 'ne' | 'gt' | 'ge' | 'lt' | 'le'; to: Operand }
+  | { field: string; op: 'between'; from: Operand; to: Operand }
+  | { field: string; op: 'blank' | 'notBlank' }
+  | { field: string; op: 'contains' | 'startsWith' | 'endsWith'; to: Operand }
+  | { field: string; op: 'matches'; pattern: string };
+export type RuleAction =
+  | { kind: 'required'; field: string }
+  | { kind: 'invalid'; field: string }
+  | { kind: 'compare'; field: string; op: 'eq' | 'ne' | 'gt' | 'ge' | 'lt' | 'le'; to: Operand }
+  | { kind: 'length'; field: string; min?: number; max?: number }
+  | { kind: 'pattern'; field: string; pattern: string }
+  | { kind: 'default'; field: string; to: Operand }
+  | { kind: 'derive'; field: string; parts: Operand[] };
+export interface RuleDefinition {
+  when: Condition | null;
+  then: RuleAction[];
+  else: RuleAction[];
+  severity: 'error' | 'warning';
+  message?: string;
+}
+export interface BusinessRuleDto {
+  id: string; name: string; description: string | null; enabled: boolean; priority: number;
+  definition: RuleDefinition; updatedBy: string; updatedAt: string;
+}
+export type ValidationStatus = 'valid' | 'warnings' | 'notValidated';
+export interface ValidationIssue {
+  ruleId: string | null; ruleName: string | null; field: string | null; template: string; params: Record<string, string>;
 }
 
 export type Result<T> = { ok: true; value: T } | { ok: false; errors: FieldError[] };

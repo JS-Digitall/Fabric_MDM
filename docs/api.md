@@ -103,6 +103,7 @@ interface FieldError { field: string | null; code: FieldErrorCode; message: stri
 | `lastAdmin` | The change would remove the last administrator |
 | `approvalRequired` | The entity needs approval: submit a change request instead |
 | `pending` | The member already has an open change request |
+| `rule` | A business rule refused the change; the message names the rule, or says the failure is on a field you cannot see |
 
 **Refusals are thrown.** These include no role on the entity, an unknown model or entity, a filter on a field you cannot read, and an invalid identifier. They arrive as a `FunctionsError` from `@microsoft/rayfin-functions`. Catch it and log it. Do not retry these refusals: the same input fails again. Other thrown errors (an unexpected server error, a timeout) may be temporary.
 
