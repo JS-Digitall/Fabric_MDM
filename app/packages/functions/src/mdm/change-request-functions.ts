@@ -5,7 +5,7 @@ import sql from 'mssql';
 import { UserDataFunctions } from '@microsoft/fabric-user-data-functions';
 import type {
   BatchDecideResult, BatchSubmitResult, ChangeKind, ChangeRequestAttachment, ChangeRequestComment, ChangeRequestDetail, ChangeRequestSummary, FieldError,
-  MdmFunctionsSchema, MemberValue, ProposedChange, Result, RollbackResult,
+  MdmFunctionsSchema, MemberValue, ProposedChange, Result, RollbackResult, ValidationIssue,
 } from '@rayfin-app/shared';
 import { getPool, loadCaller, type CallerRoles, type SqlContext } from '../db.js';
 import { bindParams, ident, ParamBag, schemaIdent, scopePredicate, type FieldDef, type ScopeGroup } from '../query.js';
@@ -16,7 +16,7 @@ import {
 } from './change-requests.js';
 import {
   checkCreate, checkUpdate, context, editMember, fail, fe, inTx, insertMember, loadSnapshot, maskMember, ok, readRow, Refusal, scopeOf, statusChange,
-  toMember, writeUpdate, type Channel, type Ctx,
+  toMember, writeUpdate, type Channel, type Checked, type Ctx,
 } from './member-core.js';
 import { refuse } from './refuse.js';
 
@@ -25,15 +25,20 @@ type In<K extends keyof MdmFunctionsSchema> = MdmFunctionsSchema[K]['input']['in
 const udf = new UserDataFunctions();
 const KINDS = new Set<unknown>(['create', 'update', 'status']);
 
-/** The direct-save checks without the member write; returns what the request stores. */
-export async function propose(tx: sql.Transaction, c: Ctx, kind: ChangeKind, code: unknown, baseVersion: unknown, given: ProposedChange): Promise<Proposal> {
+/**
+ * The direct-save checks without the member write; returns what the request stores, plus the rules' warnings and
+ * (updates) the checked change, so import can tell a row the rules bring back to its stored values.
+ */
+export async function propose(
+  tx: sql.Transaction, c: Ctx, kind: ChangeKind, code: unknown, baseVersion: unknown, given: ProposedChange,
+): Promise<Proposal & { warnings: ValidationIssue[]; checked: Checked | null }> {
   // Only the fields the requester gave; validated values are canonical (reference codes as stored). Replay re-adds defaults.
   const givenValues = (from: Record<string, unknown>) => Object.fromEntries(Object.keys(given.values ?? {}).map((k) => [k, from[k] as MemberValue]));
   if (kind === 'create') {
     const checked = await checkCreate(tx, c, { code, name: given.name, values: given.values }, true);
     return {
       kind, code: checked.code, proposed: { name: checked.name, values: givenValues(checked.values) },
-      baseVersion: null, scope: checked.rowScope, currentScope: null,
+      baseVersion: null, scope: checked.rowScope, currentScope: null, warnings: checked.warnings, checked: null,
     };
   }
   if (kind === 'update' && given.name === undefined && !Object.keys(given.values ?? {}).length) {
@@ -49,7 +54,7 @@ export async function propose(tx: sql.Transaction, c: Ctx, kind: ChangeKind, cod
   };
   return {
     kind, code: checked.stored.code, proposed, baseVersion: checked.stored.version,
-    scope: checked.rowScope, currentScope: scopeOf(c.meta, checked.stored.values),
+    scope: checked.rowScope, currentScope: scopeOf(c.meta, checked.stored.values), warnings: checked.warnings ?? [], checked,
   };
 }
 

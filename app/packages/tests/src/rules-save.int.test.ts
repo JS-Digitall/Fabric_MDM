@@ -38,7 +38,7 @@ beforeAll(async () => {
   for (const a of [{ code: 'first', length: 30 }, { code: 'last', length: 30 }, { code: 'full', length: 20 }, { code: 'country', length: 10 }, { code: 'vat', length: 20 }]) {
     value(await admin.functions.addAttribute.invoke({ input: { modelCode: m, entityCode: 'Customer', attribute: attr(a) } }));
   }
-  for (const a of [{ code: 'country', length: 10 }, { code: 'vat', length: 20 }]) {
+  for (const a of [{ code: 'country', length: 10 }, { code: 'vat', length: 20 }, { code: 'full', length: 40 }]) {
     value(await admin.functions.addAttribute.invoke({ input: { modelCode: m, entityCode: 'Vendor', attribute: attr(a) } }));
   }
   for (const r of [
@@ -51,6 +51,10 @@ beforeAll(async () => {
     await rule('Customer', 'VAT for FR', 6, { when: { field: 'country', op: 'eq', to: { value: 'FR' } }, then: [{ kind: 'required', field: 'vat' }], else: [], severity: 'warning' }),
     await rule('Customer', 'Name required', 10, { when: null, then: [{ kind: 'required', field: 'name' }], else: [], severity: 'warning' }),
     await rule('Vendor', 'DE needs VAT', 5, DE_NEEDS_VAT),
+    await rule('Vendor', 'Label', 2, {
+      when: { field: 'vat', op: 'notBlank' }, then: [{ kind: 'derive', field: 'full', parts: [{ field: 'country' }, { value: '-' }, { field: 'vat' }] }], else: [], severity: 'error',
+    }),
+    await rule('Vendor', 'Name required', 10, { when: null, then: [{ kind: 'required', field: 'name' }], else: [], severity: 'warning' }),
   ]) value(r);
   value(await admin.functions.setEditMode.invoke({ input: { modelCode: m, entityCode: 'Vendor', editMode: 'approval' } }));
   await grant('steward@example.com', 'steward', { model: m });
@@ -188,6 +192,28 @@ describe('change requests and rollback', () => {
     const r = await admin.functions.rollbackMember.invoke({ input: { ...key('RB1'), toVersion: 1, expectedVersion: v2.version } });
     expect(errorsOf(r)).toEqual(['vat:rule']);
     expect(!r.ok && r.errors[0].params).toMatchObject({ rule: 'DE needs VAT' });
+  });
+});
+
+describe('import on an approval entity', () => {
+  const vendorRows = (c: TestClient, rows: never[]) => c.functions.previewImport.invoke({ input: { modelCode: m, entityCode: 'Vendor', rows } });
+
+  test('preview shows the warning of a row missing the warned field', async () => {
+    const r = value(await vendorRows(requestor, [{ code: 'VP1', values: { country: 'AT' } }] as never[]));
+    expect(r[0].action !== 'error' && [r[0].action, r[0].warnings?.map((w) => w.ruleName)]).toEqual(['create', ['Name required']]);
+  });
+
+  test('a re-imported row whose stored value was derived previews unchanged and commits no change request', async () => {
+    const req = value(await requestor.functions.submitChangeRequest.invoke({ input: { modelCode: m, entityCode: 'Vendor', kind: 'create', code: 'VU1', name: 'N', values: { country: 'AT', vat: 'V9' } } as never }));
+    value(await approver.functions.decideChangeRequest.invoke({ input: { id: req.id, expectedRevision: req.revision, decision: 'approve' } }));
+    expect((await requestor.functions.getMember.invoke({ input: key('VU1', 'Vendor') }))!.values.full).toBe('AT-V9');
+    const row = { code: 'VU1', name: 'N', values: { country: 'AT', vat: 'V9', full: 'AT-V9' } };
+    const stale = { ...row, values: { ...row.values, full: 'stale' } };
+    expect(value(await vendorRows(requestor, [row, stale] as never[])).map((x) => x.action)).toEqual(['unchanged', 'unchanged']);
+    const r = value(await requestor.functions.importMembers.invoke({ input: { modelCode: m, entityCode: 'Vendor', rows: [{ ...stale, expectedVersion: 1 }] } }));
+    expect(r.rows).toEqual([{ code: 'VU1', ok: true, action: 'updated' }]);
+    const open = await (await sqlAdmin()).request().query(`SELECT COUNT(*) AS n FROM mdm.ChangeRequest WHERE modelCode = '${m}' AND memberCode = 'VU1' AND state = 'pending'`);
+    expect(open.recordset[0].n).toBe(0);
   });
 });
 

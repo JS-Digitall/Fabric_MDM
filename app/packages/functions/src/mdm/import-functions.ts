@@ -151,6 +151,7 @@ async function classify(tx: sql.Transaction, c: Ctx, row: ImportRow): Promise<{ 
       if (approval) {
         const p = await propose(tx, c, 'create', row.code, null, given);
         refuse(await pendingErrors(tx, meta, p.code, 'create'));
+        warnings = shownIssues(policy, p.warnings, p.scope);
         to = p.proposed;
       } else {
         const checked = await checkCreate(tx, c, row, true);
@@ -170,7 +171,9 @@ async function classify(tx: sql.Transaction, c: Ctx, row: ImportRow): Promise<{ 
     let to: { name?: string | null; values?: Record<string, unknown> };
     if (approval) {
       const p = await propose(tx, c, 'update', stored.code, stored.version, left as Proposed);
+      if (sameAfterRules(meta, p.checked!)) return { row: { code: row.code, action: 'unchanged', baseVersion: stored.version, changes: [] } };
       refuse(await pendingErrors(tx, meta, stored.code, 'update'));
+      warnings = shownIssues(policy, p.warnings, p.scope);
       to = p.proposed;
     } else {
       const checked = await checkUpdate(tx, c, stored.code, stored.version, left.values, editMember(left), true);
@@ -216,6 +219,9 @@ async function commitRow(c: Ctx, row: ImportCommitRow, batchId: string): Promise
     if (!raw) throw forbidden(c, code);
     const { left } = staged(c, raw, row);
     if (isEmpty(left)) return done('updated');
+    // A row the rules bring back to its stored values files no request (checked in a rolled-back transaction; submitOne checks again).
+    const p = await dryRun(c.db, (tx) => propose(tx, c, 'update', code, expectedVersion, left as Proposed));
+    if (sameAfterRules(meta, p.checked!)) return done('updated');
     return result(await submitOne(c, 'update', code, expectedVersion, left as Proposed, 'import', batchId), 'requested');
   }
   return result(await inTx(c.db, async (tx) => {
