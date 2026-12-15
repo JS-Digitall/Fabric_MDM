@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import type { CatalogDto, EntityDto, FieldRule, Role } from '@rayfin-app/shared';
+import type { BusinessRuleDto, CatalogDto, EntityDto, FieldRule, Role } from '@rayfin-app/shared';
 import { buildPackage, planConfig, referenceToImport, validatePackage, type ConfigPackage, type TargetState } from '../../ops/src/config.js';
 
 const pkg = (): ConfigPackage => ({
@@ -191,5 +191,48 @@ describe('validatePackage', () => {
     expect(() => validatePackage({ format: 'x' })).toThrow(/format/);
     expect(() => validatePackage({ ...pkg(), version: 2 })).toThrow(/version/);
     expect(validatePackage(JSON.parse(JSON.stringify(pkg())))).toEqual(pkg());
+  });
+  describe('business rules', () => {
+    const rule = (over: Partial<NonNullable<ConfigPackage['models'][1]['entities'][0]['businessRules']>[0]> = {}) => ({
+      name: 'Credit needs country', description: null, enabled: true, priority: 10,
+      definition: { when: { field: 'country', op: 'notBlank' as const }, then: [{ kind: 'required' as const, field: 'creditLimit' }], else: [], severity: 'error' as const }, ...over,
+    });
+    const withRule = (r = rule()) => { const p = pkg(); p.models[1].entities[0].businessRules = [r]; return p; };
+    const tgt = (p: ConfigPackage, rules: Partial<BusinessRuleDto>[] = []): TargetState => ({
+      ...targetOf(p),
+      businessRules: { 'CRM.Customer': rules.map((r, i) => ({ id: `br-${i}`, ...rule(), updatedBy: 'a@x', updatedAt: '2026-12-09T12:00:00.000Z', ...r })) },
+    });
+
+    test('a missing rule is added; an equal one needs nothing', () => {
+      const p = withRule();
+      expect(planConfig(p, tgt(p)).steps).toEqual([{ fn: 'saveBusinessRule', input: { modelCode: 'CRM', entityCode: 'Customer', ...rule() }, why: expect.any(String) }]);
+      expect(planConfig(p, tgt(p, [rule()])).steps).toEqual([]);
+    });
+
+    test('a changed rule is replaced by id; a target-only rule is noted and kept', () => {
+      const p = withRule();
+      const plan = planConfig(p, tgt(p, [{ priority: 99 }, { name: 'Local' }]));
+      expect(plan.steps).toEqual([{ fn: 'saveBusinessRule', input: { modelCode: 'CRM', entityCode: 'Customer', id: 'br-0', ...rule() }, why: expect.any(String) }]);
+      expect(plan.notes).toEqual([expect.stringContaining('Local')]);
+    });
+
+    test('a rule naming an attribute retired in the target is a conflict', () => {
+      const p = withRule();
+      const t = tgt(p);
+      const customer = t.catalog.models[1].entities[0];
+      customer.attributes = customer.attributes.filter((a) => a.code !== 'creditLimit');
+      customer.retired = [{ code: 'creditLimit', name: 'Credit limit' }];
+      const plan = planConfig(p, t);
+      expect(fns(plan)).not.toContain('saveBusinessRule');
+      expect(plan.conflicts).toEqual(expect.arrayContaining([expect.stringContaining('business rule "Credit needs country"')]));
+    });
+
+    test('buildPackage exports rules without ids; a package without them plans as before', () => {
+      const p = withRule();
+      const t = tgt(p, [rule()]);
+      const built = buildPackage(t.catalog, t.rules, undefined, new Date('2026-12-09T12:00:00.000Z'), t.businessRules);
+      expect(built).toEqual(p);
+      expect(planConfig(pkg(), tgt(pkg(), [])).steps).toEqual([]);
+    });
   });
 });

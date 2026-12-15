@@ -17,12 +17,18 @@ const failed = (r: unknown): r is { ok: false; errors: unknown[] } => typeof r =
 export async function readTarget(fns: Fns): Promise<TargetState> {
   const catalog = await fns.getCatalog.invoke({ input: {} });
   const rules: TargetState['rules'] = {};
+  const businessRules: NonNullable<TargetState['businessRules']> = {};
   for (const m of catalog.models) {
     for (const e of m.entities) {
-      if (e.canAdmin) rules[`${m.code}.${e.code}`] = await fns.getFieldAccess.invoke({ input: { modelCode: m.code, entityCode: e.code } });
+      if (e.canAdmin) {
+        rules[`${m.code}.${e.code}`] = await fns.getFieldAccess.invoke({ input: { modelCode: m.code, entityCode: e.code } });
+        const br = await fns.listBusinessRules.invoke({ input: { modelCode: m.code, entityCode: e.code } });
+        if (!br.ok) throw new Error(`${m.code}.${e.code}: cannot read business rules: ${JSON.stringify(br.errors)}`);
+        businessRules[`${m.code}.${e.code}`] = br.value;
+      }
     }
   }
-  return { catalog, rules };
+  return { catalog, rules, businessRules };
 }
 
 async function members(fns: Fns, modelCode: string, entityCode: string): Promise<ConfigMember[]> {
@@ -38,7 +44,7 @@ async function members(fns: Fns, modelCode: string, entityCode: string): Promise
 
 /** The whole model design; needs a global administrator so nothing is left out. */
 export async function exportConfig(fns: Fns, o: { withReferenceData: boolean }): Promise<ConfigPackage> {
-  const { catalog, rules } = await readTarget(fns);
+  const { catalog, rules, businessRules } = await readTarget(fns);
   if (!catalog.caller.assignments.some((a) => a.role === 'administrator' && a.modelCode === null)) {
     throw new Error('Forbidden: exporting the configuration needs a global administrator');
   }
@@ -47,7 +53,7 @@ export async function exportConfig(fns: Fns, o: { withReferenceData: boolean }):
     data = {};
     for (const m of catalog.models) for (const e of m.entities) if (e.isReference) data[`${m.code}.${e.code}`] = await members(fns, m.code, e.code);
   }
-  return buildPackage(catalog, rules, data);
+  return buildPackage(catalog, rules, data, new Date(), businessRules);
 }
 
 /** Previews every row first, so an invalid row stops the run before anything is written; then commits only new or changed rows, versions taken from the preview. Returns the rows written. */

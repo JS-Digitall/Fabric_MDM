@@ -49,6 +49,19 @@ describe('configuration promotion (B-31)', () => {
     expect(second.referenceRows).toBe(0);
   });
 
+  test('business rules travel with the package and import is idempotent', async () => {
+    const code = uniqueCode('cfg');
+    const pkg = sample(code);
+    const entity = pkg.models[0].entities[0];
+    const attr = entity.attributes[0].code;
+    entity.businessRules = [{ name: 'Needs value', description: 'x', enabled: false, priority: 5, definition: { when: null, then: [{ kind: 'required', field: attr }], else: [], severity: 'warning' } }];
+    await importConfig(admin.functions, pkg, { apply: true, allowConflicts: false, withReferenceData: false, log: quiet });
+    const exported = only(await exportConfig(admin.functions, { withReferenceData: false }), code)!;
+    expect(exported.entities[0].businessRules).toEqual(entity.businessRules);
+    const again = await importConfig(admin.functions, pkg, { apply: true, allowConflicts: false, withReferenceData: false, log: quiet });
+    expect(again.plan.steps).toEqual([]);
+  });
+
   test('without apply nothing is created', async () => {
     const code = uniqueCode('cfg');
     const r = await importConfig(admin.functions, sample(code), { apply: false, allowConflicts: false, withReferenceData: true, log: quiet });

@@ -50,10 +50,16 @@ describe('publishEntity', () => {
     expect(got[0].version).toBe(1);
   });
 
+  test('each member carries its validationStatus, not its issues', async () => {
+    const got = await rows(1);
+    expect(got.map((x) => [x.code, x.validationStatus])).toEqual([['A1', 'notValidated'], ['A2', 'notValidated']]);
+    expect('validationIssues' in got[0]).toBe(false);
+  });
+
   test('sensitive attributes get no column', async () => {
     const cols = (await (await sqlAdmin()).request().query<{ name: string }>(
       `SELECT name FROM sys.columns WHERE object_id = OBJECT_ID('[pub].[${m}_Item]') ORDER BY column_id`)).recordset.map((c) => c.name);
-    expect(cols).toEqual(['releaseNumber', 'publishedAt', 'code', 'name', 'version', 'modifiedAt', 'color', 'weight']);
+    expect(cols).toEqual(['releaseNumber', 'publishedAt', 'code', 'name', 'version', 'modifiedAt', 'validationStatus', 'color', 'weight']);
   });
 
   test('an attribute added later becomes a column; older releases read NULL', async () => {
@@ -144,5 +150,18 @@ describe('publication after an attribute change', () => {
     const col = (await (await sqlAdmin()).request().query<{ n: number }>(
       `SELECT max_length AS n FROM sys.columns WHERE object_id = OBJECT_ID('[pub].[${m}_Twin_Pair]') AND name = 'tag'`)).recordset;
     expect(col).toEqual([{ n: 10 }]);
+  });
+});
+
+describe('publication table from before validation status', () => {
+  test('an existing table gains the column; older releases read NULL', async () => {
+    value(await admin.functions.createEntity.invoke({ input: { modelCode: m, code: 'Legacy', name: 'Legacy', isReference: false } }));
+    const db = await sqlAdmin();
+    await db.request().query(`INSERT INTO [${m}].[Legacy] (code, name, status, validationStatus) VALUES ('L1', 'One', 'active', 'warnings')`);
+    await publish(admin, 'Legacy');
+    await db.request().query(`ALTER TABLE [pub].[${m}_Legacy] DROP COLUMN validationStatus`);
+    const r = await publish(admin, 'Legacy');
+    const got = (await db.request().query<{ releaseNumber: number; validationStatus: string | null }>(`SELECT releaseNumber, validationStatus FROM [pub].[${m}_Legacy] ORDER BY releaseNumber`)).recordset;
+    expect(got).toEqual([{ releaseNumber: 1, validationStatus: null }, { releaseNumber: r.number, validationStatus: 'warnings' }]);
   });
 });

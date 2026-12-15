@@ -13,7 +13,7 @@ type In<K extends keyof MdmFunctionsSchema> = MdmFunctionsSchema[K]['input']['in
 
 const udf = new UserDataFunctions();
 const MAX_NOTE = 500;
-const FIXED = ['releaseNumber', 'publishedAt', 'code', 'name', 'version', 'modifiedAt'];
+const FIXED = ['releaseNumber', 'publishedAt', 'code', 'name', 'version', 'modifiedAt', 'validationStatus'];
 
 interface ReleaseRow { number: number; publishedBy: string; publishedAt: Date; memberCount: number; note: string | null }
 const toDto = (r: ReleaseRow, model: string, entity: string): ReleaseDto => ({
@@ -48,16 +48,16 @@ udf.func('publishEntity', async (input: In<'publishEntity'>, ctx: SqlContext): P
     if (!exists.recordset.length) {
       await tx.request().query(`CREATE TABLE ${target} (
         [releaseNumber] int NOT NULL, [publishedAt] datetime2(3) NOT NULL, [code] nvarchar(100) NOT NULL, [name] nvarchar(200) NULL,
-        [version] int NOT NULL, [modifiedAt] datetime2(3) NOT NULL${cols.map((col) => `, ${ident(col.code)} ${col.type} NULL`).join('')},
+        [version] int NOT NULL, [modifiedAt] datetime2(3) NOT NULL, [validationStatus] nvarchar(20) NULL${cols.map((col) => `, ${ident(col.code)} ${col.type} NULL`).join('')},
         PRIMARY KEY ([releaseNumber], [code]))`);
     } else {
       const have = new Set(exists.recordset.map((r) => r.name.toLowerCase()));
-      const missing = cols.filter((col) => !have.has(col.code.toLowerCase()));
+      const missing = [{ code: 'validationStatus', type: 'nvarchar(20)' }, ...cols].filter((col) => !have.has(col.code.toLowerCase()));
       if (missing.length) await tx.request().query(`ALTER TABLE ${target} ADD ${missing.map((col) => `${ident(col.code)} ${col.type} NULL`).join(', ')}`);
     }
     const names = [...FIXED, ...cols.map((col) => col.code)].map(ident).join(', ');
     const ins = await tx.request().input('n', sql.Int, number).input('at', sql.DateTime2(3), at)
-      .query(`INSERT INTO ${target} (${names}) SELECT @n, @at, [code], [name], [version], [modifiedAt]${cols.map((col) => `, ${ident(col.code)}`).join('')}
+      .query(`INSERT INTO ${target} (${names}) SELECT @n, @at, [code], [name], [version], [modifiedAt], [validationStatus]${cols.map((col) => `, ${ident(col.code)}`).join('')}
               FROM ${table(c.meta)} WHERE [status] = 'active'`);
     const row: ReleaseRow = { number, publishedBy: c.caller.email, publishedAt: at, memberCount: ins.rowsAffected[0] ?? 0, note };
     await rq().input('n', sql.Int, number).input('by', sql.NVarChar(254), row.publishedBy).input('at', sql.DateTime2(3), at)

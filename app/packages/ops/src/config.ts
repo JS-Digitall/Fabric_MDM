@@ -1,6 +1,6 @@
 // Configuration packages (B-31): export a model design from one environment and plan its import into another.
 // Pure: no I/O. The runner turns a plan into ordinary Function calls.
-import type { CatalogDto, DataType, DuplicateRuleField, EntityRef, FieldAccess, FieldRule, MdmFunctionsSchema, MemberValue, Role, ScopeAttrs } from '@rayfin-app/shared';
+import type { BusinessRuleDto, CatalogDto, RuleDefinition, DataType, DuplicateRuleField, EntityRef, FieldAccess, FieldRule, MdmFunctionsSchema, MemberValue, Role, ScopeAttrs } from '@rayfin-app/shared';
 
 export const FORMAT = 'fabric-mdm-config';
 export const VERSION = 1;
@@ -17,6 +17,8 @@ export interface ConfigEntity {
   /** Only rules that differ from the defaults. */
   fieldAccess: { attributeCode: string; role: Role; access: FieldAccess }[];
   duplicateRules: { name: string; fields: DuplicateRuleField[] }[];
+  /** Absent when the entity has none; matched by name on import. */
+  businessRules?: { name: string; description: string | null; enabled: boolean; priority: number; definition: RuleDefinition }[];
   /** Reference entities only, and only when exported with reference data. */
   members?: ConfigMember[];
 }
@@ -26,12 +28,15 @@ export interface ConfigPackage { format: typeof FORMAT; version: typeof VERSION;
 export type Step = { fn: keyof MdmFunctionsSchema; input: unknown; why: string };
 export interface Plan { steps: Step[]; conflicts: string[]; notes: string[] }
 /** `rules` is keyed by `model.entity`, as getFieldAccess returns them. */
-export interface TargetState { catalog: CatalogDto; rules: Record<string, FieldRule[]> }
+export interface TargetState { catalog: CatalogDto; rules: Record<string, FieldRule[]>; businessRules?: Record<string, BusinessRuleDto[]> }
 
 const n = <T>(v: T | undefined): T | null => (v === undefined ? null : v);
+/** Every attribute a rule names: any `field` key, in conditions, actions and operands. */
+const fieldsOf = (x: unknown): string[] => Array.isArray(x) ? x.flatMap(fieldsOf)
+  : x && typeof x === 'object' ? Object.entries(x).flatMap(([k, v]) => (k === 'field' && typeof v === 'string' ? [v] : fieldsOf(v))) : [];
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-export function buildPackage(catalog: CatalogDto, rules: Record<string, FieldRule[]>, members?: Record<string, ConfigMember[]>, now = new Date()): ConfigPackage {
+export function buildPackage(catalog: CatalogDto, rules: Record<string, FieldRule[]>, members?: Record<string, ConfigMember[]>, now = new Date(), businessRules: Record<string, BusinessRuleDto[]> = {}): ConfigPackage {
   return {
     format: FORMAT, version: VERSION, exportedAt: now.toISOString(),
     models: catalog.models.map((m) => ({
@@ -48,6 +53,9 @@ export function buildPackage(catalog: CatalogDto, rules: Record<string, FieldRul
           fieldAccess: (rules[key] ?? []).filter((r) => !r.isDefault).map((r) => ({ attributeCode: r.attributeCode, role: r.role, access: r.access })),
           duplicateRules: e.duplicateRules.map((r) => ({ name: r.name, fields: r.fields })),
         };
+        if (businessRules[key]?.length) {
+          entity.businessRules = businessRules[key].map((r) => ({ name: r.name, description: r.description, enabled: r.enabled, priority: r.priority, definition: r.definition }));
+        }
         if (e.isReference && members?.[key]) entity.members = members[key];
         return entity;
       }),
@@ -143,6 +151,16 @@ export function planConfig(pkg: ConfigPackage, target: TargetState): Plan {
       if (!tr) step('saveDuplicateRule', { ...ref, name: r.name, fields: r.fields }, `${where}: duplicate rule "${r.name}" is missing`);
       else if (!same(tr.fields, r.fields)) step('saveDuplicateRule', { ...ref, id: tr.id, name: r.name, fields: r.fields }, `${where}: duplicate rule "${r.name}" differs`);
     }
+    const tBr = target.businessRules?.[where] ?? [];
+    for (const r of e.businessRules ?? []) {
+      if (fieldsOf(r.definition).some(gone)) { plan.conflicts.push(`${where}: business rule "${r.name}" uses an attribute retired in the target (not saved)`); continue; }
+      const tr = tBr.find((x) => x.name === r.name);
+      if (!tr) step('saveBusinessRule', { ...ref, ...r }, `${where}: business rule "${r.name}" is missing`);
+      else if (!same({ ...r, description: n(r.description) }, { name: tr.name, description: tr.description, enabled: tr.enabled, priority: tr.priority, definition: tr.definition })) {
+        step('saveBusinessRule', { ...ref, id: tr.id, ...r }, `${where}: business rule "${r.name}" differs`);
+      }
+    }
+    for (const r of tBr) if (!e.businessRules?.some((x) => x.name === r.name)) plan.notes.push(`${where}: business rule "${r.name}" is only in the target (kept)`);
     if (e.isReference && e.members?.length && !importable.some((x) => x.e === e)) {
       plan.conflicts.push(`${where}: reference rows carry an attribute retired in the target (not imported)`);
     }
