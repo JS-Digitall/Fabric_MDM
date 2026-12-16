@@ -1,6 +1,6 @@
 // Loads model/entity/attribute metadata from the mdm schema.
 import sql from 'mssql';
-import type { AttributeDto, DataType, DuplicateRuleDto, EntityDto, ScopeAttrs } from '@rayfin-app/shared';
+import type { AttributeDto, BusinessRuleDto, DataType, DuplicateRuleDto, EntityDto, HierarchyDto, ModelLock, ScopeAttrs } from '@rayfin-app/shared';
 import type { AttributeRule } from './authz.js';
 import { SYSTEM_FIELDS, type FieldDef } from '../query.js';
 
@@ -11,6 +11,11 @@ export interface EntityMeta extends Omit<EntityDto, 'canAdmin' | 'canWrite' | 'c
   fields: FieldDef[];
   /** Retired attributes: left out of `attributes` and `fields`, so nothing reads or writes them. */
   retiredAttributes: AttributeDto[];
+  /** Business rules, enabled and disabled, by priority then name. */
+  rules: BusinessRuleDto[];
+  /** When a rule last changed (ISO); "validate all" compares it with its own start. */
+  rulesChangedAt: string | null;
+  rulesValidatedAt: string | null;
 }
 
 interface AttrRow {
@@ -23,7 +28,7 @@ interface AttrRow {
 interface EntityRow {
   id: string; modelCode: string; code: string; name: string; description: string | null; isReference: boolean;
   editMode: 'direct' | 'approval'; scopeAttr1: string | null; scopeAttr2: string | null; scopeAttr3: string | null;
-  owners: string | null;
+  owners: string | null; rulesChangedAt: Date | null; rulesValidatedAt: Date | null;
 }
 
 const ATTR_SELECT = `
@@ -35,15 +40,32 @@ const ATTR_SELECT = `
 
 const ENTITY_SELECT = `
   SELECT e.id, m.code AS modelCode, e.code, e.name, e.description, e.isReference, e.editMode,
-         e.scopeAttr1, e.scopeAttr2, e.scopeAttr3, e.owners
+         e.scopeAttr1, e.scopeAttr2, e.scopeAttr3, e.owners, e.rulesChangedAt, e.rulesValidatedAt
   FROM mdm.Entity e JOIN mdm.Model m ON m.id = e.modelId`;
 
+type BusinessRuleRow = Parameters<typeof rowToRule>[0] & { entityId: string };
 interface RuleRow { entityId: string; id: string; name: string; fields: string }
 const RULE_SELECT = 'SELECT entityId, id, name, fields FROM mdm.DuplicateRule';
 
 /** A mdm.DuplicateRule row; `fields` is the stored JSON DuplicateRuleField[]. */
 export const parseRule = (r: { id: string; name: string; fields: string }): DuplicateRuleDto =>
   ({ id: String(r.id), name: r.name, fields: JSON.parse(r.fields) as DuplicateRuleDto['fields'] });
+const BUSINESS_RULE_SELECT = 'SELECT entityId, id, name, description, enabled, priority, definition, updatedBy, updatedAt FROM mdm.BusinessRule';
+
+/** A mdm.BusinessRule row; `definition` is the stored JSON RuleDefinition. */
+export const rowToRule = (r: { id: string; name: string; description: string | null; enabled: boolean; priority: number; definition: string; updatedBy: string; updatedAt: Date }): BusinessRuleDto => ({
+  id: String(r.id), name: r.name, description: r.description, enabled: !!r.enabled, priority: r.priority,
+  definition: JSON.parse(r.definition) as BusinessRuleDto['definition'], updatedBy: r.updatedBy, updatedAt: r.updatedAt.toISOString(),
+});
+const HIERARCHY_SELECT = `SELECT m.code AS modelCode, h.code, h.name, h.description, h.definition, h.updatedBy, h.updatedAt
+  FROM mdm.Hierarchy h JOIN mdm.Model m ON m.id = h.modelId`;
+
+/** A mdm.Hierarchy row; `definition` is the stored JSON HierarchyDefinition. */
+export const rowToHierarchy = (r: { code: string; name: string; description: string | null; definition: string; updatedBy: string; updatedAt: Date }): HierarchyDto => {
+  const d = JSON.parse(r.definition) as Pick<HierarchyDto, 'leaf' | 'steps'>;
+  return { code: r.code, name: r.name, description: r.description, leaf: d.leaf, steps: d.steps, updatedBy: r.updatedBy, updatedAt: r.updatedAt.toISOString() };
+};
+const byPriority = (a: BusinessRuleDto, b: BusinessRuleDto) => a.priority - b.priority || a.name.localeCompare(b.name);
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
 
 /** mdm.Model/Entity.owners: normalized emails joined with ';'. */
@@ -64,7 +86,7 @@ export function toField(a: AttributeDto): FieldDef {
 
 const byOrder = (a: AttributeDto, b: AttributeDto) => a.displayOrder - b.displayOrder || a.code.localeCompare(b.code);
 
-function toMeta(e: EntityRow, rows: AttrRow[], rules: DuplicateRuleDto[]): EntityMeta {
+function toMeta(e: EntityRow, rows: AttrRow[], rules: DuplicateRuleDto[], businessRules: BusinessRuleDto[]): EntityMeta {
   const attrs = rows.filter((r) => !r.retiredAt).map(toAttributeDto);
   const sorted = [...attrs].sort(byOrder);
   return {
@@ -72,6 +94,8 @@ function toMeta(e: EntityRow, rows: AttrRow[], rules: DuplicateRuleDto[]): Entit
     editMode: e.editMode, scopeAttrs: [e.scopeAttr1, e.scopeAttr2, e.scopeAttr3] as ScopeAttrs,
     attributes: sorted, owners: parseOwners(e.owners), fields: [...SYSTEM_FIELDS, ...sorted.map(toField)], duplicateRules: rules,
     retiredAttributes: rows.filter((r) => r.retiredAt).map(toAttributeDto).sort(byOrder),
+    rules: [...businessRules].sort(byPriority), rulesChangedAt: e.rulesChangedAt ? e.rulesChangedAt.toISOString() : null,
+    rulesValidatedAt: e.rulesValidatedAt ? e.rulesValidatedAt.toISOString() : null,
   };
 }
 
@@ -84,7 +108,8 @@ export async function loadEntity(db: sql.ConnectionPool | sql.Transaction, model
   if (!row) return null;
   const a = await rq().input('id', sql.UniqueIdentifier, row.id).query<AttrRow>(`${ATTR_SELECT} WHERE a.entityId = @id`);
   const r = await rq().input('id', sql.UniqueIdentifier, row.id).query<RuleRow>(`${RULE_SELECT} WHERE entityId = @id`);
-  return toMeta(row, a.recordset, r.recordset.map(parseRule).sort(byName));
+  const b = await rq().input('id', sql.UniqueIdentifier, row.id).query<BusinessRuleRow>(`${BUSINESS_RULE_SELECT} WHERE entityId = @id`);
+  return toMeta(row, a.recordset, r.recordset.map(parseRule).sort(byName), b.recordset.map(rowToRule));
 }
 
 /** Explicit field-access overrides for one entity, from mdm.AttributePermission. */
@@ -97,21 +122,29 @@ export async function loadRules(db: sql.ConnectionPool | sql.Transaction, modelC
   return r.recordset;
 }
 
-export interface CatalogModel { code: string; name: string; description: string | null; owners: string[]; entities: EntityMeta[] }
+export interface CatalogModel {
+  code: string; name: string; description: string | null; owners: string[]; entities: EntityMeta[]; hierarchies: HierarchyDto[]; lock: ModelLock | null;
+}
 
 /** Everything; small by nature (metadata, not members). getCatalog filters by access. */
 export async function loadAll(db: sql.ConnectionPool): Promise<CatalogModel[]> {
-  const models = (await db.request().query<{ code: string; name: string; description: string | null; owners: string | null }>(
-    'SELECT code, name, description, owners FROM mdm.Model ORDER BY name, code')).recordset;
+  const models = (await db.request().query<{ code: string; name: string; description: string | null; owners: string | null;
+    lockedBy: string | null; lockedAt: Date | null; lockNote: string | null }>(
+    'SELECT code, name, description, owners, lockedBy, lockedAt, lockNote FROM mdm.Model ORDER BY name, code')).recordset;
   const entities = (await db.request().query<EntityRow>(`${ENTITY_SELECT} ORDER BY e.name, e.code`)).recordset;
   const attrs = (await db.request().query<AttrRow>(ATTR_SELECT)).recordset;
   const byEntity = new Map<string, AttrRow[]>();
   for (const a of attrs) byEntity.set(a.entityId, [...(byEntity.get(a.entityId) ?? []), a]);
   const rules = new Map<string, DuplicateRuleDto[]>();
   for (const r of (await db.request().query<RuleRow>(RULE_SELECT)).recordset) rules.set(String(r.entityId), [...(rules.get(String(r.entityId)) ?? []), parseRule(r)]);
-  return models.map((m) => ({
+  const business = new Map<string, BusinessRuleDto[]>();
+  for (const r of (await db.request().query<BusinessRuleRow>(BUSINESS_RULE_SELECT)).recordset) business.set(String(r.entityId), [...(business.get(String(r.entityId)) ?? []), rowToRule(r)]);
+  const hierarchies = (await db.request().query<Parameters<typeof rowToHierarchy>[0] & { modelCode: string }>(`${HIERARCHY_SELECT} ORDER BY h.name, h.code`)).recordset;
+  return models.map(({ lockedBy, lockedAt, lockNote, ...m }) => ({
     ...m,
+    lock: lockedBy && lockedAt ? { by: lockedBy, at: lockedAt.toISOString(), note: lockNote } : null,
+    hierarchies: hierarchies.filter((h) => h.modelCode === m.code).map(rowToHierarchy),
     owners: parseOwners(m.owners),
-    entities: entities.filter((e) => e.modelCode === m.code).map((e) => toMeta(e, byEntity.get(e.id) ?? [], (rules.get(String(e.id)) ?? []).sort(byName))),
+    entities: entities.filter((e) => e.modelCode === m.code).map((e) => toMeta(e, byEntity.get(e.id) ?? [], (rules.get(String(e.id)) ?? []).sort(byName), business.get(String(e.id)) ?? [])),
   }));
 }

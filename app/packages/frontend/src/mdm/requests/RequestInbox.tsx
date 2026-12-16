@@ -5,7 +5,7 @@ import { mdm, type MdmInput } from '@/lib/mdm';
 import {
   Button, controlClass, DataTable, Dialog, EmptyState, ErrorState, Field, FormErrors, formatDateTime, LoadingState, Notice, PageHeader,
 } from '@/ui';
-import { useAction } from '../form';
+import { lockReason, useAction } from '../form';
 import { KIND_LABEL, REASON_REQUIRED, STALE_TEXT, STATE_LABEL } from '../lifecycle';
 import { formatRoute } from '../route';
 
@@ -109,6 +109,9 @@ export function RequestInbox({ catalog, tab, onDecided }: { catalog: CatalogDto;
   const tabLink = 'border-b-2 border-transparent px-1 pb-1.5 text-130 hover:text-foreground aria-[current=page]:border-primary aria-[current=page]:font-semibold';
 
   const rows = list?.rows ?? [];
+  // Approving waits on a locked model; rejecting stays allowed.
+  const lockedOut = catalog.models.filter((m) => lockReason(m) && rows.some((r) => selected.has(r.id) && r.modelCode === m.code))
+    .map((m) => `${m.name}: ${lockReason(m)}. Approving waits until the model is unlocked.`);
   // Rows from one grid save, on this page: the shortcut sits on the first of them.
   const batchOf = (r: ChangeRequestSummary) => rows.filter((x) => x.batchId === r.batchId).map((x) => x.id);
   const firstOfBatch = (r: ChangeRequestSummary, i: number) => r.batchId !== null && rows.findIndex((x) => x.batchId === r.batchId) === i;
@@ -144,10 +147,11 @@ export function RequestInbox({ catalog, tab, onDecided }: { catalog: CatalogDto;
         {deciding && rows.length > 0 && (
           <div className="ml-auto flex gap-2">
             <Button variant="secondary" disabled={selected.size === 0} onClick={() => { setReasonError(undefined); setRejectCount(selected.size); setRejecting(true); }}>Reject selected</Button>
-            <Button disabled={selected.size === 0} busy={busy && !rejecting} onClick={() => decide('approve')}>Approve selected</Button>
+            <Button disabled={selected.size === 0 || lockedOut.length > 0} busy={busy && !rejecting} onClick={() => decide('approve')}>Approve selected</Button>
           </div>
         )}
       </div>
+      {lockedOut.length > 0 && <Notice tone="info">{lockedOut.map((t) => <p key={t}>{t}</p>)}</Notice>}
 
       {error && <ErrorState title="The change requests could not load." message={error} onRetry={() => setReloads((n) => n + 1)} />}
       {!error && !list && <LoadingState label="Loading change requests…" />}

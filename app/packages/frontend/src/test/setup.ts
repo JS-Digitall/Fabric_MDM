@@ -6,10 +6,14 @@
 //-----------------------------------------------------------------------
 
 import '@testing-library/jest-dom';
+import { configure } from '@testing-library/react';
 import { expect } from 'vitest';
 import * as axeMatchers from 'vitest-axe/matchers';
 
 expect.extend(axeMatchers);
+
+// The default 1 s for findBy/waitFor is too tight on shared CI runners (a full app render took 1021 ms).
+configure({ asyncUtilTimeout: 5000 });
 
 // vitest-axe ships its typings for the old `Vi` namespace; register them on vitest's own.
 declare module 'vitest' {

@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
-import type { AttributeDto, FieldError, MemberValue, Result } from '@rayfin-app/shared';
-import { formatDate, formatDecimal } from '@/ui';
+import type { AttributeDto, EntityDto, FieldError, MemberValue, ModelDto, ModelLock, Result, ValidationIssue } from '@rayfin-app/shared';
+import { formatDate, formatDateTime, formatDecimal } from '@/ui';
 
 /** Runs a Function that returns `Result`, tracking busy state and field errors. */
 export function useAction() {
@@ -51,3 +51,24 @@ export function show(v: MemberValue | undefined, attr?: AttributeDto) {
   if (attr?.dataType === 'date') return formatDate(String(v));
   return String(v);
 }
+
+/** `name`, `code` or an attribute code, as the user knows it. */
+export const fieldLabel = (f: string, attrs: AttributeDto[]) => (f === 'name' ? 'Name' : f === 'code' ? 'Code' : attrs.find((a) => a.code === f)?.name ?? f);
+
+/** A rule issue as text: its template with the params filled in, the field by name. A masked issue has no params and reads as given. */
+export const issueText = (i: ValidationIssue, attrs: AttributeDto[]) => {
+  const text = i.template.replace(/\{(\w+)\}/g, (m, k: string) => (k in i.params ? (k === 'field' ? fieldLabel(i.params[k], attrs) : i.params[k]) : m));
+  return i.ruleName ? `${i.ruleName}: ${text}` : text;
+};
+
+/** Issues counted, the stored "{n} more issues" marker as the n it stands for. */
+export const issueCount = (issues: ValidationIssue[]) => issues.reduce((n, i) => n + (i.ruleId === null && i.template === '{n} more issues' ? Number(i.params.n) : 1), 0);
+
+/** Administrators only: a rule changed after the last finished validate all began, so stored outcomes may be out of date. */
+export const rulesChanged = (e: EntityDto) => !!e.rulesChangedAt && (!e.rulesValidatedAt || e.rulesChangedAt > e.rulesValidatedAt);
+
+/** "Locked by {by} since {at}", the banner's words for a model lock (E12). */
+export const lockText = (l: ModelLock) => `Locked by ${l.by} since ${formatDateTime(l.at)}`;
+
+/** Why the caller may not write members of `model` now: it is locked and they are not a model administrator. Null when nothing holds them off. The server still enforces it. */
+export const lockReason = (model: ModelDto | undefined) => (model?.lock && !model.canAdmin ? lockText(model.lock) : null);

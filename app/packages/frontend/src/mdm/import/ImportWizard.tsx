@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { CircleAlert, TriangleAlert } from 'lucide-react';
-import type { EntityDto, FieldError, ImportChange, ImportRow } from '@rayfin-app/shared';
+import type { EntityDto, FieldError, ImportChange, ImportRow, ValidationIssue } from '@rayfin-app/shared';
 import { mdm } from '@/lib/mdm';
 import { cn } from '@/lib/utils';
+import { issueText } from '../form';
 import { chunk } from '../grid-edit';
 import { formatRoute } from '../route';
 import { Button, controlClass, DataTable, Dialog, formatInt, Notice, StageStrip } from '@/ui';
@@ -13,7 +14,7 @@ const CHUNK = 500; // previewImport and importMembers refuse more rows per call
 const STAGES = [{ id: 'file', label: 'File' }, { id: 'map', label: 'Map columns' }, { id: 'preview', label: 'Preview' }, { id: 'done', label: 'Done' }];
 type Step = 'file' | 'map' | 'preview' | 'done';
 type Action = 'create' | 'update' | 'unchanged' | 'error';
-type Checked = { line: number; code: string; row?: ImportRow; action: Action; baseVersion: number | null; changes: ImportChange[]; errors: FieldError[]; duplicates?: string[]; duplicatesUnchecked?: true };
+type Checked = { line: number; code: string; row?: ImportRow; action: Action; baseVersion: number | null; changes: ImportChange[]; errors: FieldError[]; duplicates?: string[]; duplicatesUnchecked?: true; warnings?: ValidationIssue[] };
 type Outcome = { created: number; updated: number; requested: number; failures: Map<number, string>; sent: number; total: number; error: string | null; failedCall?: boolean };
 type Progress = { verb: 'Checking' | 'Importing'; n: number; total: number };
 
@@ -101,7 +102,7 @@ function Wizard({ modelCode, entity, onClose }: { modelCode: string; entity: Ent
           const { line, row } = part[i];
           out.push(r.action === 'error'
             ? { line, code: row.code, row, action: 'error', baseVersion: null, changes: [], errors: r.errors }
-            : { line, code: row.code, row, action: r.action, baseVersion: r.baseVersion, changes: r.changes, errors: [], duplicates: r.duplicates, duplicatesUnchecked: r.duplicatesUnchecked });
+            : { line, code: row.code, row, action: r.action, baseVersion: r.baseVersion, changes: r.changes, errors: [], duplicates: r.duplicates, duplicatesUnchecked: r.duplicatesUnchecked, warnings: r.warnings });
         });
         setProgress((p) => p && { ...p, n: p.n + part.length });
       }
@@ -254,7 +255,8 @@ function Wizard({ modelCode, entity, onClose }: { modelCode: string; entity: Ent
                     ? <div>{c.errors.map((e, i) => <div key={i}>{describe([e])}</div>)}</div>
                     : <div>{c.changes.map((ch) => <div key={ch.field}>{`${fieldName(ch.field)}: ${ch.from === null ? '–' : String(ch.from)} → ${String(ch.to)}`}</div>)}
                       {!!c.duplicates?.length && <div className="inline-flex items-center gap-1"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-status-draft" />{`Possible duplicate of ${c.duplicates.join(', ')}`}</div>}
-                      {c.duplicatesUnchecked && <div className="text-muted-foreground">Not checked for duplicates</div>}</div>,
+                      {c.duplicatesUnchecked && <div className="text-muted-foreground">Not checked for duplicates</div>}
+                      {c.warnings?.map((w, i) => <div key={i} className="inline-flex items-center gap-1"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-status-draft" />{issueText(w, entity.attributes)}</div>)}</div>,
                 }))} />
             </div>
           </>}

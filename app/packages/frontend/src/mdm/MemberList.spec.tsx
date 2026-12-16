@@ -2,8 +2,9 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { getGridApi } from 'ag-grid-community';
 import { axe } from 'vitest-axe';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { MemberQuery } from '@rayfin-app/shared';
 import { mdm } from '@/lib/mdm';
-import { catalogFixture, memberFixture, requestFixture } from './fixtures';
+import { catalogFixture, lockedCatalogFixture, memberFixture, requestFixture } from './fixtures';
 import { formatDecimal, formatInt } from '@/ui';
 import { MemberList } from './MemberList';
 
@@ -150,6 +151,36 @@ describe('MemberList', () => {
     expect(status.querySelector('[aria-hidden]')).not.toBeNull();
     expect(screen.getByText('C3').closest('.ag-row')).toHaveClass('is-retired');
     expect(screen.getByText('C1').closest('.ag-row')).not.toHaveClass('is-retired');
+  });
+
+  it('shows rule outcomes with an issue count on rows with warnings', async () => {
+    const issue = { ruleId: 'b1', ruleName: 'R', field: 'segment', template: '{field} is required', params: { field: 'segment', rule: 'R' } };
+    mdmMock.mockResolvedValue({ rows: [
+      memberFixture('C1', { validationStatus: 'warnings', validationIssues: [issue, issue] }),
+      memberFixture('C2', { validationStatus: 'valid' }),
+      memberFixture('C3', { validationStatus: 'warnings', validationIssues: [issue, { ruleId: null, ruleName: null, field: null, template: '{n} more issues', params: { n: '4' } }] }),
+    ], nextCursor: null });
+    const { container } = renderList();
+    await screen.findByText('C3');
+    const cell = (code: string) => document.querySelector(`.ag-row[row-id="id-${code}"] [col-id="validationStatus"]`)!;
+    expect(cell('C1')).toHaveTextContent('2 issues');
+    expect(cell('C2')).toHaveTextContent('Valid');
+    expect(cell('C3')).toHaveTextContent('5 issues');
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it('filters to members with warnings', async () => {
+    renderList();
+    await screen.findByText('C1');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Has warnings' }));
+    await waitFor(() => expect((lastQuery() as MemberQuery).filters).toContainEqual({ field: 'validationStatus', op: 'eq', value: 'warnings' }));
+  });
+
+  it('tells administrators the stored outcomes are out of date', async () => {
+    const catalog = catalogFixture();
+    Object.assign(catalog.models[0].entities[1], { rulesChangedAt: '2026-12-15T10:00:00Z', rulesValidatedAt: null });
+    render(<MemberList catalog={catalog} modelCode="crm" entityCode="Customer" />);
+    expect(await screen.findByText('Rules changed since the last validate all')).toBeVisible();
   });
 
   it('hides masked values, and does not sort by a field the caller cannot read everywhere', async () => {
@@ -476,6 +507,41 @@ describe('MemberList', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
       await waitFor(() => expect(box).toBeEnabled());
       expect(onChangedCount).toHaveBeenLastCalledWith(0);
+    });
+  });
+
+  describe('on a locked model', () => {
+    const cell = (code: string, col: string) => document.querySelector(`.ag-row[row-id="id-${code}"] [col-id="${col}"]`) as HTMLElement;
+
+    it('a non-administrator cannot edit cells, import or add members', async () => {
+      render(<MemberList catalog={lockedCatalogFixture(false)} modelCode="crm" entityCode="Customer" />);
+      await screen.findByText('C1', {}, { timeout: 5000 });
+      fireEvent.doubleClick(cell('C1', 'segment'), { detail: 2 });
+      expect(cell('C1', 'segment').querySelector('input')).toBeNull();
+      expect(screen.getByRole('button', { name: 'Import' })).toBeDisabled();
+      expect(screen.queryByRole('link', { name: 'New member' })).toBeNull();
+    });
+
+    it('a model administrator keeps editing', async () => {
+      render(<MemberList catalog={lockedCatalogFixture(true)} modelCode="crm" entityCode="Customer" />);
+      await screen.findByText('C1', {}, { timeout: 5000 });
+      fireEvent.doubleClick(cell('C1', 'segment'), { detail: 2 });
+      await waitFor(() => expect(cell('C1', 'segment').querySelector('input')).not.toBeNull());
+      expect(screen.getByRole('button', { name: 'Import' })).toBeEnabled();
+      expect(screen.getByRole('link', { name: 'New member' })).toBeVisible();
+    });
+
+    it('edits made before the lock arrived cannot be saved, only discarded', async () => {
+      const { rerender } = render(<MemberList catalog={catalogFixture()} modelCode="crm" entityCode="Customer" />);
+      await screen.findByText('C1', {}, { timeout: 5000 });
+      fireEvent.doubleClick(cell('C1', 'segment'), { detail: 2 });
+      const input = await waitFor(() => { const i = cell('C1', 'segment').querySelector('input'); expect(i).not.toBeNull(); return i!; });
+      fireEvent.input(input, { target: { value: 'ENT' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(await screen.findByRole('button', { name: 'Save all' })).toBeEnabled();
+      rerender(<MemberList catalog={lockedCatalogFixture(false)} modelCode="crm" entityCode="Customer" />);
+      expect(screen.getByRole('button', { name: 'Save all' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Discard' })).toBeEnabled();
     });
   });
 });

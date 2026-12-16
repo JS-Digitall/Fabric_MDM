@@ -1,6 +1,6 @@
 // Retention (B-18, E5): per-category policies applied in batches until a deadline. Shared by applyRetention and the retention job.
-// Never deletes a member's latest version, a pending request, a request a kept version refers to, an entity's latest
-// release, or an outbox event that is not done.
+// Never deletes a member's latest version, a pending request, a request a kept version refers to, an entity's or hierarchy's
+// latest release, a release of a model version, or an outbox event that is not done.
 import sql from 'mssql';
 import type { RetentionCategory, RetentionRun } from '@rayfin-app/shared';
 import { publicationTableName } from './publication.js';
@@ -26,8 +26,11 @@ const FROM: Record<RetentionCategory, string> = {
   changeRequests: `FROM mdm.ChangeRequest c WHERE c.state <> 'pending' AND c.updatedAt < @cut
     AND NOT EXISTS (SELECT 1 FROM mdm.MemberHistory h WHERE h.changeRequestId = c.id)`,
   securityLog: 'FROM mdm.SecurityLog WHERE at < @cut',
-  releases: `FROM mdm.Release r WHERE r.publishedAt < @cut
-    AND r.number < (SELECT MAX(x.number) FROM mdm.Release x WHERE x.modelCode = r.modelCode AND x.entityCode = r.entityCode)`,
+  // Entity and hierarchy releases alike; `code` is the entity or hierarchy code. A release of a model version (E12) is kept.
+  releases: `FROM (SELECT 'entity' AS kind, r.modelCode, r.entityCode AS code, r.number, r.publishedAt FROM mdm.Release r WHERE r.publishedAt < @cut AND r.modelVersion IS NULL
+      AND r.number < (SELECT MAX(x.number) FROM mdm.Release x WHERE x.modelCode = r.modelCode AND x.entityCode = r.entityCode)
+    UNION ALL SELECT 'hierarchy', r.modelCode, r.hierarchyCode, r.number, r.publishedAt FROM mdm.HierarchyRelease r WHERE r.publishedAt < @cut AND r.modelVersion IS NULL
+      AND r.number < (SELECT MAX(x.number) FROM mdm.HierarchyRelease x WHERE x.modelCode = r.modelCode AND x.hierarchyCode = r.hierarchyCode)) r`,
   outbox: `FROM mdm.Outbox WHERE state = 'done' AND at < @cut`,
   attachments: `FROM mdm.ChangeRequestAttachment a JOIN mdm.ChangeRequest c ON c.id = a.changeRequestId WHERE c.state <> 'pending' AND c.updatedAt < @cut`,
 };
@@ -63,18 +66,19 @@ async function pruneReleases(db: sql.ConnectionPool, p: PolicyRow, deadline: num
   let n = 0;
   for (;;) {
     const r = await db.request().input('cut', sql.DateTime2(3), p.cutoff)
-      .query<{ modelCode: string; entityCode: string; number: number }>(`SELECT TOP (50) r.modelCode, r.entityCode, r.number ${FROM.releases} ORDER BY r.publishedAt`);
+      .query<{ kind: 'entity' | 'hierarchy'; modelCode: string; code: string; number: number }>(`SELECT TOP (50) r.kind, r.modelCode, r.code, r.number ${FROM.releases} ORDER BY r.publishedAt`);
     if (!r.recordset.length) return { n, complete: true };
     for (const rel of r.recordset) {
-      const table = publicationTableName(rel.modelCode, rel.entityCode);
+      const table = publicationTableName(rel.modelCode, rel.code);
       const exists = (await db.request().input('t', sql.NVarChar(300), table).query<{ id: number | null }>('SELECT OBJECT_ID(@t) AS id')).recordset[0].id;
       for (let gone = BATCH; exists !== null && gone === BATCH;) {
         if (Date.now() > deadline) return { n, complete: false };
         gone = (await db.request().input('n', sql.Int, rel.number).input('b', sql.Int, BATCH)
           .query(`DELETE TOP (@b) FROM ${table} WHERE releaseNumber = @n`)).rowsAffected[0] ?? 0;
       }
-      await db.request().input('m', sql.NVarChar(64), rel.modelCode).input('e', sql.NVarChar(64), rel.entityCode).input('n', sql.Int, rel.number)
-        .query('DELETE FROM mdm.Release WHERE modelCode = @m AND entityCode = @e AND number = @n');
+      await db.request().input('m', sql.NVarChar(64), rel.modelCode).input('c', sql.NVarChar(64), rel.code).input('n', sql.Int, rel.number)
+        .query(rel.kind === 'entity' ? 'DELETE FROM mdm.Release WHERE modelCode = @m AND entityCode = @c AND number = @n'
+          : 'DELETE FROM mdm.HierarchyRelease WHERE modelCode = @m AND hierarchyCode = @c AND number = @n');
       n += 1;
       if (Date.now() > deadline) return { n, complete: false };
     }

@@ -8,7 +8,7 @@ const MDM_FUNCTION_NAMES = ['getCatalog', 'createModel', 'createEntity', 'addAtt
   'listAccess', 'grantAccess', 'updateAccess', 'revokeAccess', 'listScopeValues', 'getFieldAccess', 'setFieldAccess', 'getSecurityLog', 'setOwners',
   'submitChangeRequest', 'submitChangeRequests', 'updateChangeRequest', 'withdrawChangeRequest', 'decideChangeRequest', 'decideChangeRequests',
   'listChangeRequests', 'getChangeRequest', 'addChangeRequestComment', 'rollbackMember', 'previewImport', 'importMembers',
-  'saveDuplicateRule', 'deleteDuplicateRule', 'findDuplicates', 'publishEntity', 'listReleases',
+  'saveDuplicateRule', 'deleteDuplicateRule', 'listBusinessRules', 'saveBusinessRule', 'deleteBusinessRule', 'saveHierarchy', 'deleteHierarchy', 'getHierarchyChildren', 'readHierarchy', 'publishHierarchy', 'listHierarchyReleases', 'lockModel', 'unlockModel', 'commitModel', 'listModelVersions', 'validateMembers', 'findDuplicates', 'publishEntity', 'listReleases',
   'getRetention', 'setRetention', 'applyRetention', 'runJobs', 'listJobs', 'setJobEnabled', 'retryOutbox', 'getNotifications', 'setNotifications', 'raiseAlerts', 'addChangeRequestAttachment', 'getChangeRequestAttachment', 'deleteChangeRequestAttachment'] as const satisfies readonly (keyof MdmFunctionsSchema)[];
 
 interface MetaFn { functionName: string; delegateParameters: { name: string; type: string; isFabricParameter: boolean }[] }
@@ -29,10 +29,10 @@ test('every registered function takes exactly one parameter named input', () => 
 });
 
 test('there is no delete function', () => {
-  // B-06: members are never deleted. Duplicate rules are configuration, like access grants; an attachment is removed
+  // B-06: members are never deleted. Duplicate and business rules and hierarchies are configuration, like access grants; an attachment is removed
   // only by its uploader while the request is open (E8).
   // applyRetention (B-18) deletes only old versions and closed requests, never a member's latest version.
-  const config = new Set(['deleteDuplicateRule', 'deleteChangeRequestAttachment']);
+  const config = new Set(['deleteDuplicateRule', 'deleteBusinessRule', 'deleteHierarchy', 'deleteChangeRequestAttachment']);
   expect(meta.functions.filter((f) => /delete|remove|purge/i.test(f.functionName) && !config.has(f.functionName))).toEqual([]);
 });
 

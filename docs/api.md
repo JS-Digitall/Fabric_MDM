@@ -103,6 +103,8 @@ interface FieldError { field: string | null; code: FieldErrorCode; message: stri
 | `lastAdmin` | The change would remove the last administrator |
 | `approvalRequired` | The entity needs approval: submit a change request instead |
 | `pending` | The member already has an open change request |
+| `rule` | A business rule refused the change; the message names the rule, or says the failure is on a field you cannot see |
+| `locked` | The model is locked: only model administrators change its members, submit, edit or approve change requests until it is unlocked or committed (rejecting is still allowed). `params`: `model`, `by`, `at` |
 
 **Refusals are thrown.** These include no role on the entity, an unknown model or entity, a filter on a field you cannot read, and an invalid identifier. They arrive as a `FunctionsError` from `@microsoft/rayfin-functions`. Catch it and log it. Do not retry these refusals: the same input fails again. Other thrown errors (an unexpected server error, a timeout) may be temporary.
 
@@ -148,7 +150,7 @@ Read the catalog at the start of each run, not once at build time, because admin
 - Paging is keyset based: the cursor holds the last row's sort values plus `id`. With the default order (`id`) or a sort on a field that does not change during the run, it never skips or repeats a member while other people edit. When you sort on a field that can change (`name`, `modifiedAt`, an attribute), a member edited mid-run can come back on a later page or, if it moves before the cursor, be missed until the next run. Make your downstream upsert idempotent.
 - Filter operators: `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `contains`, `startsWith`, `in` (at most 500 values) and `isNull` (`value: false` means "is not null").
 - `search` matches the start of `code` or `name`, which uses their indexes. Start it with `*` to match anywhere (`*GmbH`); that reads the whole entity, so it is slower on large ones.
-- Besides attributes, you can filter and sort on the system fields `code`, `name`, `status`, `version`, `modifiedBy` and `modifiedAt`.
+- Besides attributes, you can filter and sort on the system fields `code`, `name`, `status`, `version`, `modifiedBy`, `modifiedAt` and `validationStatus` (`{ field: 'validationStatus', op: 'eq', value: 'warnings' }`).
 
 **A `MemberRow`** has these fields:
 
@@ -164,6 +166,8 @@ Read the catalog at the start of each run, not once at build time, because admin
 | `values` | Attribute code → value |
 | `masked` | Attribute codes left out of `values` because the account may not read them |
 | `pending` | Present when the member has an open change request |
+| `validationStatus` | `valid`, `warnings` or `notValidated` (not saved or validated since rules apply) |
+| `validationIssues` | The warnings of the last save: `{ ruleId, ruleName, field, template, params }`. An issue on a field you may not read shows as "An issue on a field you can't see" with `field`, `ruleId` and `ruleName` null |
 
 A value that is not in `values` and is listed in `masked` is hidden, not empty.
 
@@ -177,6 +181,21 @@ Some changes do not touch `modifiedAt`, so the watermark does not see them. Run 
 **One member and its history.**
 - `getMember` returns one member by `code`, or `null`.
 - `getMemberHistory` returns every version, newest first. Each version records who changed it, when, and through which `channel`: `ui`, `grid`, `import`, `api` or `rollback`.
+
+**Reading a hierarchy.** A derived hierarchy (listed per model under `hierarchies` in `getCatalog`) is a tree over reference attributes: its top nodes are the members of the top level's entity (for a recursive top level, those with an empty recursive attribute), and each node's children are the members below that point to it.
+
+```ts
+getHierarchyChildren({ modelCode, hierarchyCode, parent: { level, code } | 'none' | null, pageSize, after? })
+// → { nodes: HierarchyNode[], nextCursor: string | null, hasNone: boolean }
+readHierarchy({ modelCode, hierarchyCode, pageSize, after? })
+// → { rows: HierarchyRow[], nextCursor: string | null }
+```
+
+- `parent: null` returns the top nodes. `hasNone` is `true` when the `(none)` node has members; it is not a node itself, so ask for its members with `parent: 'none'`.
+- `(none)` holds every member whose parent you cannot see: the reference is empty (at a lower level; at a recursive top level an empty reference makes a top node), points to a retired or missing member or to one outside your row scope, or you may not read the reference attribute (at a recursive top level too, so such a member is never shown as a top node). Such a member keeps its own visible descendants below it. A member of a recursive top level that sits on a loop, below one, or more than 100 levels below a top node or a `(none)` member also goes there directly, once. The hidden parent's code is never returned.
+- A `HierarchyNode` is `{ level, modelCode, entityCode, code, name, hasChildren }`; level 0 is the leaf entity. A `HierarchyRow` is the same without `hasChildren` and with `parentLevel` and `parentCode` (both `null` for top nodes and members of `(none)`). `readHierarchy` returns every node once.
+- Retired members are left out; every other status appears. Results are ordered by level, top first, then code; `pageSize` is clamped to 1–500 and paging is keyset based (pass `nextCursor` as `after`).
+- An unknown hierarchy and one with a level whose entity you cannot read both fail with "Hierarchy not found".
 
 ## 6. Writing back
 
@@ -261,6 +280,8 @@ Some changes do not touch `modifiedAt`, so the watermark does not see them. Run 
 | `previewImport` | Steward or requestor | Dry run of up to 500 rows; nothing is written |
 | `importMembers` | Steward or requestor | Create and update up to 500 rows (channel `import`); on approval entities this creates change requests |
 
+A row may carry `status` (`draft` or `active`). It applies only when the row creates a member, and only on direct entities; on an existing member it is ignored, and on an approval entity it is a row error.
+
 For a system-to-system sync, prefer `updateMembers` or `submitChangeRequests`. The import Functions serve the app's file import.
 
 ### Duplicates
@@ -271,14 +292,59 @@ For a system-to-system sync, prefer `updateMembers` or `submitChangeRequests`. T
 | `saveDuplicateRule` | Administrator (*app administration*) | Create or replace a duplicate rule (at most 10 per entity) |
 | `deleteDuplicateRule` | Administrator (*app administration*) | Delete a duplicate rule |
 
+### Business rules
+
+| Function | Who | What |
+|---|---|---|
+| `listBusinessRules` | Administrator (*app administration*) | The entity's rules, enabled and disabled, by priority then name |
+| `saveBusinessRule` | Administrator (*app administration*) | Create (no `id`) or replace a rule: `name`, `description?`, `enabled`, `priority`, `definition` (`when`, `then`, `else`, `severity`, `message?`). An invalid definition returns field errors |
+| `deleteBusinessRule` | Administrator (*app administration*) | Delete a rule |
+| `validateMembers` | Administrator (*app administration*) | "Validate all": re-runs the enabled rules over every member in code order, 500 per batch, and stores `validationStatus` and `validationIssues` only (no values, history or outbox events). Returns `{ checked, warnings, errors, nextCursor, startedAt }` for the call; it stops before the Function time limit, so call again with `after: nextCursor` and the first call's `startedAt` until `nextCursor` is null. Members breaking an `error` rule are stored as issues with status `warnings`; a `default` or `derive` whose value differs is an issue, never written. One security-log entry (`validate`) per run |
+
+The catalog shows administrators `rulesChangedAt` and `rulesValidatedAt` (start of the last finished validate all); rules changed since the last run when the first is later. Every save and delete marks the entity's rules as changed and writes a security-log entry (`businessRule`). An attribute used by an enabled rule cannot be retired until the rule is disabled or changed. Each member carries `validationStatus` (`valid`, `warnings`, `notValidated`) and `validationIssues`.
+
+Every create and every change of name or values runs the entity's enabled rules, in priority order then by name, on every path: the save Functions, the grid, import, change request submit and approve (approve runs them again on the current member), and rollback. `default` and `derive` set their field even where you may not write it. An `error` rule that fails refuses the save with field errors of code `rule` (`params` name the field and the rule); on a field you may not read the error has `field` null and says "A rule refused this change on a field you can't see". A `warning` rule saves and is stored in `validationIssues`; `previewImport` lists them per row as `warnings`. Status changes do not run rules and keep the stored outcome, so a member breaking a new error rule can still be retired; any other edit of it is refused until it fixes the breach.
+
+A member whose status changes while validate all is running keeps its earlier validation result until its next save or run.
+
+A `default` rule runs after the mandatory checks, so it cannot satisfy a mandatory attribute on create; give the attribute its own default value for that.
+
+### Hierarchies
+
+| Function | Who | What |
+|---|---|---|
+| `saveHierarchy` | Administrator of the model (*app administration*) | Create or replace (by `code`) a derived hierarchy: `code` (entity code rules, unique in the model and never an entity's code), `name`, `description?`, `leaf` (an entity of the model) and 1 to 9 `steps` of reference attributes, bottom up; at most one recursive step, as the last. You must read every level's entity. A bad chain returns field errors. Logged as `hierarchy` |
+| `deleteHierarchy` | Administrator of the model (*app administration*) | Delete a hierarchy. Logged as `hierarchy` |
+| `getHierarchyChildren` | Readers of every level's entity | One page of a node's children, or the top nodes, and whether `(none)` has members (see "Reading a hierarchy" in section 5) |
+| `readHierarchy` | Readers of every level's entity | Every node once with its parent, paged |
+
+`getCatalog` lists a model's hierarchies under `hierarchies`, only those whose every level's entity you can read. An attribute a hierarchy uses cannot be retired until the hierarchy is changed or deleted, and a new entity cannot take a hierarchy's code.
+
 ### Publication
 
 | Function | Who | What |
 |---|---|---|
 | `publishEntity` | Administrator (*app administration*) | Append a snapshot of the entity's active members as the next numbered release; optional `note` (at most 500 characters). Returns the release |
 | `listReleases` | Any role | The entity's releases, newest first |
+| `publishHierarchy` | Administrator of the model (*app administration*) who can read every level's entity (else refused as `Forbidden`, as for save) | Append every node of a hierarchy as the next numbered release (no caller scope: publication sees everything); optional `note` (at most 500 characters). Refused while a step's attribute is sensitive. Returns the release `{ modelCode, hierarchyCode, number, publishedBy, publishedAt, nodeCount, note, modelVersion }` (`modelVersion` is `null`: a release published on its own) |
+| `listHierarchyReleases` | Administrator of the model (*app administration*) | The hierarchy's releases, newest first |
 
 A release is written to the table `pub.<model>_<entity>` in the MDM database, one row per active member, keyed by `releaseNumber` and `code`. Sensitive attributes are left out; reference attributes hold the target's code. An attribute added later is a new column, and older releases hold NULL in it. On Fabric the Lakehouse reaches the table through a shortcut (see [deploy.md](deploy.md)). Analytics reads it there instead of calling the API.
+
+A hierarchy release goes to `pub.<model>_<hierarchy>`, one row per node as `readHierarchy` returns it (`level`, `modelCode`, `entityCode`, `code`, `name`, `parentLevel`, `parentCode`) plus `releaseNumber` and `publishedAt`, keyed by `releaseNumber`, `level` and `code`. The same tree rules apply: retired members are left out (a member below a retired one sits under `(none)` with its subtree), and loop members sit under `(none)` with no parent. Two publications that would share a table name (codes may contain `_`) are refused with `conflict`. Each release emits an outbox event `hierarchy.published` (`entityCode` = the leaf entity, `memberCode` = the hierarchy code, `version` = the release number). The `releases` retention policy prunes hierarchy releases like entity releases, always keeping each hierarchy's latest.
+
+### Lock
+
+| Function | Who | What |
+|---|---|---|
+| `lockModel` | Administrator of the model (*app administration*) | `{ modelCode, note? }` (note at most 500 characters): lock the whole model. Returns `{ by, at, note }`. Locking a locked model is refused with `invalid` on `modelCode`. Logged as `lock` |
+| `unlockModel` | Administrator of the model (*app administration*) | `{ modelCode }`: unlock without committing. Unlocking an open model is refused with `invalid` on `modelCode`. Logged as `unlock` |
+| `commitModel` | Administrator of the model (*app administration*) who can read every level of the model's hierarchies | `{ modelCode, label? }` (label at most 200 characters): in one transaction, publish every entity (empty ones too) and then every hierarchy of the model, in code order, as the next model version, then unlock. Returns `{ number, label, committedBy, committedAt, releases: { kind, code, releaseNumber }[] }`. Logged as `commit` |
+| `listModelVersions` | Any role in the model | The model's versions, newest first, in the same shape |
+
+An entity-only administrator is not an administrator of the model. `getCatalog` shows every reader of a model its lock as `lock: { by, at, note }`, or `null` while it is open. Each lock and unlock emits an outbox event `model.locked` or `model.unlocked` (`modelCode`, `actorEmail`); model events carry an empty `entityCode` (`''`) and no `memberCode`.
+
+**Commit.** Nothing is written unless every check passes; all failures come back together, one field error per entity or hierarchy with `field` = its code: the model is not locked (`invalid` on `modelCode`, alone: "Lock the model before committing"); an entity has non-retired members with warnings ("{entity}: {n} members with warnings", any entity); an entity with an enabled business rule and non-retired members has members not validated, or its rules changed since its last "validate all"; a hierarchy has a sensitive step attribute (`invalid`); another object's releases hold the `pub` table name (`conflict`). A publish that fails mid-commit rolls the whole commit back: no releases, no version, the model stays locked. Each release carries `modelVersion` (also in `listReleases` and `listHierarchyReleases`; `null` for a release published on its own) and emits its usual `release.published` or `hierarchy.published` event; the commit then emits `model.committed` with `version` = the version number. Downstream, `pub.ModelVersion` holds one row per release of each version (`modelCode`, `versionNumber`, `label`, `committedBy`, `committedAt`, `kind`, `code`, `releaseNumber`): join it to the `pub.<model>_<object>` tables on `releaseNumber` to read one version. The `releases` retention policy never prunes a release of a model version.
 
 ### Security
 
@@ -304,7 +370,7 @@ Global administrators only. See [operations.md](operations.md#retention-b-18).
 |---|---|
 | `getRetention` | The retention policies, one per category that has one (`history`, `changeRequests`, `securityLog`, `releases`, `outbox`). `outbox` keeps 30 days unless changed |
 | `setRetention` | Set `keepDays` (30 to 36500) for a category, or `null` to keep it forever. Logged in the security log |
-| `applyRetention` | Delete what the policies allow. `dryRun` (default `true`) only counts. Never deletes a member's latest version, a pending change request, a request a kept version refers to, an entity's latest release, or an outbox event that is not done. Returns per-category counts and `complete: false` when it ran out of time; run it again to continue |
+| `applyRetention` | Delete what the policies allow. `dryRun` (default `true`) only counts. Never deletes a member's latest version, a pending change request, a request a kept version refers to, an entity's or hierarchy's latest release, a release of a model version, or an outbox event that is not done. The `releases` policy covers entity and hierarchy releases alike. Returns per-category counts and `complete: false` when it ran out of time; run it again to continue |
 
 ### Jobs
 

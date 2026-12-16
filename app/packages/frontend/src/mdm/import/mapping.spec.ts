@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { EntityDto } from '@rayfin-app/shared';
+import { HIDDEN } from './export';
 import { autoMap, failedRowsCsv, mappingErrors, toImportRows, type Sheet, type Target } from './mapping';
 
 const a = (code: string, name: string, dataType: string, access = 'write') => ({ code, name, dataType, access }) as never;
@@ -38,6 +39,11 @@ describe('toImportRows', () => {
   it('omits blanks and trims', () => {
     const r = toImportRows(sheet([[' A ', '  ', null]]), t, entity);
     expect(r.rows).toEqual([{ line: 2, row: { code: 'A', values: {} } }]);
+  });
+  it('skips a (hidden) cell exactly like an empty one', () => {
+    const t: Target[] = [{ kind: 'code' }, { kind: 'attr', code: 'city' }, { kind: 'attr', code: 'n' }];
+    expect(toImportRows(sheet([['A', HIDDEN, HIDDEN]]), t, entity).rows).toEqual(toImportRows(sheet([['A', '', '']]), t, entity).rows);
+    expect(toImportRows(sheet([['A', ` ${HIDDEN} `, 7]]), t, entity).rows[0].row).toEqual({ code: 'A', values: { n: 7 } });
   });
   it('formats dates', () => {
     const r = toImportRows(sheet([['A', 'x', new Date('2026-03-01T00:00:00Z')], ['B', 'x', new Date('2026-03-01T10:30:00Z')]]), t, entity);

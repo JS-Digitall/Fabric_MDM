@@ -41,7 +41,7 @@ Deploy again (`rayfin up`) afterwards.
 
 ## 4. Load the configuration
 
-The configuration (models, entities, attributes, field rules, duplicate rules and, optionally, reference members) moves as a JSON package. Roles, owners and ordinary members are not part of it.
+The configuration (models, entities, attributes, field rules, duplicate rules, business rules, hierarchies and, optionally, reference members) moves as a JSON package. Roles, owners and ordinary members are not part of it.
 
 **A new client** can start from the sample "Customers" model in [`samples/customer-model.json`](../samples/customer-model.json): a `Country` reference entity with five countries, and a `Customer` entity with approval switched on, a sensitive credit limit, a field rule and a duplicate rule. Edit a copy to fit the client, or build the model in the app and skip this step.
 

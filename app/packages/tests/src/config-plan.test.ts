@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import type { CatalogDto, EntityDto, FieldRule, Role } from '@rayfin-app/shared';
+import type { BusinessRuleDto, CatalogDto, EntityDto, FieldRule, Role } from '@rayfin-app/shared';
 import { buildPackage, planConfig, referenceToImport, validatePackage, type ConfigPackage, type TargetState } from '../../ops/src/config.js';
 
 const pkg = (): ConfigPackage => ({
@@ -39,7 +39,7 @@ function targetOf(p: ConfigPackage): TargetState {
   const catalog: CatalogDto = {
     caller: { email: 'a@x', canCreateModels: true, assignments: [] },
     models: p.models.map((m) => ({
-      code: m.code, name: m.name, description: m.description, canAdmin: true, owners: [],
+      code: m.code, name: m.name, description: m.description, canAdmin: true, owners: [], hierarchies: [], lock: null,
       entities: m.entities.map((e): EntityDto => {
         rules[`${m.code}.${e.code}`] = [
           ...e.fieldAccess.map((r) => ({ ...r, isDefault: false })),
@@ -191,5 +191,98 @@ describe('validatePackage', () => {
     expect(() => validatePackage({ format: 'x' })).toThrow(/format/);
     expect(() => validatePackage({ ...pkg(), version: 2 })).toThrow(/version/);
     expect(validatePackage(JSON.parse(JSON.stringify(pkg())))).toEqual(pkg());
+  });
+  describe('business rules', () => {
+    const rule = (over: Partial<NonNullable<ConfigPackage['models'][1]['entities'][0]['businessRules']>[0]> = {}) => ({
+      name: 'Credit needs country', description: null, enabled: true, priority: 10,
+      definition: { when: { field: 'country', op: 'notBlank' as const }, then: [{ kind: 'required' as const, field: 'creditLimit' }], else: [], severity: 'error' as const }, ...over,
+    });
+    const withRule = (r = rule()) => { const p = pkg(); p.models[1].entities[0].businessRules = [r]; return p; };
+    const tgt = (p: ConfigPackage, rules: Partial<BusinessRuleDto>[] = []): TargetState => ({
+      ...targetOf(p),
+      businessRules: { 'CRM.Customer': rules.map((r, i) => ({ id: `br-${i}`, ...rule(), updatedBy: 'a@x', updatedAt: '2026-12-09T12:00:00.000Z', ...r })) },
+    });
+
+    test('a missing rule is added; an equal one needs nothing', () => {
+      const p = withRule();
+      expect(planConfig(p, tgt(p)).steps).toEqual([{ fn: 'saveBusinessRule', input: { modelCode: 'CRM', entityCode: 'Customer', ...rule() }, why: expect.any(String) }]);
+      expect(planConfig(p, tgt(p, [rule()])).steps).toEqual([]);
+    });
+
+    test('a changed rule is replaced by id; a target-only rule is noted and kept', () => {
+      const p = withRule();
+      const plan = planConfig(p, tgt(p, [{ priority: 99 }, { name: 'Local' }]));
+      expect(plan.steps).toEqual([{ fn: 'saveBusinessRule', input: { modelCode: 'CRM', entityCode: 'Customer', id: 'br-0', ...rule() }, why: expect.any(String) }]);
+      expect(plan.notes).toEqual([expect.stringContaining('Local')]);
+    });
+
+    test('a rule naming an attribute retired in the target is a conflict', () => {
+      const p = withRule();
+      const t = tgt(p);
+      const customer = t.catalog.models[1].entities[0];
+      customer.attributes = customer.attributes.filter((a) => a.code !== 'creditLimit');
+      customer.retired = [{ code: 'creditLimit', name: 'Credit limit' }];
+      const plan = planConfig(p, t);
+      expect(fns(plan)).not.toContain('saveBusinessRule');
+      expect(plan.conflicts).toEqual(expect.arrayContaining([expect.stringContaining('business rule "Credit needs country"')]));
+    });
+
+    test('buildPackage exports rules without ids; a package without them plans as before', () => {
+      const p = withRule();
+      const t = tgt(p, [rule()]);
+      const built = buildPackage(t.catalog, t.rules, undefined, new Date('2026-12-09T12:00:00.000Z'), t.businessRules);
+      expect(built).toEqual(p);
+      expect(planConfig(pkg(), tgt(pkg(), [])).steps).toEqual([]);
+    });
+  });
+  describe('hierarchies', () => {
+    const geo = (over: Partial<NonNullable<ConfigPackage['models'][1]['hierarchies']>[0]> = {}) => ({
+      code: 'Geo', name: 'By country', description: null, leaf: { modelCode: 'CRM', entityCode: 'Customer' }, steps: [{ attributeCode: 'country' }], ...over,
+    });
+    const withGeo = (h = geo()) => { const p = pkg(); p.models[1].hierarchies = [h]; return p; };
+    const tgt = (p: ConfigPackage, hs: ReturnType<typeof geo>[] = []): TargetState => {
+      const t = targetOf(p);
+      t.catalog.models[1].hierarchies = hs.map((h) => ({ ...h, updatedBy: 'a@x', updatedAt: '2026-12-15T12:00:00.000Z' }));
+      return t;
+    };
+
+    test('a missing hierarchy is saved after every attribute; an equal one needs nothing', () => {
+      const plan = planConfig(withGeo(), empty());
+      expect(plan.conflicts).toEqual([]);
+      expect(plan.steps.at(-1)).toEqual({ fn: 'saveHierarchy', input: { modelCode: 'CRM', ...geo() }, why: expect.any(String) });
+      expect(fns(plan).lastIndexOf('addAttribute')).toBeLessThan(fns(plan).indexOf('saveHierarchy'));
+      expect(planConfig(withGeo(), tgt(withGeo(), [geo()]))).toEqual({ steps: [], conflicts: [], notes: [] });
+    });
+
+    test('a changed hierarchy is replaced; a target-only one is noted and kept', () => {
+      const p = withGeo();
+      const plan = planConfig(p, tgt(p, [geo({ name: 'Old' }), geo({ code: 'Local' })]));
+      expect(plan.steps).toEqual([{ fn: 'saveHierarchy', input: { modelCode: 'CRM', ...geo() }, why: expect.any(String) }]);
+      expect(plan.notes).toEqual([expect.stringContaining('"Local"')]);
+    });
+
+    test('a level whose model or attribute exists in neither the package nor the target is a conflict', () => {
+      const noAttr = withGeo(geo({ steps: [{ attributeCode: 'country' }, { attributeCode: 'continent' }] }));
+      const a = planConfig(noAttr, empty());
+      expect(fns(a)).not.toContain('saveHierarchy');
+      expect(a.conflicts).toEqual([expect.stringContaining('hierarchy "Geo"')]);
+      const noModel = withGeo();
+      noModel.models.splice(0, 1);
+      const b = planConfig(noModel, empty());
+      expect(fns(b)).not.toContain('saveHierarchy');
+      expect(b.conflicts).toEqual([expect.stringContaining('GEO.Country')]);
+      // The target supplies what the package leaves out.
+      const geoOnly = pkg();
+      expect(fns(planConfig(noModel, targetOf(geoOnly)))).toContain('saveHierarchy');
+    });
+
+    test('buildPackage exports hierarchies; a package without them plans as before', () => {
+      const p = withGeo();
+      const t = tgt(p, [geo()]);
+      expect(buildPackage(t.catalog, t.rules, undefined, new Date('2026-12-09T12:00:00.000Z'))).toEqual(p);
+      const plain = planConfig(pkg(), tgt(pkg(), [geo()]));
+      expect(plain.steps).toEqual([]);
+      expect(plain.notes).toEqual([expect.stringContaining('"Geo"')]);
+    });
   });
 });

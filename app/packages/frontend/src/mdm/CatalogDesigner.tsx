@@ -3,7 +3,10 @@ import type { CatalogDto, EntityDto, ModelDto, ScopeAttrs } from '@rayfin-app/sh
 import { mdm } from '@/lib/mdm';
 import { AttributeEditor } from './AttributeEditor';
 import { AttributeForm } from './AttributeForm';
+import { BusinessRules } from './BusinessRules';
 import { DuplicateRules } from './DuplicateRules';
+import { Hierarchies } from './Hierarchies';
+import { ModelLock } from './ModelLock';
 import { formatRoute } from './route';
 import { Button, controlClass, DataTable, EmptyState, Field, FormErrors, PageHeader } from '@/ui';
 import { useAction } from './form';
@@ -86,6 +89,8 @@ function ModelView({ catalog, model, onChanged }: { catalog: CatalogDto; model: 
       </header>
       {model.entities.length === 0 && <EmptyState title="This model has no entities yet." />}
       {model.entities.map((e) => <EntityCard key={e.code} catalog={catalog} model={model} entity={e} onChanged={onChanged} />)}
+      <Hierarchies catalog={catalog} model={model} onSaved={onChanged} />
+      <ModelLock model={model} onChanged={onChanged} />
       {model.canAdmin && <NewEntityForm modelCode={model.code} onCreated={onChanged} />}
     </div>
   );
@@ -118,6 +123,7 @@ function EntityCard({ catalog, model, entity, onChanged }: { catalog: CatalogDto
       {entity.canAdmin && <EditModeSwitch model={model} entity={entity} onSaved={onChanged} />}
       {entity.canAdmin && attrs.length > 0 && <ScopePicker model={model} entity={entity} onSaved={onChanged} />}
       {entity.canAdmin && <DuplicateRules model={model} entity={entity} onSaved={onChanged} />}
+      {entity.canAdmin && <BusinessRules model={model} entity={entity} onSaved={onChanged} />}
       {entity.canAdmin && (attrs.length > 0 || !!entity.retired?.length) && <AttributeEditor modelCode={model.code} entity={entity} onSaved={onChanged} />}
       {entity.canAdmin && <AttributeForm catalog={catalog} modelCode={model.code} entityCode={entity.code} onAdded={onChanged} />}
     </section>

@@ -5,6 +5,7 @@ import { useAppTheme } from '@/hooks/use-theme';
 import { mdm } from '@/lib/mdm';
 import { CatalogDesigner } from './CatalogDesigner';
 import { EntityWorkspace } from './EntityWorkspace';
+import { HierarchyView } from './HierarchyView';
 import { JobStatusPanel } from './JobStatusPanel';
 import { MyAccess } from './MyAccess';
 import { RequestDetail } from './requests/RequestDetail';
@@ -12,7 +13,8 @@ import { RequestInbox } from './requests/RequestInbox';
 import { SecurityScreen } from './security/SecurityScreen';
 import { formatRoute, useRoute, type Route } from './route';
 import { appName, logo } from '@/brand';
-import { Button, ErrorState, LoadingState } from '@/ui';
+import { Button, ErrorState, LoadingState, Notice } from '@/ui';
+import { lockText } from './form';
 
 type Load = { state: 'loading' } | { state: 'error'; message: string } | { state: 'ready'; catalog: CatalogDto };
 
@@ -63,6 +65,7 @@ export function AppShell() {
           {isDark ? <Sun className="size-4" /> : <Moon className="size-4" />}
         </Button>
       </header>
+      {catalog && <LockBanner catalog={catalog} route={route} />}
       <div className="flex min-h-0 flex-1">
         {catalog && <Rail catalog={catalog} route={route} waiting={waiting} />}
         <main className={workspace && catalog ? 'flex min-w-0 flex-1 flex-col bg-card' : 'min-w-0 flex-1 overflow-auto p-6'}>
@@ -100,6 +103,17 @@ function Breadcrumb({ catalog, route }: { catalog: CatalogDto; route: Route }) {
   );
 }
 
+/** On every page of a locked model: who locked it, since when, and their note. */
+function LockBanner({ catalog, route }: { catalog: CatalogDto; route: Route }) {
+  const lock = catalog.models.find((m) => m.code === routeModel(route))?.lock;
+  if (!lock) return null;
+  return (
+    <Notice tone="info" className="shrink-0 rounded-none border-x-0 border-t-0">
+      <span className="font-semibold">{lockText(lock)}</span>{lock.note && <span className="text-muted-foreground"> · {lock.note}</span>}
+    </Notice>
+  );
+}
+
 function Page({ catalog, route, onChanged, onDecided }: { catalog: CatalogDto; route: Route; onChanged: () => void; onDecided: () => void }) {
   switch (route.view) {
     case 'home': return (
@@ -116,6 +130,7 @@ function Page({ catalog, route, onChanged, onDecided }: { catalog: CatalogDto; r
       return <EntityWorkspace key={`${route.model}/${route.entity}`} catalog={catalog} modelCode={route.model} entityCode={route.entity}
         code={route.view === 'member' ? route.code : undefined} isNew={route.view === 'newMember'}
         request={route.view === 'newMember' ? route.request : undefined} />;
+    case 'hierarchy': return <HierarchyView catalog={catalog} modelCode={route.model} hierarchyCode={route.hierarchy} />;
     case 'security': return <SecurityScreen catalog={catalog} model={route.model} entity={route.entity} onChanged={onChanged} />;
     case 'requests': return <RequestInbox key={route.tab} catalog={catalog} tab={route.tab} onDecided={onDecided} />;
     case 'request': return <RequestDetail key={route.id} catalog={catalog} id={route.id} onDecided={onDecided} />;
@@ -168,6 +183,15 @@ function Rail({ catalog, route, waiting }: { catalog: CatalogDto; route: Route; 
               </li>
             ))}
           </ul>
+          {model.hierarchies.length > 0 && (<>
+            <p className={`${railLabel} mt-3`}>{model.name} hierarchies</p>
+            <ul>
+              {model.hierarchies.map((h) => {
+                const href = formatRoute({ view: 'hierarchy', model: model.code, hierarchy: h.code });
+                return <li key={h.code}><a href={href} aria-current={href === current ? 'page' : undefined} className={railLink}>{h.name}</a></li>;
+              })}
+            </ul>
+          </>)}
         </>)}
       </nav>
       {canAdminAny(catalog) && (

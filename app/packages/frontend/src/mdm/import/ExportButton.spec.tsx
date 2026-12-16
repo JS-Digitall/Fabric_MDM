@@ -4,12 +4,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { mdm } from '@/lib/mdm';
 import { catalogFixture, memberFixture } from '../fixtures';
 import { ExportButton } from './ExportButton';
+import { memberSource } from './export';
 
 vi.mock('@/lib/mdm', () => ({ mdm: vi.fn() }));
 const mdmMock = vi.mocked(mdm);
 const entity = catalogFixture().models[0].entities.find((e) => e.code === 'Customer')!;
 const query = { modelCode: 'crm', entityCode: 'Customer', filters: [], orderBy: [] };
-const renderButton = () => render(<ExportButton entity={entity} query={query} />);
+const renderButton = () => render(<ExportButton source={memberSource(entity, query)} />);
 const choose = (name: string) => { fireEvent.click(screen.getByRole('button', { name: 'Export' })); fireEvent.click(screen.getByRole('button', { name, hidden: true })); };
 
 describe('ExportButton', () => {

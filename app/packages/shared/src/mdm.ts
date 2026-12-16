@@ -14,16 +14,66 @@ export type ScopeAttrs = [string | null, string | null, string | null];
 export interface FieldError {
   field: string | null;
   code: 'required' | 'type' | 'tooLong' | 'precision' | 'range' | 'reference' | 'conflict'
-    | 'transition' | 'duplicate' | 'invalid' | 'notSupported' | 'forbiddenField' | 'lastAdmin' | 'approvalRequired' | 'pending';
+    | 'transition' | 'duplicate' | 'invalid' | 'notSupported' | 'forbiddenField' | 'lastAdmin' | 'approvalRequired' | 'pending' | 'rule' | 'locked';
   message: string;
   /** The English message with {placeholders}, and their values: the key for a translated UI (1.2). Absent on errors made in the browser. */
   template?: string;
   params?: Record<string, string | number | null>;
 }
 
+export type Operand = { field: string } | { value: string | number | boolean | null };
+export type Condition =
+  | { all: Condition[] } | { any: Condition[] } | { not: Condition }
+  | { field: string; op: 'eq' | 'ne' | 'gt' | 'ge' | 'lt' | 'le'; to: Operand }
+  | { field: string; op: 'between'; from: Operand; to: Operand }
+  | { field: string; op: 'blank' | 'notBlank' }
+  | { field: string; op: 'contains' | 'startsWith' | 'endsWith'; to: Operand }
+  | { field: string; op: 'matches'; pattern: string };
+export type RuleAction =
+  | { kind: 'required'; field: string }
+  | { kind: 'invalid'; field: string }
+  | { kind: 'compare'; field: string; op: 'eq' | 'ne' | 'gt' | 'ge' | 'lt' | 'le'; to: Operand }
+  | { kind: 'length'; field: string; min?: number; max?: number }
+  | { kind: 'pattern'; field: string; pattern: string }
+  | { kind: 'default'; field: string; to: Operand }
+  | { kind: 'derive'; field: string; parts: Operand[] };
+export interface RuleDefinition {
+  when: Condition | null;
+  then: RuleAction[];
+  else: RuleAction[];
+  severity: 'error' | 'warning';
+  message?: string;
+}
+export interface BusinessRuleDto {
+  id: string; name: string; description: string | null; enabled: boolean; priority: number;
+  definition: RuleDefinition; updatedBy: string; updatedAt: string;
+}
+export type ValidationStatus = 'valid' | 'warnings' | 'notValidated';
+export interface ValidationIssue {
+  ruleId: string | null; ruleName: string | null; field: string | null; template: string; params: Record<string, string>;
+}
+
 export type Result<T> = { ok: true; value: T } | { ok: false; errors: FieldError[] };
 
 export interface EntityRef { modelCode: string; entityCode: string }
+
+/** A derived hierarchy: the leaf entity and reference attributes followed bottom up. */
+export interface HierarchyDefinition {
+  leaf: { modelCode: string; entityCode: string };
+  steps: { attributeCode: string }[];
+}
+export interface HierarchyDto extends HierarchyDefinition {
+  code: string; name: string; description: string | null; updatedBy: string; updatedAt: string;
+}
+/** `null` = the top nodes, `'none'` = the (none) node. */
+export type HierarchyParent = { level: number; code: string } | 'none' | null;
+export interface HierarchyNode {
+  level: number; modelCode: string; entityCode: string; code: string; name: string | null; hasChildren: boolean;
+}
+export interface HierarchyRow {
+  level: number; modelCode: string; entityCode: string; code: string; name: string | null;
+  parentLevel: number | null; parentCode: string | null;
+}
 
 export interface AccessGrant {
   id: string; userEmail: string; role: Role; modelCode: string | null; entityCode: string | null;
@@ -32,7 +82,7 @@ export interface AccessGrant {
 }
 export interface FieldRule { attributeCode: string; role: Role; access: FieldAccess; isDefault: boolean }
 export interface SecurityLogEntry {
-  id: number; at: string; byEmail: string; action: 'grant' | 'update' | 'revoke' | 'fieldAccess' | 'owners' | 'retention' | 'jobs' | 'notifications' | 'attribute';
+  id: number; at: string; byEmail: string; action: 'grant' | 'update' | 'revoke' | 'fieldAccess' | 'owners' | 'retention' | 'jobs' | 'notifications' | 'attribute' | 'businessRule' | 'validate' | 'hierarchy' | 'lock' | 'unlock' | 'commit';
   modelCode: string | null; entityCode: string | null; before: unknown; after: unknown;
 }
 export interface GrantInput { userEmail: string; role: Role; modelCode: string | null; entityCode: string | null; scopes: [string | null, string | null, string | null] }
@@ -74,6 +124,9 @@ export interface EntityDto {
   duplicateRules: DuplicateRuleDto[];
   /** Retired attributes, for administrators of the entity only. */
   retired?: { code: string; name: string }[];
+  /** Administrators only: when a rule last changed, and the start of the last finished validate all (ISO). Rules changed = changed is later than validated. */
+  rulesChangedAt?: string | null;
+  rulesValidatedAt?: string | null;
 }
 
 /** exact: same value (text ignoring case and outer spaces); normalized: also ignoring accents, punctuation and spacing; fuzzy: similar text. */
@@ -94,7 +147,13 @@ export interface ModelDto {
   entities: EntityDto[];
   canAdmin: boolean;
   owners: string[];
+  /** Derived hierarchies whose every level the caller can read. */
+  hierarchies: HierarchyDto[];
+  /** Set while the model is locked (E12); every reader sees it. */
+  lock: ModelLock | null;
 }
+/** `at` is ISO. */
+export interface ModelLock { by: string; at: string; note: string | null }
 
 export interface CatalogDto {
   caller: { email: string; canCreateModels: boolean; assignments: AccessGrant[] };
@@ -117,6 +176,9 @@ export interface MemberRow {
   masked: string[];
   /** Only on approval entities with an open request; requestId is null when the viewer can't see it. */
   pending?: { requestId: string | null; mine: boolean };
+  /** Outcome of the business rules at the last save or validate all; issues on fields the viewer can't read are masked. */
+  validationStatus: ValidationStatus;
+  validationIssues: ValidationIssue[];
 }
 
 export type FilterOp = 'eq' | 'ne' | 'lt' | 'le' | 'gt' | 'ge' | 'contains' | 'startsWith' | 'in' | 'isNull';
@@ -179,11 +241,15 @@ export type BatchDecideResult = { id: string; ok: true; request: ChangeRequestSu
 export type RollbackResult = { applied: MemberRow } | { request: ChangeRequestSummary };
 
 /** One file row. `name`, value keys and `version` are present only for mapped, non-blank cells. */
-export interface ImportRow { code: string; name?: string; version?: number; values: Record<string, MemberValue> }
+export interface ImportRow { code: string; name?: string; version?: number; values: Record<string, MemberValue>; status?: 'draft' | 'active' }
 /** `field` is `'name'` or an attribute code; `from` is null for creates and for values the caller can't read. */
 export interface ImportChange { field: string; from: MemberValue; to: MemberValue }
 export type ImportPreviewRow =
-  | { code: string; action: 'create' | 'update' | 'unchanged'; baseVersion: number | null; changes: ImportChange[]; duplicates?: string[]; duplicatesUnchecked?: true }
+  | {
+    code: string; action: 'create' | 'update' | 'unchanged'; baseVersion: number | null; changes: ImportChange[]; duplicates?: string[]; duplicatesUnchecked?: true;
+    /** Business-rule warnings the save would store (direct entities). */
+    warnings?: ValidationIssue[];
+  }
   | { code: string; action: 'error'; errors: FieldError[] };
 /** `expectedVersion` null means create. */
 export type ImportCommitRow = ImportRow & { expectedVersion: number | null };
@@ -263,6 +329,36 @@ export type MdmFunctionsSchema = {
   /** Administrators; creates when `id` is absent, else replaces the rule. At most 10 rules per entity. */
   saveDuplicateRule: { input: { input: EntityRef & { id?: string; name: string; fields: DuplicateRuleField[] } }; output: Result<DuplicateRuleDto> };
   deleteDuplicateRule: { input: { input: EntityRef & { id: string } }; output: Result<null> };
+  /** Administrators of the entity: its business rules, enabled and disabled. */
+  listBusinessRules: { input: { input: EntityRef }; output: Result<BusinessRuleDto[]> };
+  /** Administrators; creates when `id` is absent, else replaces the rule. */
+  saveBusinessRule: { input: { input: EntityRef & { id?: string; name: string; description?: string | null; enabled: boolean; priority: number; definition: RuleDefinition } }; output: Result<BusinessRuleDto> };
+  deleteBusinessRule: { input: { input: EntityRef & { id: string } }; output: Result<null> };
+  /** Administrators of the model, who must read every level's entity; creates or replaces by code. Logged as `hierarchy`. */
+  saveHierarchy: { input: { input: HierarchyDefinition & { modelCode: string; code: string; name: string; description?: string | null } }; output: Result<HierarchyDto> };
+  /** Administrators of the model. Logged as `hierarchy`. */
+  deleteHierarchy: { input: { input: { modelCode: string; code: string } }; output: Result<null> };
+  /** Readers of every level: one page of a node's children (`parent: null` = top nodes, `'none'` = the (none) node), level descending then code. `hasNone`: the (none) node has members (show it after the top nodes). */
+  getHierarchyChildren: {
+    input: { input: { modelCode: string; hierarchyCode: string; parent: HierarchyParent; pageSize: number; after?: string } };
+    output: { nodes: HierarchyNode[]; nextCursor: string | null; hasNone: boolean };
+  };
+  /** Readers of every level: every node once with its parent, level descending then code. */
+  readHierarchy: { input: { input: { modelCode: string; hierarchyCode: string; pageSize: number; after?: string } }; output: { rows: HierarchyRow[]; nextCursor: string | null } };
+  /** Administrators of the model; appends every node (no caller scope) to pub.<model>_<hierarchy> as the next release. Refused while a step's attribute is sensitive. */
+  publishHierarchy: { input: { input: { modelCode: string; hierarchyCode: string; note?: string } }; output: Result<HierarchyReleaseDto> };
+  /** Administrators of the model; newest first. */
+  listHierarchyReleases: { input: { input: { modelCode: string; hierarchyCode: string } }; output: HierarchyReleaseDto[] };
+  /** Administrators of the model; refused while locked. Optional `note` (at most 500 characters). Logged as `lock`. */
+  lockModel: { input: { input: { modelCode: string; note?: string } }; output: Result<ModelLock> };
+  /** Administrators of the model; refused while open. Logged as `unlock`. */
+  unlockModel: { input: { input: { modelCode: string } }; output: Result<null> };
+  /** Administrators of the model, on a locked model: publishes every entity and hierarchy as one model version, then unlocks. Optional `label` (at most 200 characters). Logged as `commit`. */
+  commitModel: { input: { input: { modelCode: string; label?: string } }; output: Result<ModelVersionDto> };
+  /** Readers of the model; newest first. */
+  listModelVersions: { input: { input: { modelCode: string } }; output: ModelVersionDto[] };
+  /** Administrators of the entity: re-runs the rules over every member (code order, 500 per batch) and stores status and issues only. Call again with `after: nextCursor` and `startedAt` until `nextCursor` is null. */
+  validateMembers: { input: { input: EntityRef & { after?: string; startedAt?: string } }; output: Result<{ checked: number; warnings: number; errors: number; nextCursor: string | null; startedAt: string }> };
   /** Possible duplicates of a new or edited member among those the caller can read (best 20). `code`: the member itself, excluded. */
   findDuplicates: { input: { input: EntityRef & { code?: string; name?: string | null; values: Record<string, MemberValue> } }; output: DuplicateResult };
   /** Model or entity administrators; appends a snapshot of the active members to the entity's publication table. */
@@ -298,7 +394,7 @@ export interface AlertFailure { ref: string; functionName: string; at: string }
 export interface NotificationSetting { modelCode: string; enabled: boolean; changedBy: string | null; changedAt: string | null }
 
 export type OutboxKind = 'member.changed' | 'request.submitted' | 'request.updated' | 'request.withdrawn'
-  | 'request.decided' | 'request.commented' | 'release.published';
+  | 'request.decided' | 'request.commented' | 'release.published' | 'hierarchy.published' | 'model.locked' | 'model.unlocked' | 'model.committed';
 export type JobName = 'outbox' | 'retention';
 export type JobOutcomeKind = 'ok' | 'partial' | 'failed';
 export interface JobStatus {
@@ -317,4 +413,18 @@ export interface RetentionRun {
 }
 
 /** One published release of an entity. `table` is the publication table, e.g. `pub.CRM_Customer`. */
-export interface ReleaseDto { number: number; publishedBy: string; publishedAt: string; memberCount: number; note: string | null; table: string }
+/** `modelVersion`: the model version the release belongs to (E12), null when published on its own. */
+export interface ReleaseDto { number: number; publishedBy: string; publishedAt: string; memberCount: number; note: string | null; table: string; modelVersion: number | null }
+export interface HierarchyReleaseDto { modelCode: string; hierarchyCode: string; number: number; publishedBy: string; publishedAt: string; nodeCount: number; note: string | null; modelVersion: number | null }
+/** One committed model version (E12): a release of every entity and hierarchy of the model. */
+export interface ModelVersionDto {
+  number: number; label: string | null; committedBy: string; committedAt: string;
+  releases: { kind: 'entity' | 'hierarchy'; code: string; releaseNumber: number }[];
+}
+
+// Names that must never become a model (SQL schema) or an attribute column; lower case.
+export const RESERVED_SCHEMAS: readonly string[] = ['mdm', 'dbo', 'sys', 'guest', 'information_schema', 'pub'];
+// System columns of every entity table, plus the publication table's own columns.
+export const RESERVED_ATTRIBUTE_CODES: readonly string[] = [
+  'id', 'code', 'name', 'status', 'scope1', 'scope2', 'scope3', 'version', 'modifiedby', 'modifiedat', 'releasenumber', 'publishedat', 'validationstatus', 'validationissues',
+];

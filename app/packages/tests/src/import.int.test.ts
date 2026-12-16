@@ -326,6 +326,43 @@ test('a preview writes nothing', async () => {
   expect(await member('NEW2')).toBeNull();
 });
 
+describe('import row status', () => {
+  test('import row with status active creates an active member', async () => {
+    const [p] = await previewRows(steward, [{ code: 'ST1', status: 'active', values: { region: 'EMEA' } }]);
+    expect(p).toMatchObject({ action: 'create' });
+    expect(p.action === 'create' && p.changes).toContainEqual({ field: 'status', from: null, to: 'active' });
+    expect((await commitRows(steward, [{ code: 'ST1', status: 'active', expectedVersion: null, values: { region: 'EMEA' } }])).rows[0]).toMatchObject({ ok: true, action: 'created' });
+    expect((await member('ST1'))!.status).toBe('active');
+    const h = await steward.functions.getMemberHistory.invoke({ input: key('ST1') });
+    expect(h.map((e) => [e.version, e.status])).toEqual([[1, 'active']]);
+  });
+
+  test('status on an existing member is ignored', async () => {
+    await create(steward, 'ST2', { region: 'EMEA', city: 'Bonn' });
+    const act = await admin.functions.setMemberStatus.invoke({ input: { ...key('ST2'), expectedVersion: 1, status: 'active' } });
+    expect(act.ok).toBe(true);
+    const off = await admin.functions.setMemberStatus.invoke({ input: { ...key('ST2'), expectedVersion: 2, status: 'inactive' } });
+    expect(off.ok).toBe(true);
+    const row = { code: 'ST2', status: 'active' as const, values: { city: 'Köln' } };
+    expect((await previewRows(steward, [row]))[0]).toMatchObject({ action: 'update', changes: [{ field: 'city', from: 'Bonn', to: 'Köln' }] });
+    expect((await commitRows(steward, [{ ...row, expectedVersion: 3 }])).rows[0]).toMatchObject({ ok: true, action: 'updated' });
+    expect(await member('ST2')).toMatchObject({ status: 'inactive', values: { city: 'Köln' } });
+  });
+
+  test('status outside draft/active is a row error', async () => {
+    const row = { code: 'ST3', status: 'retired' as never, values: { region: 'EMEA' } };
+    expect(rowErrors((await previewRows(steward, [row]))[0])).toEqual(['status:invalid']);
+    expect(resultErrors((await commitRows(steward, [{ ...row, expectedVersion: null }])).rows[0])).toEqual(['status:invalid']);
+    expect(await member('ST3')).toBeNull();
+  });
+
+  test('status on an approval entity is a row error', async () => {
+    const row = { code: 'ST4', status: 'active' as const, values: { region: 'EMEA' } };
+    expect(rowErrors((await previewRows(requestor, [row], 'Supplier'))[0])).toEqual(['status:invalid']);
+    expect(resultErrors((await commitRows(requestor, [{ ...row, expectedVersion: null }], 'Supplier')).rows[0])).toEqual(['status:invalid']);
+  });
+});
+
 describe('preview duplicate pool', () => {
   test('preview prefilters the pool when every rule has an exact field', async () => {
     const db = await sqlAdmin();

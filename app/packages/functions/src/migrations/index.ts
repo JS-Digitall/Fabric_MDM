@@ -373,4 +373,112 @@ export const MIGRATIONS: Migration[] = [
          CHECK (action IN ('grant','update','revoke','fieldAccess','owners','retention','jobs','notifications','attribute'))`,
     ],
   },
+  {
+    version: 16,
+    batches: [
+      // E9: business rules per entity, when they last changed / were last run over all members, and each member's stored verdict.
+      // A user attribute of that name would collide with the member columns added below; user data is never renamed here.
+      `DECLARE @c nvarchar(max) = (SELECT TOP 1 m.code + N'.' + e.code + N'.' + a.code
+         FROM mdm.Attribute a JOIN mdm.Entity e ON e.id = a.entityId JOIN mdm.Model m ON m.id = e.modelId
+         WHERE a.code IN (N'validationStatus', N'validationIssues') ORDER BY m.code, e.code, a.code);
+IF @c IS NOT NULL
+BEGIN
+  DECLARE @msg nvarchar(max) = N'Attribute ' + @c + N' clashes with a column the upgrade adds. Rename that attribute before upgrading.';
+  THROW 50000, @msg, 1;
+END`,
+      `CREATE TABLE mdm.BusinessRule (
+         id uniqueidentifier NOT NULL DEFAULT NEWSEQUENTIALID() PRIMARY KEY,
+         entityId uniqueidentifier NOT NULL REFERENCES mdm.Entity(id),
+         name nvarchar(200) NOT NULL,
+         description nvarchar(1000) NULL,
+         enabled bit NOT NULL,
+         priority int NOT NULL,
+         definition nvarchar(max) NOT NULL,
+         updatedBy nvarchar(254) NOT NULL,
+         updatedAt datetime2(3) NOT NULL DEFAULT SYSUTCDATETIME(),
+         CONSTRAINT UQ_BusinessRule_entity_name UNIQUE (entityId, name))`,
+      `CREATE INDEX IX_BusinessRule_entity ON mdm.BusinessRule (entityId)`,
+      `ALTER TABLE mdm.Entity ADD rulesChangedAt datetime2(3) NULL, rulesValidatedAt datetime2(3) NULL`,
+      `DECLARE @s nvarchar(max) = N'';
+SELECT @s += N'ALTER TABLE ' + QUOTENAME(m.code) + N'.' + QUOTENAME(e.code)
+  + N' ADD validationStatus nvarchar(20) NOT NULL DEFAULT ''notValidated'', validationIssues nvarchar(4000) NULL;'
+FROM mdm.Entity e JOIN mdm.Model m ON m.id = e.modelId
+WHERE OBJECT_ID(QUOTENAME(m.code) + N'.' + QUOTENAME(e.code)) IS NOT NULL
+  AND COL_LENGTH(QUOTENAME(m.code) + N'.' + QUOTENAME(e.code), N'validationStatus') IS NULL;
+EXEC sp_executesql @s;`,
+      `ALTER TABLE mdm.SecurityLog DROP CONSTRAINT CK_SecurityLog_action`,
+      `ALTER TABLE mdm.SecurityLog ADD CONSTRAINT CK_SecurityLog_action
+         CHECK (action IN ('grant','update','revoke','fieldAccess','owners','retention','jobs','notifications','attribute','businessRule','validate'))`,
+    ],
+  },
+  {
+    version: 17,
+    batches: [
+      // E10: derived hierarchies per model; the definition is the stored JSON HierarchyDefinition.
+      `CREATE TABLE mdm.Hierarchy (
+         id uniqueidentifier NOT NULL DEFAULT NEWSEQUENTIALID() PRIMARY KEY,
+         modelId uniqueidentifier NOT NULL REFERENCES mdm.Model(id),
+         code nvarchar(64) NOT NULL,
+         name nvarchar(200) NOT NULL,
+         description nvarchar(1000) NULL,
+         definition nvarchar(max) NOT NULL,
+         updatedBy nvarchar(254) NOT NULL,
+         updatedAt datetime2(3) NOT NULL DEFAULT SYSUTCDATETIME(),
+         CONSTRAINT UQ_Hierarchy_model_code UNIQUE (modelId, code))`,
+      // Releases are numbered per hierarchy; the key doubles as the unique constraint (Fabric mirroring needs a primary key).
+      `CREATE TABLE mdm.HierarchyRelease (
+         modelCode nvarchar(64) NOT NULL,
+         hierarchyCode nvarchar(64) NOT NULL,
+         number int NOT NULL,
+         publishedBy nvarchar(254) NOT NULL,
+         publishedAt datetime2(3) NOT NULL DEFAULT SYSUTCDATETIME(),
+         nodeCount int NOT NULL,
+         note nvarchar(500) NULL,
+         CONSTRAINT PK_HierarchyRelease PRIMARY KEY (modelCode, hierarchyCode, number))`,
+      // The kind CHECK of migration 10 is inline, so SQL Server named it; look the name up.
+      `DECLARE @n sysname = (SELECT cc.name FROM sys.check_constraints cc
+         JOIN sys.columns c ON c.object_id = cc.parent_object_id AND c.column_id = cc.parent_column_id
+         WHERE cc.parent_object_id = OBJECT_ID('mdm.Outbox') AND c.name = 'kind');
+       DECLARE @s nvarchar(400) = N'ALTER TABLE mdm.Outbox DROP CONSTRAINT ' + QUOTENAME(@n);
+       EXEC sp_executesql @s;`,
+      `ALTER TABLE mdm.Outbox ADD CONSTRAINT CK_Outbox_kind CHECK (kind IN ('member.changed','request.submitted','request.updated',
+         'request.withdrawn','request.decided','request.commented','release.published','hierarchy.published'))`,
+      `ALTER TABLE mdm.SecurityLog DROP CONSTRAINT CK_SecurityLog_action`,
+      `ALTER TABLE mdm.SecurityLog ADD CONSTRAINT CK_SecurityLog_action
+         CHECK (action IN ('grant','update','revoke','fieldAccess','owners','retention','jobs','notifications','attribute','businessRule','validate','hierarchy'))`,
+    ],
+  },
+  {
+    version: 18,
+    batches: [
+      // E12: a model is locked while administrators fix it, then committed as one numbered model version.
+      `ALTER TABLE mdm.Model ADD lockedBy nvarchar(254) NULL, lockedAt datetime2(3) NULL, lockNote nvarchar(500) NULL`,
+      `CREATE TABLE mdm.ModelVersion (
+         modelCode nvarchar(64) NOT NULL,
+         number int NOT NULL,
+         label nvarchar(200) NULL,
+         committedBy nvarchar(254) NOT NULL,
+         committedAt datetime2(3) NOT NULL,
+         PRIMARY KEY (modelCode, number))`,
+      `ALTER TABLE mdm.Release ADD modelVersion int NULL`,
+      `ALTER TABLE mdm.HierarchyRelease ADD modelVersion int NULL`,
+      // Downstream selects every release of one model version from here.
+      `CREATE TABLE pub.ModelVersion (
+         modelCode nvarchar(64) NOT NULL,
+         versionNumber int NOT NULL,
+         label nvarchar(200) NULL,
+         committedBy nvarchar(254) NOT NULL,
+         committedAt datetime2(3) NOT NULL,
+         kind nvarchar(10) NOT NULL,
+         code nvarchar(64) NOT NULL,
+         releaseNumber int NOT NULL,
+         PRIMARY KEY (modelCode, versionNumber, kind, code))`,
+      `ALTER TABLE mdm.Outbox DROP CONSTRAINT CK_Outbox_kind`,
+      `ALTER TABLE mdm.Outbox ADD CONSTRAINT CK_Outbox_kind CHECK (kind IN ('member.changed','request.submitted','request.updated',
+         'request.withdrawn','request.decided','request.commented','release.published','hierarchy.published','model.locked','model.unlocked','model.committed'))`,
+      `ALTER TABLE mdm.SecurityLog DROP CONSTRAINT CK_SecurityLog_action`,
+      `ALTER TABLE mdm.SecurityLog ADD CONSTRAINT CK_SecurityLog_action
+         CHECK (action IN ('grant','update','revoke','fieldAccess','owners','retention','jobs','notifications','attribute','businessRule','validate','hierarchy','lock','unlock','commit'))`,
+    ],
+  },
 ];

@@ -83,7 +83,7 @@
     v(14pt)
     text(fill: white, size: 13pt, [Open-source master data management as a Microsoft Fabric App: the successor to SQL Server Master Data Services, running in your own tenant, with the models, entities, members and history MDS teams already know.])
     v(22pt)
-    text(fill: light, size: 9.5pt, weight: "bold", tracking: 0.14em, "WHITEPAPER · VERSION 1.2 (IN DEVELOPMENT) · DECEMBER 2026")
+    text(fill: light, size: 9.5pt, weight: "bold", tracking: 0.14em, "WHITEPAPER · VERSION 2.0 · DECEMBER 2026")
   }))
 ]
 
@@ -95,7 +95,7 @@
   } },
   footer: context { if counter(page).get().first() > 1 {
     set text(size: 8pt, fill: muted)
-    grid(columns: (1fr, auto), [Fabric MDM 1.2 · open source (MIT)], counter(page).display())
+    grid(columns: (1fr, auto), [Fabric MDM 2.0 · open source (MIT)], counter(page).display())
   } })
 #counter(page).update(1)
 
@@ -118,10 +118,10 @@ Many organisations keep their customers, suppliers, products and reference lists
 *Fabric MDM* takes MDS's place. It is a Fabric App (built on Rayfin) that runs inside the organisation's own Fabric tenant, keeps master data in a Fabric SQL database, and publishes it to a Lakehouse next to the rest of the data. It keeps the MDS mental model (models, entities, attributes, members and history), so an MDS team does not have to relearn the domain. It is open source under the MIT licence.
 
 #grid(columns: (1fr, 1fr), gutter: 12pt,
-  textbox(title: "Design", [Administrators build models, entities and attributes in the app, at runtime, with no code and no redeploy.]),
+  textbox(title: "Design", [Administrators build models, entities, attributes, business rules and derived hierarchies in the app, at runtime, with no code and no redeploy.]),
   textbox(title: "Steward", [A fast, keyboard-friendly member grid with bulk edit and Excel paste, a detail form, lifecycle, and full history with rollback.]),
-  textbox(title: "Govern", [Five roles, row scope, field access, approval with four eyes, and every check on the server. Nothing is physically deleted.]),
-  textbox(title: "Integrate", [Import and export, duplicate rules, numbered releases in the Lakehouse, and an API that runs through the same checks as the app.]),
+  textbox(title: "Govern", [Five roles, row scope, field access, approval with four eyes, lock and commit for period end, and every check on the server. Nothing is physically deleted.]),
+  textbox(title: "Integrate", [A migration from MDS, import and export, numbered releases and model versions in the Lakehouse, notifications, and an API that runs through the same checks as the app.]),
 )
 
 #textbox(title: "For decision makers", [
@@ -130,7 +130,7 @@ Many organisations keep their customers, suppliers, products and reference lists
     [*What it needs*], [A Fabric capacity larger than F2, one workspace and one owner account (ideally a service account) per environment, and a workstation with Node.js 22.13+, PowerShell 7 and git to deploy.],
     [*What it costs*], [No licence fee. Running costs are the Fabric capacity and licences the organisation already has.],
     [*Where the data lives*], [In the organisation's own Fabric workspace: a SQL database and a Lakehouse. No hosted service, no third party.],
-    [*How mature it is*], [1.0 is complete and runs on a Fabric dev workspace. 1.1 (production readiness) is built but not yet proven on a production-like environment. 1.2 is in development. Rayfin and Fabric Apps are in preview.],
+    [*How mature it is*], [Releases 1.0 to 1.3 are deployed and verified on a Fabric dev workspace. 2.0 (MDS parity) is built and tested locally; its end-to-end check on dev is the last step. The 100,000-member load test and the restore rehearsal still wait for a production-like workspace. Rayfin and Fabric Apps are in preview.],
   )
 ])
 
@@ -156,14 +156,17 @@ Fabric MDM aims at that gap. It competes on four things: no licence fee, data th
   [*Member*], [One record of an entity, with a code, a name, a status and its attribute values.],
   [*Reference entity*], [A controlled lookup list, such as _Region_ or _Country_, that other attributes point to.],
   [*Change request*], [A proposed create, update or status change that waits for an approver.],
-  [*Release*], [A numbered, read-only snapshot of an entity, published to the Lakehouse.],
+  [*Business rule*], [A condition with actions on an entity: a check that refuses or warns, a default, or a derived value.],
+  [*Derived hierarchy*], [A tree built from reference attributes, such as _Product_ under _Subcategory_ under _Category_.],
+  [*Release*], [A numbered, read-only snapshot of an entity or a hierarchy, published to the Lakehouse.],
+  [*Model version*], [A numbered commit of a whole model: one release of every entity and hierarchy, taken together.],
 )
 
 == Five roles
 #tbl(columns: (0.8fr, 2.6fr),
   th[Role], th[What they get],
   [*Steward*], [The member grid: search, filter, sort, edit many cells and *Save all*. A detail form with lifecycle and full history, and *Restore this version*.],
-  [*Administrator*], [The designer for models, entities, attributes and scope dimensions, the *Changes need approval* switch, and the Security screen for roles, field access and owners.],
+  [*Administrator*], [The designer for models, entities, attributes, scope dimensions, business rules and hierarchies, the *Changes need approval* switch, and the Security screen for roles, field access and owners. A model administrator also locks and commits the model.],
   [*Approver*], [An inbox of change requests in their scope, with the diff, comments, and approve or reject, one at a time or a selection.],
   [*Requestor*], [Submits changes on approval entities, edits or withdraws an open request, and follows it under *My requests*.],
   [*Read-only*], [Looks up members. No changes, and no pending values.],
@@ -185,6 +188,9 @@ Administrators build the data model in the app, with no code and no redeploy. Ea
   [Reference entities], [Lookup lists, and reference attributes that point to them.],
   [Scope dimensions], [Up to three attributes per entity (for example _Region_) that limit which members a role grant covers.],
   [Approval switch], [*Changes need approval* per entity: with it on, saves become change requests and members hold only approved values.],
+  [Attribute changes], [Change required, size and default; sizes only grow. Retire an attribute to hide it everywhere while keeping its values and history, and restore it later.],
+  [Business rules], [Conditions and actions per entity (see below).],
+  [Hierarchies], [Derived hierarchies over reference attributes (see below).],
 )
 
 == Members and the grid
@@ -218,10 +224,33 @@ Every save writes a new version with who, when, through which channel (`ui`, `gr
 == Duplicate rules
 Administrators set up to 10 rules per entity. A rule combines up to 5 fields, each compared _Exact_, _Ignore case and punctuation_ or _Similar_ (85% similarity by default). The member form lists *Possible duplicates*, and the import preview flags matching rows. Duplicates are flagged, never blocked, and only among members the user can read.
 
-== Publication to the Lakehouse
-#flow(chip[Publish an entity], chip[Release in `pub` schema], chip[OneLake mirroring], last[Lakehouse table])
+== Business rules
+Administrators define rules per entity in the Designer, from dropdowns rather than a formula language: an optional condition (comparisons combined with _all_, _any_ and _not_), then-actions and else-actions, a severity and an optional message. Actions check (required, not valid, compare, length, pattern), fill a default, or derive a value.
+
+- Every create and every change of name or values runs the enabled rules, on every path: form, grid, import, change request, API and migration.
+- An *error* rule refuses the save. A *warning* rule saves and keeps the issue on the member, so the grid's *Has warnings* filter becomes the worklist MDS teams know as "validation failed".
+- *Validate all* re-checks every member after the rules change; the Designer and the grid say when rules changed since the last run.
+- Issues on fields the caller may not read are masked, with no rule name.
+
+== Derived hierarchies
+#flow(chip[Leaf entity], chip[Reference levels], chip[Optional recursive top], last[Tree, export, release])
 #v(6pt)
-An administrator presses *Publish* to create a numbered, read-only release of an entity's active members, without sensitive attributes. The release lands in the SQL table `pub.<model>_<entity>`; Fabric mirrors the database to OneLake, and a schema shortcut shows it in the Lakehouse `mdm_publication` as `mdm_pub.<model>_<entity>`, usually within a minute. The `releaseNumber` column ties Lakehouse rows to the release listed in the app.
+A model administrator picks a leaf entity and then reference attributes bottom up, for example _Product_ → _Subcategory_ → _Category_; levels may cross models, and the top level may be recursive, such as a category tree. Everyone who can read every level browses it as a tree in the model's navigation: children load on expand, a page at a time, and members without a visible parent sit under _(none)_. The tree exports to CSV or Excel, reads through `getHierarchyChildren` and `readHierarchy`, and publishes as a release of its own.
+
+== Lock and commit
+#flow(chip[Lock the model], chip[Validate all], chip[Fix], last[Commit a version])
+#v(6pt)
+For period end, a model administrator locks the whole model with an optional note. A banner shows on every page of the model, and everyone else's member writes (form, grid, import, rollback, change-request submit and approve) are refused, while administrators fix the data. Rejecting a request stays allowed.
+
+*Commit* checks that no member has warnings and that every entity with rules is fully validated since its last rule change. It then publishes every entity and hierarchy as one numbered *model version* with an optional label, and unlocks. A refused commit lists every reason at once and writes nothing. Releases that belong to a version are never pruned, so a period's figures stay reproducible.
+
+== Migration from MDS
+`npm run ops -- mds migrate --pkg <file>` reads an MDS model deployment package (`MDSModelDeploy createpackage … -includedata`) and converts the model, its entities, attributes, domain attributes, derived hierarchies and leaf members. Without `--apply` it only shows the plan and a report of what it cannot migrate; with `--apply` it loads everything through the normal Functions, so every member gets the usual checks, history and audit. Re-running the same package changes nothing. Business rules are re-created in the Designer until their migration ships in 2.1.
+
+== Publication to the Lakehouse
+#flow(chip[Publish or commit], chip[Release in `pub` schema], chip[OneLake mirroring], last[Lakehouse table])
+#v(6pt)
+An administrator presses *Publish* to create a numbered, read-only release of an entity's active members (or of a hierarchy), without sensitive attributes. The release lands in the SQL table `pub.<model>_<entity>` or `pub.<model>_<hierarchy>`; Fabric mirrors the database to OneLake, and a schema shortcut shows it in the Lakehouse `mdm_publication` as `mdm_pub.<model>_<entity>`, usually within a minute. The `releaseNumber` column ties Lakehouse rows to the release listed in the app, and `pub.ModelVersion` joins each model version to its releases.
 
 == API
 Other systems read and write master data through the same Functions the app uses, under the same roles, row scope, field access, approval and history. There is no separate API service.
@@ -229,9 +258,9 @@ Other systems read and write master data through the same Functions the app uses
 #tbl(columns: (0.9fr, 2.3fr),
   th[Topic], th[How it works],
   [Sign-in], [A delegated Entra token of a dedicated integration account (`Item.Execute.All`), exchanged by the Rayfin TypeScript SDK. Service principals are not supported by the platform yet.],
-  [Read], [`queryMembers`, paged up to 500 rows, with a `modifiedAt` watermark for changes since the last run.],
+  [Read], [`queryMembers`, paged up to 500 rows, with a `modifiedAt` watermark for changes since the last run; `getHierarchyChildren` and `readHierarchy` for hierarchies.],
   [Write], [`updateMembers`, or `submitChangeRequests` on approval entities, up to 500 rows per call with a result per row. Writes show in history under the channel `api`.],
-  [Errors], [Validation problems come back as results with a code per field (`conflict`, `forbiddenField`, `approvalRequired` and others). Refusals are thrown and keep their message on Fabric.],
+  [Errors], [Validation problems come back as results with a code per field (`conflict`, `forbiddenField`, `approvalRequired`, `locked` and others), each with an English template and parameters for a later translation. Refusals are thrown and keep their message on Fabric.],
 )
 
 == Operations CLI
@@ -242,15 +271,17 @@ Administrators run an environment with `npm run ops -- …` from `app/`, signed 
   th[Command], th[What it does],
   [`config export` / `config import`], [Promote configuration (and optionally reference data) from dev to test to prod; the import is a dry run by default and only adds.],
   [`retention show|set|run`], [How long to keep old versions, closed requests, the security log, releases and outbox events; `run` is a dry run unless `--apply`.],
-  [`jobs show|run|enable|disable`], [The 1.2 job runner: state, a run of what is due, and switching a job on or off.],
+  [`jobs show|run|enable|disable`], [The job runner: state, a run of what is due, and switching a job on or off.],
   [`outbox retry`], [Moves dead outbox deliveries back to pending.],
+  [`alerts check`], [Emails global administrators about calls that failed with an internal error; run by the jobs' scheduled task.],
+  [`mds migrate`], [Converts an MDS deployment package and, with `--apply`, loads it.],
 )
 ]
 
 #pagebreak()
-= New in 1.2: Never miss a change
+= Jobs, events and notifications
 
-Up to 1.1, Fabric MDM does nothing on its own. Retention runs only when an administrator starts it, and nothing remembers that a change happened beyond its history row. Release 1.2 is to tell approvers about requests within minutes and operators about failures. Both need two foundations, which are built and deployed to the dev workspace (epic E5):
+Since 1.2, Fabric MDM tells approvers about requests within minutes and operators about failures. Two foundations carry it:
 
 #grid(columns: (1fr, 1fr), gutter: 12pt,
   textbox(title: "Transactional outbox", [Every change leaves an event row, written in the same transaction as the change. No event is lost, and none is sent for a change that rolled back.]),
@@ -262,6 +293,8 @@ Each member change that adds a history version (including create, status change,
 
 Events carry *keys only*: model, entity, member, request, version, who and channel, never attribute values. Sensitive attributes and row scope cannot leak through the outbox; a handler that needs values reads them through the normal access checks for its recipient.
 
+Change requests notify approvers and requesters by email and post to a Teams channel per model, through an Eventstream and Fabric Activator; model administrators switch it on per model, and bulk actions send one summary. Messages carry names and links, never values. Model events (locked, unlocked, committed) and hierarchy releases go to the Eventstream for downstream use.
+
 Delivery is tracked per handler. A handler that fails is retried after 1, 5, 15 and then every 60 minutes; after 10 attempts its delivery is *dead* and stays until an administrator retries it. Other handlers are not affected, so a failing alert never resends an email. Handlers see each event at least once and must tolerate a repeat.
 
 == The job runner
@@ -269,11 +302,13 @@ Delivery is tracked per handler. A handler that fails is retried after 1, 5, 15 
 #v(6pt)
 #tbl(columns: (0.8fr, 0.8fr, 2.2fr),
   th[Job], th[Runs], th[Does],
-  [`outbox`], [every call], [Hands every new event to the registered handlers. Until notifications and alerts ship, there are none, and events are simply marked done.],
-  [`retention`], [once a day], [Applies the administrator's retention policies, including the new `releases` and `outbox` categories.],
+  [`outbox`], [every call], [Hands every new event to the registered handlers, such as notifications.],
+  [`retention`], [once a day], [Applies the administrator's retention policies.],
 )
 
 A run stops starting work after about 200 seconds, inside the 240-second Function limit; a job that stopped there is `partial` and continues on the next call. A lease per job means two runs never work on the same job. One job's failure is recorded and the next job still runs; the call then fails with `Jobs failed: <names>`, so the scheduler marks the run failed.
+
+Global administrators see on the home page when each job last started, with a warning when one is overdue.
 
 == What starts it
 Fabric's own schedules and pipelines were the first choice. A spike on the dev workspace showed that neither can call a Rayfin app's Functions:
@@ -297,8 +332,9 @@ So the jobs run from a scheduled task (Windows Task Scheduler or cron) that call
   [`history`], [Member versions older than the cutoff], [A member's latest version],
   [`changeRequests`], [Decided and withdrawn requests, with their comments], [Pending requests, and requests a kept version refers to],
   [`securityLog`], [Security log entries older than the cutoff], [—],
-  [`releases` (new)], [Older releases: their rows in the `pub` table and the release itself], [Each entity's latest release],
-  [`outbox` (new)], [Delivered events; *on by default, 30 days*], [Pending and dead events],
+  [`releases`], [Older entity and hierarchy releases: their rows in the `pub` table and the release itself], [Each entity's and hierarchy's latest release, and every release of a model version],
+  [`outbox`], [Delivered events; *on by default, 30 days*], [Pending and dead events],
+  [`attachments`], [Files on decided and withdrawn requests], [Files on open requests],
 )
 Everything else is kept forever until an administrator sets a policy (30 to 36,500 days). Pruning releases also removes attributes that were published before they were made sensitive, except from each entity's latest release.
 
@@ -319,9 +355,9 @@ Rayfin builds its own database schema from TypeScript classes at deploy time, an
   band("Rayfin", [Hosting of the Fabric App, Entra sign-in (Fabric SSO), Functions runtime (240 s per call)], fill: white)
   band("Functions", [Role, row scope and field checks · typed query layer · validation · DDL from metadata · history · approval · outbox · jobs], fill: dark, color: white, sub: rgb("#d8ecea"))
   grid(columns: (1fr, 1fr, 1fr), gutter: 6pt,
-    band("mdm schema", [Metadata, roles, change requests, history, releases, outbox, jobs], fill: tint, stacked: true),
+    band("mdm schema", [Metadata, rules, hierarchies, roles, change requests, history, releases, model versions, outbox, jobs], fill: tint, stacked: true),
     band("Model schemas", [One SQL table per entity, one column per attribute], fill: tint, stacked: true),
-    band("pub schema", [Published releases, one table per entity], fill: tint, stacked: true))
+    band("pub schema", [Published releases, one table per entity or hierarchy; model versions], fill: tint, stacked: true))
   band("Fabric", [Fabric SQL database `mdm` → OneLake mirroring → Lakehouse `mdm_publication` (shortcut `mdm_pub`)], fill: white)
 })
 
@@ -353,6 +389,7 @@ Master data never goes straight from the browser to the database.
   [Delegated administration], [A model administrator manages roles for their own model only. Owners per model and entity, and a log of every security change.],
   [Stable identity], [Roles are granted by email and bound to the person's Rayfin user id on first sign-in, so they follow the person across email changes.],
   [Four eyes], [No one approves their own request; a move between scopes needs an approver who covers both.],
+  [Lock], [While a model is locked, the server refuses every member write by anyone but a model administrator, on every path, in the same transaction as the write; a write cannot slip in between the check and the lock.],
   [No existence oracle], [A member or request the caller may not see gives the same answer as one that does not exist.],
   [Private pending changes], [Only the requester, approvers in scope and administrators see pending values. Readers never do.],
   [Append-only history], [Rollback adds a version; nothing is overwritten. Old versions go only through a retention policy, and never a member's latest version.],
@@ -371,7 +408,8 @@ Master data never goes straight from the browser to the database.
   [Identity], [The Functions connect as the owner of the app item. Deploy prod with a dedicated service account; the operations guide covers what to do when the owner leaves.],
   [Backup], [Fabric backs up the database automatically: full weekly, differential every 12 hours, log about every 10 minutes. RPO about 10 minutes; point-in-time restore up to 35 days. A restore creates a new database next to the old one, and a runbook repoints the app.],
   [Monitoring], [The app's telemetry (`rayfin telemetry query`), member history with channels, the security log, change request batches and release numbers. Internal errors show a support reference.],
-  [Retention], [Per-category policies with a dry run, applied daily by the job runner from 1.2.],
+  [Retention], [Per-category policies with a dry run, applied daily by the job runner.],
+  [Period end], [Lock, *Validate all*, fix, commit: the procedure is in the operations guide.],
   [Promotion], [Configuration export and import between environments; roles and owners stay per environment.],
 )
 
@@ -379,26 +417,33 @@ Master data never goes straight from the browser to the database.
 
 - Fabric MDM runs on a Fabric dev workspace and is not yet declared production-ready: the 100,000-member load test and the restore rehearsal are written up but not yet run on a production-like environment. Rayfin and Fabric Apps are in preview.
 - Jobs run from a scheduled task on a machine, as a named administrator account with a cached sign-in; they stop when that sign-in needs an interactive login. Fabric's schedulers cannot call the app yet.
-- The outbox has no handlers yet: email and Teams notifications and alerts are planned for 1.2 but not built.
 - API access needs a delegated integration account; service principals are not supported.
 - The member grid loads at most 5,000 rows; duplicate checks look at most at 50,000 members per entity.
 - No admin screens for retention, jobs or configuration promotion; the ops CLI covers them.
-- No attachments on change requests, one approval step per request, and rollback per member only.
-- No business rules beyond type, length, mandatory and default; no MDS-style explicit hierarchies yet.
+- One approval step per request, and rollback per member only.
+- Business rules cover one entity's own values: no formula language, no lookups through references and no MDS "external actions" (workflows, mail).
+- Derived hierarchies only: no MDS explicit hierarchies, collections or consolidated members.
+- The MDS migration reads deployment packages (model, leaf members, derived hierarchies). Business rules follow in 2.1; file attributes, subscription views and security are not migrated.
+- Lock is per whole model; versions are the published releases, not editable copies of the data.
 - The UI is in English.
 
 #pagebreak()
 = Where it goes next
 
-The plan is in `docs/superpowers/specs/2026-12-14-roadmap-design.md`. The order follows the code's dependencies: production readiness first, then jobs and notifications, then MDS parity, then golden records. Release contents are planning aims, not promises.
+The plan is in `docs/superpowers/specs/2026-12-14-roadmap-design.md`. The order follows the code's dependencies: production readiness and notifications first, then MDS parity, then golden records. Release contents are planning aims, not promises.
 
 #tbl(columns: (0.75fr, 2.5fr, 0.6fr),
   th[Release], th[What], th[State],
-  [1.1 Production-ready], [CI, indexes, stable identity, grid and import scale fixes, support references; load test and restore rehearsal on a production-like environment.], [Built; exit open],
-  [1.2 Never miss a change], [Outbox and job runner (built); email and Teams notifications for change requests; alerts on Function errors and publication failures; attachments on change requests; indexed search and larger lists; a service-principal API if Fabric allows it; message codes for a later translation. Stretch: read-only agent access (MCP).], [In development],
-  [2.0 MDS parity], [Business rules (conditional validation, defaults, derived values), explicit and derived hierarchies, versions with lock and commit, multi-step approval, and a migration utility from an MDS database. Source system and key on members and events.], [Planned],
+  [1.1 Production-ready], [CI, indexes, stable identity, grid and import scale fixes, support references.], [Built],
+  [1.2 Never miss a change], [Outbox and job runner, email and Teams notifications, alerts, attachments, indexed search, message codes. Service principals are blocked by the platform.], [Released],
+  [1.3 Prove it], [Retire, restore and change attributes; job visibility; deployed and verified on dev.], [Released],
+  [2.0 MDS parity], [Migration from MDS (model, members, hierarchies), business rules with *Validate all*, derived hierarchies, lock and commit with model versions.], [Built; dev check open],
+  [2.1 MDS rules], [The MDS migration converts business rules too.], [Planned],
+  [Go-live gate], [Load test at 100,000 members, restore rehearsal, notifications end to end, service account and an always-on host, on a production-like workspace.], [Waits for a workspace],
   [3.0 Golden record], [Matching, merging and survivorship across source systems, with match-pair review for stewards; heavy matching in a Fabric notebook.], [Planned],
 )
+
+Unscheduled until someone needs them: explicit hierarchies and collections, multi-step approval, admin screens for retention and promotion, OneLake catalog endorsement, read-only agent access (MCP) and a German UI.
 
 Out of scope for the next twelve months: data enrichment, profiling and quality scorecards beyond duplicate flags, an Excel add-in, own hosting or SaaS, and two-way OneLake sync.
 

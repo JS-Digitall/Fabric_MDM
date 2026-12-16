@@ -6,13 +6,15 @@ import { CatalogDesigner } from './CatalogDesigner';
 import { catalogFixture } from './fixtures';
 
 vi.mock('@/lib/mdm', () => ({ mdm: vi.fn() }));
+vi.mock('./BusinessRules', () => ({ BusinessRules: () => <p>Business rules editor</p> })); // tested in BusinessRules.spec
+vi.mock('./ModelLock', () => ({ ModelLock: () => <p>Lock and versions</p> })); // tested in ModelLock.spec
 const mdmMock = vi.mocked(mdm);
 
 describe('CatalogDesigner', () => {
   beforeEach(() => mdmMock.mockReset());
 
   it('creates a model', async () => {
-    mdmMock.mockResolvedValue({ ok: true, value: { code: 'crm2', name: 'CRM', description: null, entities: [], canAdmin: true, owners: [] } });
+    mdmMock.mockResolvedValue({ ok: true, value: { code: 'crm2', name: 'CRM', description: null, entities: [], canAdmin: true, owners: [], hierarchies: [], lock: null } });
     const onChanged = vi.fn();
     const { container } = render(<CatalogDesigner catalog={catalogFixture()} onChanged={onChanged} />);
     fireEvent.change(screen.getByLabelText('Code'), { target: { value: 'crm2' } });
@@ -80,5 +82,18 @@ describe('CatalogDesigner', () => {
     const customer = screen.getByRole('region', { name: /customer/i });
     expect(within(customer).getByRole('heading', { name: 'Duplicate rules' })).toBeVisible();
     expect(within(customer).getByText('Same segment: Segment (Exact)')).toBeVisible();
+  });
+
+  it('shows business rules to admins only', () => {
+    const { unmount } = render(<CatalogDesigner catalog={catalogFixture()} model="crm" onChanged={vi.fn()} />);
+    expect(within(screen.getByRole('region', { name: /customer/i })).getByText('Business rules editor')).toBeVisible();
+    unmount();
+    render(<CatalogDesigner catalog={catalogFixture(false)} model="crm" onChanged={vi.fn()} />);
+    expect(screen.queryByText('Business rules editor')).toBeNull();
+  });
+
+  it('mounts lock and versions on the model page', () => {
+    render(<CatalogDesigner catalog={catalogFixture(false)} model="crm" onChanged={vi.fn()} />);
+    expect(screen.getByText('Lock and versions')).toBeVisible();
   });
 });

@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import sql from 'mssql';
 import { UserDataFunctions } from '@microsoft/fabric-user-data-functions';
 import type {
-  AttributeDto, FieldError, ImportChange, ImportCommitRow, ImportPreviewRow, ImportResult, ImportResultRow, ImportRow, MdmFunctionsSchema, MemberRow, MemberValue, Result,
+  AttributeDto, FieldError, ImportChange, ImportCommitRow, ImportPreviewRow, ImportResult, ImportResultRow, ImportRow, MdmFunctionsSchema, MemberRow, MemberValue, Result, ValidationIssue,
 } from '@rayfin-app/shared';
 import type { SqlContext } from '../db.js';
 import { readableIn, requireScope, type FieldPolicy } from './authz.js';
@@ -12,7 +12,8 @@ import { toField, type EntityMeta } from './catalog.js';
 import { propose, submitOne } from './change-request-functions.js';
 import { mineSql } from './change-requests.js';
 import {
-  checkCreate, checkUpdate, context, editMember, fail, fe, inTx, insertMember, maskMember, ok, readRow, Refusal, scopeOf, toMember, writeUpdate, type Ctx,
+  assertOpen, checkCreate, checkUpdate, context, editMember, fail, fe, inTx, insertMember, maskMember, ok, readRow, Refusal, scopeOf, shownIssues, toMember, writeUpdate,
+  type Checked, type Ctx,
 } from './member-core.js';
 import { decimalKey, matchDuplicates, type Candidate, type PoolRow } from './duplicates.js';
 import { keyTypes, loadPool, visibleRules } from './duplicate-functions.js';
@@ -85,6 +86,16 @@ export function blankErrors(row: ImportRow): FieldError[] {
   ].map((f) => fe(f, 'invalid', 'Blank values are not imported'));
 }
 
+/** `status` sets a new member's status only: draft or active, direct entities only. */
+export function statusErrors(meta: EntityMeta, row: ImportRow): FieldError[] {
+  if (row.status === undefined) return [];
+  return meta.editMode === 'direct' && (row.status === 'draft' || row.status === 'active') ? [] : [fe('status', 'invalid', 'Status can be draft or active, on entities without approval')];
+}
+
+/** The checked update writes nothing new: rules (derive, default) brought every changed field back to its stored value. */
+const sameAfterRules = (meta: EntityMeta, { stored, next }: Checked) =>
+  next.name === stored.name && meta.attributes.every((a) => sameValue(a, next.values[a.code] ?? null, stored.values[a.code] ?? null));
+
 type Left = ReturnType<typeof dropEqual>;
 type Proposed = { name?: string; values: Record<string, MemberValue> };
 const isEmpty = (left: Left) => left.name === undefined && !Object.keys(left.values).length;
@@ -130,8 +141,9 @@ export async function checkRow(tx: sql.Transaction, c: Ctx, row: ImportRow): Pro
 async function classify(tx: sql.Transaction, c: Ctx, row: ImportRow): Promise<{ row: ImportPreviewRow; candidate?: Candidate }> {
   const { meta, policy } = c;
   const approval = meta.editMode === 'approval';
+  let warnings: ValidationIssue[] = [];
   try {
-    refuse(blankErrors(row));
+    refuse([...blankErrors(row), ...statusErrors(meta, row)]);
     const raw = await readRow(() => tx.request(), meta, row.code, c.scope);
     if (!raw) {
       const given = { name: row.name, values: row.values };
@@ -139,12 +151,18 @@ async function classify(tx: sql.Transaction, c: Ctx, row: ImportRow): Promise<{ 
       if (approval) {
         const p = await propose(tx, c, 'create', row.code, null, given);
         refuse(await pendingErrors(tx, meta, p.code, 'create'));
+        warnings = shownIssues(policy, p.warnings, p.scope);
         to = p.proposed;
       } else {
-        to = await checkCreate(tx, c, row, true);
+        const checked = await checkCreate(tx, c, row, true);
+        warnings = shownIssues(policy, checked.warnings, checked.rowScope);
+        to = checked;
       }
       return {
-        row: { code: row.code, action: 'create', baseVersion: null, changes: changesOf(given, null, to) },
+        row: {
+          code: row.code, action: 'create', baseVersion: null, changes: [...changesOf(given, null, to), ...(row.status ? [{ field: 'status', from: null, to: row.status }] : [])],
+          ...(warnings.length && { warnings }),
+        },
         candidate: { code: row.code, name: to.name ?? null, values: (to.values ?? {}) as Record<string, MemberValue> },
       };
     }
@@ -153,13 +171,20 @@ async function classify(tx: sql.Transaction, c: Ctx, row: ImportRow): Promise<{ 
     let to: { name?: string | null; values?: Record<string, unknown> };
     if (approval) {
       const p = await propose(tx, c, 'update', stored.code, stored.version, left as Proposed);
+      if (sameAfterRules(meta, p.checked!)) return { row: { code: row.code, action: 'unchanged', baseVersion: stored.version, changes: [] } };
       refuse(await pendingErrors(tx, meta, stored.code, 'update'));
+      warnings = shownIssues(policy, p.warnings, p.scope);
       to = p.proposed;
     } else {
-      to = (await checkUpdate(tx, c, stored.code, stored.version, left.values, editMember(left), true)).next;
+      const checked = await checkUpdate(tx, c, stored.code, stored.version, left.values, editMember(left), true);
+      if (sameAfterRules(meta, checked)) return { row: { code: row.code, action: 'unchanged', baseVersion: stored.version, changes: [] } };
+      warnings = shownIssues(policy, checked.warnings ?? [], checked.rowScope);
+      to = checked.next;
     }
     return {
-      row: { code: row.code, action: 'update', baseVersion: stored.version, changes: changesOf(left, maskMember(meta, policy, stored), to) },
+      row: {
+        code: row.code, action: 'update', baseVersion: stored.version, changes: changesOf(left, maskMember(meta, policy, stored), to), ...(warnings.length && { warnings }),
+      },
       candidate: {
         code: stored.code,
         name: to.name !== undefined ? to.name : stored.name,
@@ -184,7 +209,7 @@ const forbidden = (c: Ctx, code: string) => userError(`Forbidden: write on ${c.m
 async function commitRow(c: Ctx, row: ImportCommitRow, batchId: string): Promise<ImportResultRow> {
   const { meta, caller } = c;
   const { code, expectedVersion } = row;
-  refuse(blankErrors(row));
+  refuse([...blankErrors(row), ...statusErrors(meta, row)]);
   const done = (action: 'created' | 'updated' | 'requested'): ImportResultRow => ({ code, ok: true, action });
   const result = (r: Result<unknown>, action: 'created' | 'updated' | 'requested') => (r.ok ? done(action) : { code, ok: false as const, errors: r.errors });
   if (meta.editMode === 'approval') {
@@ -194,11 +219,15 @@ async function commitRow(c: Ctx, row: ImportCommitRow, batchId: string): Promise
     if (!raw) throw forbidden(c, code);
     const { left } = staged(c, raw, row);
     if (isEmpty(left)) return done('updated');
+    // A row the rules bring back to its stored values files no request (checked in a rolled-back transaction; submitOne checks again).
+    const p = await dryRun(c.db, (tx) => propose(tx, c, 'update', code, expectedVersion, left as Proposed));
+    if (sameAfterRules(meta, p.checked!)) return done('updated');
     return result(await submitOne(c, 'update', code, expectedVersion, left as Proposed, 'import', batchId), 'requested');
   }
   return result(await inTx(c.db, async (tx) => {
+    const open = await assertOpen(tx, meta.modelCode, caller);
     if (expectedVersion === null) {
-      await insertMember(tx, meta, await checkCreate(tx, c, row, true), caller.email, 'import', null);
+      await insertMember(tx, open, meta, await checkCreate(tx, c, row, true), caller.email, 'import', null);
       return ok(null);
     }
     const raw = await readRow(() => tx.request(), meta, code, c.scope, true);
@@ -206,7 +235,7 @@ async function commitRow(c: Ctx, row: ImportCommitRow, batchId: string): Promise
     const { left } = staged(c, raw, row);
     if (isEmpty(left)) return ok(null);
     const checked = await checkUpdate(tx, c, code, expectedVersion, left.values, editMember(left), true);
-    await writeUpdate(tx, meta, checked, expectedVersion, caller.email, 'import', null);
+    if (!sameAfterRules(meta, checked)) await writeUpdate(tx, open, meta, checked, expectedVersion, caller.email, 'import', null);
     return ok(null);
   }), expectedVersion === null ? 'created' : 'updated');
 }

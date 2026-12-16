@@ -1,15 +1,17 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { axe } from 'vitest-axe';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { mdm } from '@/lib/mdm';
 import { AppShell } from './AppShell';
-import { catalogFixture } from './fixtures';
+import { formatDateTime } from '@/ui';
+import { catalogFixture, hierarchyCatalogFixture, lockedCatalogFixture } from './fixtures';
 
 vi.mock('@/lib/mdm', () => ({ mdm: vi.fn() }));
 const mdmMock = vi.mocked(mdm);
 const noJobs = { jobs: [], outbox: { pending: 0, done: 0, dead: 0 } };
-/** The catalog for getCatalog, no jobs for listJobs (the admin home page asks), `rest` for anything else. */
-const answer = (catalog: unknown, rest: unknown = catalog) => async (name: string) => (name === 'getCatalog' ? catalog : name === 'listJobs' ? noJobs : rest) as never;
+/** The catalog for getCatalog, no jobs for listJobs (the admin home page asks), no business rules or model versions, `rest` for anything else. */
+const answer = (catalog: unknown, rest: unknown = catalog) => async (name: string) =>
+  (name === 'getCatalog' ? catalog : name === 'listJobs' ? noJobs : name === 'listBusinessRules' ? { ok: true, value: [] } : name === 'listModelVersions' ? [] : rest) as never;
 
 describe('AppShell', () => {
   beforeEach(() => {
@@ -41,6 +43,16 @@ describe('AppShell', () => {
     // The member grid has its own spec; check the shell's parts here.
     expect(await axe(container.querySelector('header')!)).toHaveNoViolations();
     expect(await axe(screen.getByRole('navigation', { name: /models/i }))).toHaveNoViolations();
+  });
+
+  it('lists the current model\'s hierarchies and opens the tree view', async () => {
+    mdmMock.mockImplementation(answer(hierarchyCatalogFixture(), { nodes: [], nextCursor: null, hasNone: false }));
+    window.location.hash = '#/m/pim/h/ProductTree';
+    render(<AppShell />);
+    const nav = await screen.findByRole('navigation', { name: /models/i });
+    expect(nav.querySelector('a[aria-current="page"]')).toHaveTextContent('Product tree');
+    expect(await screen.findByRole('tree', { name: 'Product tree' })).toBeVisible();
+    expect(mdmMock).toHaveBeenCalledWith('getHierarchyChildren', { modelCode: 'pim', hierarchyCode: 'ProductTree', parent: null, pageSize: 100 });
   });
 
   it('hides "New model" from non-admins', async () => {
@@ -98,5 +110,24 @@ describe('AppShell', () => {
     render(<AppShell />);
     expect(await screen.findByRole('alert')).toHaveTextContent(/could not load/i);
     expect(screen.getByRole('button', { name: /try again/i })).toBeEnabled();
+  });
+
+  it('shows who locked the model, since when and why, on every page of a locked model', async () => {
+    mdmMock.mockImplementation(answer(lockedCatalogFixture(false)));
+    window.location.hash = '#/m/crm';
+    const { container } = render(<AppShell />);
+    const banner = await screen.findByText(`Locked by boss@example.com since ${formatDateTime('2026-12-16T09:00:00.000Z')}`);
+    expect(banner.closest('[role="status"]')).toHaveTextContent('Month-end close');
+    expect(await axe(container.querySelector('header')!.parentElement!.querySelector('[role="status"]')!)).toHaveNoViolations();
+    window.location.hash = '#/';
+    await waitFor(() => expect(screen.queryByText(/Locked by/)).toBeNull()); // the home page belongs to no model
+  });
+
+  it('shows no banner on an open model', async () => {
+    mdmMock.mockImplementation(answer(catalogFixture()));
+    window.location.hash = '#/m/crm';
+    render(<AppShell />);
+    await screen.findByRole('navigation', { name: /models/i });
+    expect(screen.queryByText(/Locked by/)).toBeNull();
   });
 });

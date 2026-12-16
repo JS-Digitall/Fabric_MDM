@@ -10,6 +10,8 @@ import { adminReach, bestAccess, canCreateModels, canManage, callerIdentity, fie
 import { openRequestCount } from './member-core.js';
 import { loadAll, loadEntity, loadRules, parseOwners, toField, type EntityMeta } from './catalog.js';
 import { writeLog } from './security-log.js';
+import { rulesUsing } from './rules.js';
+import { hierarchiesUsing, readableLevels } from './hierarchy.js';
 import { coerce, type Coerced } from './validate.js';
 import { publicationTableName } from './publication.js';
 import { refuse } from './refuse.js';
@@ -45,13 +47,13 @@ async function inTx<T>(db: sql.ConnectionPool, fn: (tx: sql.Transaction) => Prom
   }
 }
 
-function codeError(code: unknown, reserved: (c: string) => boolean): FieldError | null {
+export function codeError(code: unknown, reserved: (c: string) => boolean): FieldError | null {
   if (typeof code !== 'string' || !IDENT.test(code)) return fe('code', 'invalid', 'Use a letter, then letters, digits or _ (max 64)');
   if (reserved(code)) return fe('code', 'invalid', '"{code}" is reserved', { code });
   return null;
 }
 
-function nameError(name: unknown): FieldError | null {
+export function nameError(name: unknown): FieldError | null {
   return typeof name === 'string' && name.trim() && name.length <= 200 ? null : fe('name', 'required', 'Name is required (max 200 characters)');
 }
 
@@ -77,6 +79,7 @@ async function entityDto(db: sql.ConnectionPool, meta: EntityMeta, caller: Calle
     canSubmit: scopeFor(caller, modelCode, code, 'submit', scopeAttrs) !== null,
     canApprove: scopeFor(caller, modelCode, code, 'approve', scopeAttrs) !== null,
     owners: meta.owners,
+    ...(canAdmin ? { rulesChangedAt: meta.rulesChangedAt, rulesValidatedAt: meta.rulesValidatedAt } : {}),
     ...(canAdmin && meta.retiredAttributes.length ? { retired: meta.retiredAttributes.map((a) => ({ code: a.code, name: a.name })) } : {}),
   };
 }
@@ -89,7 +92,8 @@ udf.func('getCatalog', async (input: In<'getCatalog'>, ctx: SqlContext): Promise
   void input;
   const { db, caller } = await begin(ctx);
   const models: ModelDto[] = [];
-  for (const m of await loadAll(db)) {
+  const all = await loadAll(db);
+  for (const m of all) {
     const entities = await Promise.all(m.entities
       .filter((e) => scopeFor(caller, m.code, e.code, 'read', e.scopeAttrs) !== null)
       .map((e) => entityDto(db, e, caller)));
@@ -99,6 +103,7 @@ udf.func('getCatalog', async (input: In<'getCatalog'>, ctx: SqlContext): Promise
     models.push({
       code: m.code, name: m.name, description: m.description, entities,
       canAdmin: modelWide.some((a) => a.role === 'administrator'), owners: m.owners,
+      hierarchies: m.hierarchies.filter((h) => readableLevels(caller, h, all) !== null), lock: m.lock,
     });
   }
   const assignments: AccessGrant[] = caller.assignments.map((a) => ({
@@ -118,7 +123,7 @@ udf.func('createModel', async (input: In<'createModel'>, ctx: SqlContext): Promi
   await db.request().input('c', sql.NVarChar(64), input.code).input('n', sql.NVarChar(200), input.name.trim())
     .input('d', sql.NVarChar(2000), input.description ?? null).input('by', sql.NVarChar(254), caller.email)
     .query('INSERT INTO mdm.Model (code, name, description, createdBy) VALUES (@c, @n, @d, @by)');
-  return ok({ code: input.code, name: input.name.trim(), description: input.description ?? null, entities: [], canAdmin: true, owners: [] });
+  return ok({ code: input.code, name: input.name.trim(), description: input.description ?? null, entities: [], canAdmin: true, owners: [], hierarchies: [], lock: null });
 }, []);
 
 udf.func('createEntity', async (input: In<'createEntity'>, ctx: SqlContext): Promise<Result<EntityDto>> => {
@@ -131,6 +136,10 @@ udf.func('createEntity', async (input: In<'createEntity'>, ctx: SqlContext): Pro
   if (!model.recordset[0]) return fail([fe('modelCode', 'invalid', 'Model {modelCode} does not exist', { modelCode: input.modelCode })]);
   const { id: modelId, code: modelCode } = model.recordset[0];
   if (await loadEntity(db, modelCode, input.code)) return fail([fe('code', 'duplicate', 'Entity {code} already exists', { code: input.code })]);
+  // pub.<model>_<hierarchy> must never name an entity's table.
+  const h = await db.request().input('mid', sql.UniqueIdentifier, modelId).input('c', sql.NVarChar(64), input.code)
+    .query('SELECT 1 AS x FROM mdm.Hierarchy WHERE modelId = @mid AND code = @c');
+  if (h.recordset.length) return fail([fe('code', 'duplicate', 'Hierarchy {code} already exists', { code: input.code })]);
   await inTx(db, async (tx) => {
     await tx.request().input('mid', sql.UniqueIdentifier, modelId).input('c', sql.NVarChar(64), input.code)
       .input('n', sql.NVarChar(200), input.name.trim()).input('d', sql.NVarChar(2000), input.description ?? null)
@@ -280,6 +289,10 @@ async function setRetired(
     if (meta.duplicateRules.some((r) => r.fields.some((f) => f.field.toLowerCase() === a.code.toLowerCase()))) {
       return fail([fe('retired', 'invalid', 'Remove it from the duplicate rules first')]);
     }
+    const used = rulesUsing(meta.rules, a.code);
+    if (used.length) return fail([fe('retired', 'invalid', 'Used by business rules: {rules}. Disable or change them first', { rules: used.join(', ') })]);
+    const hierarchies = hierarchiesUsing(await loadAll(db), meta.modelCode, meta.code, a.code);
+    if (hierarchies.length) return fail([fe('retired', 'invalid', 'Used by hierarchies: {hierarchies}. Change or delete them first', { hierarchies: hierarchies.join(', ') })]);
     // An open request may propose a value for it, which approval would then refuse as unknown.
     const open = await openRequestCount(db, meta.modelCode, meta.code);
     if (open > 0) return fail([fe('retired', 'invalid', '{open} change requests are still open', { open })]);

@@ -3,7 +3,7 @@ import { axe } from 'vitest-axe';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChangeRequestDetail, HistoryEntry, MemberRow, MemberValue, Result } from '@rayfin-app/shared';
 import { mdm } from '@/lib/mdm';
-import { catalogFixture, memberFixture, requestFixture } from './fixtures';
+import { catalogFixture, lockedCatalogFixture, memberFixture, requestFixture } from './fixtures';
 import { MemberDetail } from './MemberDetail';
 
 vi.mock('@/lib/mdm', () => ({ mdm: vi.fn() }));
@@ -193,6 +193,26 @@ describe('MemberDetail', () => {
     const v2 = within(revisions).getAllByRole('row')[1];
     expect(within(v2).getAllByRole('cell')[4]).toHaveTextContent(/^segment.*revenue.*••••••$/);
     expect(within(v2).getByRole('img', { name: 'hidden — no access' })).toBeInTheDocument();
+  });
+
+  it('lists stored rule issues with rule name and message, masked ones as given', async () => {
+    serve(memberFixture('C1', { validationStatus: 'warnings', validationIssues: [
+      { ruleId: 'b1', ruleName: 'Revenue needed', field: 'revenue', template: '{field} is required', params: { field: 'revenue', rule: 'Revenue needed' } },
+      { ruleId: null, ruleName: null, field: null, template: "An issue on a field you can't see", params: {} },
+    ] }));
+    const { container } = renderDetail();
+    const issues = await screen.findByRole('region', { name: 'Issues' });
+    expect(within(issues).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'Revenue needed: Revenue is required', "An issue on a field you can't see",
+    ]);
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it('shows no Issues section for a member without issues', async () => {
+    serve(memberFixture('C1', { validationStatus: 'valid' }));
+    renderDetail();
+    await screen.findByRole('region', { name: 'Revisions' });
+    expect(screen.queryByRole('region', { name: 'Issues' })).toBeNull();
   });
 
   it('sends an unticked Yes/No as false on create', async () => {
@@ -603,6 +623,32 @@ describe('MemberDetail', () => {
       expect(screen.queryByText('Possible duplicates')).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'Create member' }));
       await waitFor(() => expect(mdmMock).toHaveBeenCalledWith('createMember', expect.objectContaining({ code: 'N1', name: 'Acme' })));
+    });
+  });
+
+  describe('on a locked model', () => {
+    it('a non-administrator sees the member read-only, with the reason', async () => {
+      serve(memberFixture('C1', { status: 'draft' }));
+      const { container } = render(<MemberDetail catalog={lockedCatalogFixture(false)} modelCode="crm" entityCode="Customer" code="C1" />);
+      expect(await screen.findByText(/Locked by boss@example\.com since .+\. Only model administrators can change members until it is unlocked\./)).toBeVisible();
+      expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+      expect(screen.queryByRole('group', { name: 'Change status' })).toBeNull();
+      expect(screen.getByLabelText('Name')).toHaveAttribute('readonly');
+      expect(screen.queryByRole('button', { name: /Restore this version/ })).toBeNull();
+      expect(await axe(container)).toHaveNoViolations();
+    });
+
+    it('a model administrator can still save', async () => {
+      serve(memberFixture('C1', { status: 'draft' }));
+      render(<MemberDetail catalog={lockedCatalogFixture(true)} modelCode="crm" entityCode="Customer" code="C1" />);
+      expect(await screen.findByRole('button', { name: 'Save' })).toBeEnabled();
+    });
+
+    it('shows the server\'s refusal when a write slips through', async () => {
+      serve(memberFixture('C1', { status: 'draft' }), { ok: false, errors: [{ field: null, code: 'locked', message: 'Model crm is locked by boss@example.com since 2026-12-16T09:00:00.000Z' }] });
+      renderDetail();
+      fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+      expect(await screen.findByText('Model crm is locked by boss@example.com since 2026-12-16T09:00:00.000Z')).toBeVisible();
     });
   });
 });

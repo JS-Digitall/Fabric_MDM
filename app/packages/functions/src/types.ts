@@ -117,6 +117,62 @@ export type AppFunctionsSchema = {
     input: { input: EntityRef & { id: string } };
     output: { ok: false; errors: FieldError[] } | { ok: true; value: null };
   };
+  listBusinessRules: {
+    input: { input: EntityRef };
+    output: { ok: false; errors: FieldError[] } | { ok: true; value: BusinessRuleDto[] };
+  };
+  saveBusinessRule: {
+    input: { input: EntityRef & { id?: undefined | string; name: string; description?: undefined | null | string; enabled: boolean; priority: number; definition: RuleDefinition } };
+    output: { ok: false; errors: FieldError[] } | { ok: true; value: BusinessRuleDto };
+  };
+  deleteBusinessRule: {
+    input: { input: EntityRef & { id: string } };
+    output: { ok: false; errors: FieldError[] } | { ok: true; value: null };
+  };
+  saveHierarchy: {
+    input: { input: HierarchyDefinition & { modelCode: string; code: string; name: string; description?: undefined | null | string } };
+    output: { ok: false; errors: FieldError[] } | { ok: true; value: HierarchyDto };
+  };
+  deleteHierarchy: {
+    input: { input: { modelCode: string; code: string } };
+    output: { ok: false; errors: FieldError[] } | { ok: true; value: null };
+  };
+  getHierarchyChildren: {
+    input: { input: { modelCode: string; hierarchyCode: string; parent: null | 'none' | { level: number; code: string }; pageSize: number; after?: undefined | string } };
+    output: { nodes: HierarchyNode[]; nextCursor: null | string; hasNone: boolean };
+  };
+  readHierarchy: {
+    input: { input: { modelCode: string; hierarchyCode: string; pageSize: number; after?: undefined | string } };
+    output: { rows: HierarchyRow[]; nextCursor: null | string };
+  };
+  publishHierarchy: {
+    input: { input: { modelCode: string; hierarchyCode: string; note?: undefined | string } };
+    output: { ok: false; errors: FieldError[] } | { ok: true; value: HierarchyReleaseDto };
+  };
+  listHierarchyReleases: {
+    input: { input: { modelCode: string; hierarchyCode: string } };
+    output: HierarchyReleaseDto[];
+  };
+  lockModel: {
+    input: { input: { modelCode: string; note?: undefined | string } };
+    output: { ok: false; errors: FieldError[] } | { ok: true; value: ModelLock };
+  };
+  unlockModel: {
+    input: { input: { modelCode: string } };
+    output: { ok: false; errors: FieldError[] } | { ok: true; value: null };
+  };
+  commitModel: {
+    input: { input: { modelCode: string; label?: undefined | string } };
+    output: { ok: false; errors: FieldError[] } | { ok: true; value: ModelVersionDto };
+  };
+  listModelVersions: {
+    input: { input: { modelCode: string } };
+    output: ModelVersionDto[];
+  };
+  validateMembers: {
+    input: { input: EntityRef & { after?: undefined | string; startedAt?: undefined | string } };
+    output: { ok: false; errors: FieldError[] } | { ok: true; value: { checked: number; warnings: number; errors: number; nextCursor: null | string; startedAt: string } };
+  };
   previewImport: {
     input: { input: EntityRef & { rows: ImportRow[] } };
     output: { ok: false; errors: FieldError[] } | { ok: true; value: ({ code: string; action: 'create' | 'update' | 'unchanged'; baseVersion: null | number; changes: ImportChange[]; duplicates?: undefined | string[]; duplicatesUnchecked?: undefined | true } | { code: string; action: 'error'; errors: FieldError[] })[] };

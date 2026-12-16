@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import type { EntityDto, MemberQuery } from '@rayfin-app/shared';
 import { Button, formatInt, Popover } from '@/ui';
-import { exportFileName, fetchAll, toCsv, toXlsx } from './export';
+import { fetchAll, toCsv, toXlsx, type ExportSource } from './export';
 
-/** Exports every member that matches the list's current query as CSV or Excel. */
-export function ExportButton({ entity, query, disabled }: { entity: EntityDto; query: Omit<MemberQuery, 'pageSize' | 'after'>; disabled?: boolean }) {
+/** Exports every row of a source (the member list's current query, a whole hierarchy) as CSV or Excel. */
+export function ExportButton<R>({ source, disabled }: { source: ExportSource<R>; disabled?: boolean }) {
   const [count, setCount] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
@@ -17,11 +16,11 @@ export function ExportButton({ entity, query, disabled }: { entity: EntityDto; q
     setError(null);
     setCount(0);
     try {
-      const rows = await fetchAll(query, setCount, ctl.signal);
-      const blob = ext === 'csv' ? toCsv(entity, rows) : await toXlsx(entity, rows);
+      const rows = await fetchAll(source, setCount, ctl.signal);
+      const blob = ext === 'csv' ? toCsv(source.columns, rows) : await toXlsx(source.columns, rows);
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = exportFileName(query.modelCode, query.entityCode, ext);
+      a.download = source.fileName(ext);
       a.click();
       URL.revokeObjectURL(a.href);
     } catch (e) {
@@ -42,7 +41,7 @@ export function ExportButton({ entity, query, disabled }: { entity: EntityDto; q
         </Popover>
       ) : (
         <>
-          <span role="status" className="tabular text-200 text-muted-foreground">Exporting {formatInt(count)} members…</span>
+          <span role="status" className="tabular text-200 text-muted-foreground">Exporting {formatInt(count)} {source.noun}…</span>
           <Button size="sm" variant="ghost" onClick={() => abort.current?.abort()}>Cancel</Button>
         </>
       )}
