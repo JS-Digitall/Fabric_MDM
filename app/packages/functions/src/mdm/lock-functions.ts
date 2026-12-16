@@ -1,5 +1,7 @@
 // Model lock (E12): model administrators freeze a model's member data, fix it, then unlock or commit it.
 // Lock order: the mdm.Model row first (UPDLOCK, HOLDLOCK), as every guarded member write takes it.
+// Each statement touches only this model's row (a scan under HOLDLOCK would lock every model's): FORCESEEK on the code lookup,
+// then updates by the clustered key id (FORCESEEK is not allowed on an UPDATE target).
 import sql from 'mssql';
 import { UserDataFunctions } from '@microsoft/fabric-user-data-functions';
 import type { MdmFunctionsSchema, ModelLock, ModelVersionDto, Result } from '@rayfin-app/shared';
@@ -33,11 +35,11 @@ async function begin(ctx: SqlContext, modelCode: unknown) {
 
 /** The model row, locked for the rest of the transaction; null = no such model. */
 async function modelRow(tx: sql.Transaction, modelCode: string) {
-  const r = await tx.request().input('m', sql.NVarChar(64), modelCode).query<{ code: string; lockedBy: string | null; lockedAt: Date | null; lockNote: string | null }>(
-    'SELECT code, lockedBy, lockedAt, lockNote FROM mdm.Model WITH (UPDLOCK, HOLDLOCK) WHERE code = @m');
+  const r = await tx.request().input('m', sql.NVarChar(64), modelCode).query<{ id: string; code: string; lockedBy: string | null; lockedAt: Date | null; lockNote: string | null }>(
+    'SELECT id, code, lockedBy, lockedAt, lockNote FROM mdm.Model WITH (UPDLOCK, HOLDLOCK, FORCESEEK) WHERE code = @m');
   const row = r.recordset[0];
   if (!row) return null;
-  return { code: row.code, lock: row.lockedBy && row.lockedAt ? { by: row.lockedBy, at: row.lockedAt.toISOString(), note: row.lockNote } : null };
+  return { id: row.id, code: row.code, lock: row.lockedBy && row.lockedAt ? { by: row.lockedBy, at: row.lockedAt.toISOString(), note: row.lockNote } : null };
 }
 
 const noModel = <T>(modelCode: string) => fail<T>([fe('modelCode', 'invalid', 'Model {modelCode} does not exist', { modelCode })]);
@@ -53,8 +55,8 @@ udf.func('lockModel', async (input: In<'lockModel'>, ctx: SqlContext): Promise<R
     if (model.lock) {
       return fail<ModelLock>([fe('modelCode', 'invalid', 'Model {model} is already locked by {by} since {at}', { model: model.code, ...model.lock })]);
     }
-    const r = await tx.request().input('m', sql.NVarChar(64), model.code).input('by', sql.NVarChar(254), caller.email).input('n', sql.NVarChar(MAX_NOTE), note)
-      .query<{ lockedAt: Date }>('UPDATE mdm.Model SET lockedBy = @by, lockedAt = SYSUTCDATETIME(), lockNote = @n OUTPUT inserted.lockedAt WHERE code = @m');
+    const r = await tx.request().input('id', sql.UniqueIdentifier, model.id).input('by', sql.NVarChar(254), caller.email).input('n', sql.NVarChar(MAX_NOTE), note)
+      .query<{ lockedAt: Date }>('UPDATE mdm.Model SET lockedBy = @by, lockedAt = SYSUTCDATETIME(), lockNote = @n OUTPUT inserted.lockedAt WHERE id = @id');
     const lock: ModelLock = { by: caller.email, at: r.recordset[0].lockedAt.toISOString(), note };
     await writeLog(tx, { byEmail: caller.email, action: 'lock', modelCode: model.code, entityCode: null, before: null, after: lock });
     await emit(tx, { kind: 'model.locked', modelCode: model.code, entityCode: MODEL_EVENT, actorEmail: caller.email });
@@ -68,7 +70,7 @@ udf.func('unlockModel', async (input: In<'unlockModel'>, ctx: SqlContext): Promi
     const model = await modelRow(tx, String(input.modelCode));
     if (!model) return noModel<null>(String(input.modelCode));
     if (!model.lock) return fail<null>([fe('modelCode', 'invalid', 'Model {model} is not locked', { model: model.code })]);
-    await tx.request().input('m', sql.NVarChar(64), model.code).query('UPDATE mdm.Model SET lockedBy = NULL, lockedAt = NULL, lockNote = NULL WHERE code = @m');
+    await tx.request().input('id', sql.UniqueIdentifier, model.id).query('UPDATE mdm.Model SET lockedBy = NULL, lockedAt = NULL, lockNote = NULL WHERE id = @id');
     await writeLog(tx, { byEmail: caller.email, action: 'unlock', modelCode: model.code, entityCode: null, before: model.lock, after: null });
     await emit(tx, { kind: 'model.unlocked', modelCode: model.code, entityCode: MODEL_EVENT, actorEmail: caller.email });
     return ok(null);
@@ -107,7 +109,7 @@ udf.func('commitModel', async (input: In<'commitModel'>, ctx: SqlContext): Promi
     const facts: CommitFacts = { locked: !!model.lock, entities: [], hierarchies: [], entityTablesHeldBy: [] };
     if (model.lock) {
       // Exclusive on the model row: administrators' writes in flight (shared lock) finish first, none start until the commit ends.
-      await tx.request().input('m', sql.NVarChar(64), model.code).query('UPDATE mdm.Model SET lockedAt = lockedAt WHERE code = @m');
+      await tx.request().input('id', sql.UniqueIdentifier, model.id).query('UPDATE mdm.Model SET lockedAt = lockedAt WHERE id = @id');
       const rules = (await tx.request().input('m', sql.NVarChar(64), model.code).query<{ code: string; hasRules: boolean; stale: boolean }>(`SELECT e.code,
         CAST(CASE WHEN EXISTS (SELECT 1 FROM mdm.BusinessRule b WHERE b.entityId = e.id AND b.enabled = 1) THEN 1 ELSE 0 END AS bit) AS hasRules,
         CAST(CASE WHEN e.rulesValidatedAt IS NULL OR e.rulesChangedAt > e.rulesValidatedAt THEN 1 ELSE 0 END AS bit) AS stale
@@ -142,7 +144,7 @@ udf.func('commitModel', async (input: In<'commitModel'>, ctx: SqlContext): Promi
       JOIN (SELECT 'entity' AS kind, modelCode, entityCode AS code, number, modelVersion FROM mdm.Release
         UNION ALL SELECT 'hierarchy', modelCode, hierarchyCode, number, modelVersion FROM mdm.HierarchyRelease) r ON r.modelCode = v.modelCode AND r.modelVersion = v.number
       WHERE v.modelCode = @m AND v.number = @v`);
-    await tx.request().input('m', sql.NVarChar(64), model.code).query('UPDATE mdm.Model SET lockedBy = NULL, lockedAt = NULL, lockNote = NULL WHERE code = @m');
+    await tx.request().input('id', sql.UniqueIdentifier, model.id).query('UPDATE mdm.Model SET lockedBy = NULL, lockedAt = NULL, lockNote = NULL WHERE id = @id');
     const dto: ModelVersionDto = { number: v.number, label, committedBy: caller.email, committedAt: v.committedAt.toISOString(), releases };
     await writeLog(tx, { byEmail: caller.email, action: 'commit', modelCode: model.code, entityCode: null, before: model.lock, after: dto });
     await emit(tx, { kind: 'model.committed', modelCode: model.code, entityCode: MODEL_EVENT, version: v.number, actorEmail: caller.email });

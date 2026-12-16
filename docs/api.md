@@ -104,7 +104,7 @@ interface FieldError { field: string | null; code: FieldErrorCode; message: stri
 | `approvalRequired` | The entity needs approval: submit a change request instead |
 | `pending` | The member already has an open change request |
 | `rule` | A business rule refused the change; the message names the rule, or says the failure is on a field you cannot see |
-| `locked` | The model is locked: only model administrators change its members, submit or approve change requests until it is unlocked or committed (rejecting is still allowed). `params`: `model`, `by`, `at` |
+| `locked` | The model is locked: only model administrators change its members, submit, edit or approve change requests until it is unlocked or committed (rejecting is still allowed). `params`: `model`, `by`, `at` |
 
 **Refusals are thrown.** These include no role on the entity, an unknown model or entity, a filter on a field you cannot read, and an invalid identifier. They arrive as a `FunctionsError` from `@microsoft/rayfin-functions`. Catch it and log it. Do not retry these refusals: the same input fails again. Other thrown errors (an unexpected server error, a timeout) may be temporary.
 
@@ -326,7 +326,7 @@ A `default` rule runs after the mandatory checks, so it cannot satisfy a mandato
 |---|---|---|
 | `publishEntity` | Administrator (*app administration*) | Append a snapshot of the entity's active members as the next numbered release; optional `note` (at most 500 characters). Returns the release |
 | `listReleases` | Any role | The entity's releases, newest first |
-| `publishHierarchy` | Administrator of the model (*app administration*) who can read every level's entity (else refused as `Forbidden`, as for save) | Append every node of a hierarchy as the next numbered release (no caller scope: publication sees everything); optional `note` (at most 500 characters). Refused while a step's attribute is sensitive. Returns the release `{ modelCode, hierarchyCode, number, publishedBy, publishedAt, nodeCount, note }` |
+| `publishHierarchy` | Administrator of the model (*app administration*) who can read every level's entity (else refused as `Forbidden`, as for save) | Append every node of a hierarchy as the next numbered release (no caller scope: publication sees everything); optional `note` (at most 500 characters). Refused while a step's attribute is sensitive. Returns the release `{ modelCode, hierarchyCode, number, publishedBy, publishedAt, nodeCount, note, modelVersion }` (`modelVersion` is `null`: a release published on its own) |
 | `listHierarchyReleases` | Administrator of the model (*app administration*) | The hierarchy's releases, newest first |
 
 A release is written to the table `pub.<model>_<entity>` in the MDM database, one row per active member, keyed by `releaseNumber` and `code`. Sensitive attributes are left out; reference attributes hold the target's code. An attribute added later is a new column, and older releases hold NULL in it. On Fabric the Lakehouse reaches the table through a shortcut (see [deploy.md](deploy.md)). Analytics reads it there instead of calling the API.

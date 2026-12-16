@@ -167,3 +167,52 @@ describe('writes on an open model', () => {
     expect((await steward.functions.getMember.invoke({ input: item('I3') }))?.name).toBe('parallel');
   });
 });
+
+describe('the model-row guard covers only its own model', () => {
+  let other: string;
+  const stewardRoles = { email: 'lgsteward@example.com', userId: 'race', assignments: [] };
+  beforeAll(async () => {
+    other = uniqueCode('lgb');
+    const admin = await signInAs('admin@example.com');
+    value(await admin.functions.createModel.invoke({ input: { code: other, name: other } }));
+  });
+
+  test('an open write guard on model B does not hold up lockModel on model A', async () => {
+    const tx = new sql.Transaction(await sqlApp());
+    await tx.begin();
+    try {
+      await assertOpen(tx, other, stewardRoles);
+      const started = Date.now();
+      const locking = modelAdmin.functions.lockModel.invoke({ input: { modelCode: m } });
+      const winner = await Promise.race([locking.then(() => 'locked'), new Promise((r) => setTimeout(() => r('blocked'), 3000))]);
+      expect(winner).toBe('locked');
+      expect(Date.now() - started).toBeLessThan(3000);
+      value(await locking);
+    } finally {
+      await tx.commit();
+    }
+    await unlock();
+  });
+
+  test('a commit-style UPDLOCK, HOLDLOCK and update on model A does not block a write guard on model B', async () => {
+    const app = await sqlApp();
+    const a = new sql.Transaction(app);
+    await a.begin();
+    try {
+      // As commit does: take the row with UPDLOCK, HOLDLOCK, then write it (X held to the end).
+      const { id } = (await a.request().input('m', sql.NVarChar(64), m).query<{ id: string }>('SELECT id FROM mdm.Model WITH (UPDLOCK, HOLDLOCK, FORCESEEK) WHERE code = @m')).recordset[0];
+      await a.request().input('id', sql.UniqueIdentifier, id).query('UPDATE mdm.Model SET lockNote = lockNote WHERE id = @id');
+      const b = new sql.Transaction(app);
+      await b.begin();
+      try {
+        // Blocked on A's row, the guard would fail here instead of waiting.
+        await b.request().batch('SET LOCK_TIMEOUT 1000'); // a plain batch: SET inside sp_executesql would not outlast the call
+        await assertOpen(b, other, stewardRoles);
+      } finally {
+        await b.rollback().catch(() => undefined);
+      }
+    } finally {
+      await a.rollback();
+    }
+  });
+});
