@@ -161,6 +161,14 @@ export type AppFunctionsSchema = {
     input: { input: { modelCode: string } };
     output: { ok: false; errors: FieldError[] } | { ok: true; value: null };
   };
+  commitModel: {
+    input: { input: { modelCode: string; label?: undefined | string } };
+    output: { ok: false; errors: FieldError[] } | { ok: true; value: ModelVersionDto };
+  };
+  listModelVersions: {
+    input: { input: { modelCode: string } };
+    output: ModelVersionDto[];
+  };
   validateMembers: {
     input: { input: EntityRef & { after?: undefined | string; startedAt?: undefined | string } };
     output: { ok: false; errors: FieldError[] } | { ok: true; value: { checked: number; warnings: number; errors: number; nextCursor: null | string; startedAt: string } };

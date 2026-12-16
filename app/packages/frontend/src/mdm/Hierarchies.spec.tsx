@@ -24,7 +24,7 @@ const setup = (admin = true) => {
 };
 const optionValues = (label: string) => Array.from((screen.getByLabelText(label) as HTMLSelectElement).options).map((o) => o.value);
 const release = (n: number): HierarchyReleaseDto => ({
-  modelCode: 'pim', hierarchyCode: 'ProductTree', number: n, publishedBy: 'admin@example.com', publishedAt: '2026-12-15T10:00:00.000Z', nodeCount: 42, note: null,
+  modelCode: 'pim', hierarchyCode: 'ProductTree', number: n, publishedBy: 'admin@example.com', publishedAt: '2026-12-15T10:00:00.000Z', nodeCount: 42, note: null, modelVersion: null,
 });
 
 describe('Hierarchies', () => {

@@ -339,8 +339,12 @@ A hierarchy release goes to `pub.<model>_<hierarchy>`, one row per node as `read
 |---|---|---|
 | `lockModel` | Administrator of the model (*app administration*) | `{ modelCode, note? }` (note at most 500 characters): lock the whole model. Returns `{ by, at, note }`. Locking a locked model is refused with `invalid` on `modelCode`. Logged as `lock` |
 | `unlockModel` | Administrator of the model (*app administration*) | `{ modelCode }`: unlock without committing. Unlocking an open model is refused with `invalid` on `modelCode`. Logged as `unlock` |
+| `commitModel` | Administrator of the model (*app administration*) who can read every level of the model's hierarchies | `{ modelCode, label? }` (label at most 200 characters): in one transaction, publish every entity (empty ones too) and then every hierarchy of the model, in code order, as the next model version, then unlock. Returns `{ number, label, committedBy, committedAt, releases: { kind, code, releaseNumber }[] }`. Logged as `commit` |
+| `listModelVersions` | Any role in the model | The model's versions, newest first, in the same shape |
 
 An entity-only administrator is not an administrator of the model. `getCatalog` shows every reader of a model its lock as `lock: { by, at, note }`, or `null` while it is open. Each lock and unlock emits an outbox event `model.locked` or `model.unlocked` (`modelCode`, `actorEmail`); model events carry an empty `entityCode` (`''`) and no `memberCode`.
+
+**Commit.** Nothing is written unless every check passes; all failures come back together, one field error per entity or hierarchy with `field` = its code: the model is not locked (`invalid` on `modelCode`, alone: "Lock the model before committing"); an entity has non-retired members with warnings ("{entity}: {n} members with warnings", any entity); an entity with an enabled business rule and non-retired members has members not validated, or its rules changed since its last "validate all"; a hierarchy has a sensitive step attribute (`invalid`); another object's releases hold the `pub` table name (`conflict`). A publish that fails mid-commit rolls the whole commit back: no releases, no version, the model stays locked. Each release carries `modelVersion` (also in `listReleases` and `listHierarchyReleases`; `null` for a release published on its own) and emits its usual `release.published` or `hierarchy.published` event; the commit then emits `model.committed` with `version` = the version number. Downstream, `pub.ModelVersion` holds one row per release of each version (`modelCode`, `versionNumber`, `label`, `committedBy`, `committedAt`, `kind`, `code`, `releaseNumber`): join it to the `pub.<model>_<object>` tables on `releaseNumber` to read one version. The `releases` retention policy never prunes a release of a model version.
 
 ### Security
 
@@ -366,7 +370,7 @@ Global administrators only. See [operations.md](operations.md#retention-b-18).
 |---|---|
 | `getRetention` | The retention policies, one per category that has one (`history`, `changeRequests`, `securityLog`, `releases`, `outbox`). `outbox` keeps 30 days unless changed |
 | `setRetention` | Set `keepDays` (30 to 36500) for a category, or `null` to keep it forever. Logged in the security log |
-| `applyRetention` | Delete what the policies allow. `dryRun` (default `true`) only counts. Never deletes a member's latest version, a pending change request, a request a kept version refers to, an entity's or hierarchy's latest release, or an outbox event that is not done. The `releases` policy covers entity and hierarchy releases alike. Returns per-category counts and `complete: false` when it ran out of time; run it again to continue |
+| `applyRetention` | Delete what the policies allow. `dryRun` (default `true`) only counts. Never deletes a member's latest version, a pending change request, a request a kept version refers to, an entity's or hierarchy's latest release, a release of a model version, or an outbox event that is not done. The `releases` policy covers entity and hierarchy releases alike. Returns per-category counts and `complete: false` when it ran out of time; run it again to continue |
 
 ### Jobs
 

@@ -353,6 +353,10 @@ export type MdmFunctionsSchema = {
   lockModel: { input: { input: { modelCode: string; note?: string } }; output: Result<ModelLock> };
   /** Administrators of the model; refused while open. Logged as `unlock`. */
   unlockModel: { input: { input: { modelCode: string } }; output: Result<null> };
+  /** Administrators of the model, on a locked model: publishes every entity and hierarchy as one model version, then unlocks. Optional `label` (at most 200 characters). Logged as `commit`. */
+  commitModel: { input: { input: { modelCode: string; label?: string } }; output: Result<ModelVersionDto> };
+  /** Readers of the model; newest first. */
+  listModelVersions: { input: { input: { modelCode: string } }; output: ModelVersionDto[] };
   /** Administrators of the entity: re-runs the rules over every member (code order, 500 per batch) and stores status and issues only. Call again with `after: nextCursor` and `startedAt` until `nextCursor` is null. */
   validateMembers: { input: { input: EntityRef & { after?: string; startedAt?: string } }; output: Result<{ checked: number; warnings: number; errors: number; nextCursor: string | null; startedAt: string }> };
   /** Possible duplicates of a new or edited member among those the caller can read (best 20). `code`: the member itself, excluded. */
@@ -409,8 +413,14 @@ export interface RetentionRun {
 }
 
 /** One published release of an entity. `table` is the publication table, e.g. `pub.CRM_Customer`. */
-export interface ReleaseDto { number: number; publishedBy: string; publishedAt: string; memberCount: number; note: string | null; table: string }
-export interface HierarchyReleaseDto { modelCode: string; hierarchyCode: string; number: number; publishedBy: string; publishedAt: string; nodeCount: number; note: string | null }
+/** `modelVersion`: the model version the release belongs to (E12), null when published on its own. */
+export interface ReleaseDto { number: number; publishedBy: string; publishedAt: string; memberCount: number; note: string | null; table: string; modelVersion: number | null }
+export interface HierarchyReleaseDto { modelCode: string; hierarchyCode: string; number: number; publishedBy: string; publishedAt: string; nodeCount: number; note: string | null; modelVersion: number | null }
+/** One committed model version (E12): a release of every entity and hierarchy of the model. */
+export interface ModelVersionDto {
+  number: number; label: string | null; committedBy: string; committedAt: string;
+  releases: { kind: 'entity' | 'hierarchy'; code: string; releaseNumber: number }[];
+}
 
 // Names that must never become a model (SQL schema) or an attribute column; lower case.
 export const RESERVED_SCHEMAS: readonly string[] = ['mdm', 'dbo', 'sys', 'guest', 'information_schema', 'pub'];

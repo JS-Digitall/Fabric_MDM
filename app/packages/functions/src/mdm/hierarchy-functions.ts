@@ -155,9 +155,9 @@ udf.func('readHierarchy', async (input: In<'readHierarchy'>, ctx: SqlContext): P
 
 const MAX_NOTE = 500;
 const COLS = '[level], [modelCode], [entityCode], [code], [name], [parentLevel], [parentCode]';
-interface ReleaseRow { number: number; publishedBy: string; publishedAt: Date; nodeCount: number; note: string | null }
+interface ReleaseRow { number: number; publishedBy: string; publishedAt: Date; nodeCount: number; note: string | null; modelVersion: number | null }
 const toRelease = (r: ReleaseRow, modelCode: string, hierarchyCode: string): HierarchyReleaseDto => ({
-  modelCode, hierarchyCode, number: r.number, publishedBy: r.publishedBy, publishedAt: r.publishedAt.toISOString(), nodeCount: r.nodeCount, note: r.note,
+  modelCode, hierarchyCode, number: r.number, publishedBy: r.publishedBy, publishedAt: r.publishedAt.toISOString(), nodeCount: r.nodeCount, note: r.note, modelVersion: r.modelVersion,
 });
 
 udf.func('publishHierarchy', async (input: In<'publishHierarchy'>, ctx: SqlContext): Promise<Result<HierarchyReleaseDto>> => {
@@ -173,51 +173,62 @@ udf.func('publishHierarchy', async (input: In<'publishHierarchy'>, ctx: SqlConte
   if ('errors' in r) return fail(r.errors);
   // As save: the publisher must read every level's entity, or a hierarchy crossing models would publish members they cannot read.
   if (!readableLevels(caller, h, models)) throw refuse(`Forbidden: read on every level of ${h.code}`);
-  // Publication leaves sensitive attributes out; parent codes would reveal them.
-  for (const l of r.levels) {
+  const sensitive = sensitiveStep(r.levels, lookup);
+  if (sensitive) {
+    return fail([fe('hierarchyCode', 'invalid', 'Attribute {entity}.{attribute} is sensitive, so hierarchy {hierarchyCode} cannot be published',
+      { ...sensitive, hierarchyCode: h.code })]);
+  }
+  return inTx(db, (tx) => publishHierarchyTx(tx, { modelCode: model.code, code: h.code, levels: r.levels }, caller.email, note, null));
+});
+
+/** Publication leaves sensitive attributes out; parent codes would reveal them. The first sensitive step attribute, or null. */
+export function sensitiveStep(levels: Level[], lookup: ReturnType<typeof lookupIn>): { entity: string; attribute: string } | null {
+  for (const l of levels) {
     const meta = lookup(l.modelCode, l.entityCode)!;
     const a = meta.attributes.find((x) => x.isSensitive && [l.up, l.self].some((s) => s !== null && same(s, x.code)));
-    if (a) {
-      return fail([fe('hierarchyCode', 'invalid', 'Attribute {entity}.{attribute} is sensitive, so hierarchy {hierarchyCode} cannot be published',
-        { entity: meta.code, attribute: a.code, hierarchyCode: h.code })]);
-    }
+    if (a) return { entity: meta.code, attribute: a.code };
   }
-  const target = publicationTableName(model.code, h.code);
-  return inTx(db, async (tx) => {
-    const rq = () => tx.request().input('m', sql.NVarChar(64), model.code).input('h', sql.NVarChar(64), h.code);
-    // Clash scan first: it locks mdm.Release before mdm.HierarchyRelease, the order publishEntity takes them in, so the two cannot deadlock.
-    const holder = await tableHolder(tx, model.code, h.code, 'hierarchy');
-    if (holder) {
-      return fail<HierarchyReleaseDto>([fe('hierarchyCode', 'conflict', 'Table pub.{model}_{hierarchy} already holds releases of {holder}', { model: model.code, hierarchy: h.code, holder })]);
-    }
-    // Serialises publishes of one hierarchy: the range lock covers "no release yet" too.
-    const head = await rq().query<{ n: number; at: Date }>(`SELECT ISNULL(MAX(number), 0) + 1 AS n, CAST(SYSUTCDATETIME() AS datetime2(3)) AS at
-      FROM mdm.HierarchyRelease WITH (UPDLOCK, HOLDLOCK) WHERE modelCode = @m AND hierarchyCode = @h`);
-    const { n: number, at } = head.recordset[0];
-    const nodes = (await loadTree(tx, r.levels, null)).rows();
-    await tx.request().input('t', sql.NVarChar(300), target).query(`IF OBJECT_ID(@t) IS NULL CREATE TABLE ${target} (
-      [releaseNumber] int NOT NULL, [publishedAt] datetime2(3) NOT NULL, [level] int NOT NULL, [modelCode] nvarchar(64) NOT NULL,
-      [entityCode] nvarchar(64) NOT NULL, [code] nvarchar(100) NOT NULL, [name] nvarchar(200) NULL, [parentLevel] int NULL, [parentCode] nvarchar(100) NULL,
-      PRIMARY KEY ([releaseNumber], [level], [code]))`);
-    await tx.request().input('n', sql.Int, number).input('at', sql.DateTime2(3), at).input('j', sql.NVarChar(sql.MAX), JSON.stringify(nodes))
-      .query(`INSERT INTO ${target} ([releaseNumber], [publishedAt], ${COLS})
-        SELECT @n, @at, ${COLS} FROM OPENJSON(@j) WITH ([level] int, [modelCode] nvarchar(64), [entityCode] nvarchar(64), [code] nvarchar(100),
-          [name] nvarchar(200), [parentLevel] int, [parentCode] nvarchar(100))`);
-    const row: ReleaseRow = { number, publishedBy: caller.email, publishedAt: at, nodeCount: nodes.length, note };
-    await rq().input('n', sql.Int, number).input('by', sql.NVarChar(254), row.publishedBy).input('at', sql.DateTime2(3), at)
-      .input('cnt', sql.Int, row.nodeCount).input('note', sql.NVarChar(MAX_NOTE), note)
-      .query('INSERT INTO mdm.HierarchyRelease (modelCode, hierarchyCode, number, publishedBy, publishedAt, nodeCount, note) VALUES (@m, @h, @n, @by, @at, @cnt, @note)');
-    await emit(tx, { kind: 'hierarchy.published', modelCode: model.code, entityCode: r.levels[0].entityCode, memberCode: h.code, version: number, actorEmail: caller.email });
-    return ok(toRelease(row, model.code, h.code));
-  });
-});
+  return null;
+}
+
+/** Appends the next release of a hierarchy inside the caller's transaction; `modelVersion` is set by a model commit (E12). */
+export async function publishHierarchyTx(
+  tx: sql.Transaction, h: { modelCode: string; code: string; levels: Level[] }, by: string, note: string | null, modelVersion: number | null,
+): Promise<Result<HierarchyReleaseDto>> {
+  const target = publicationTableName(h.modelCode, h.code);
+  const rq = () => tx.request().input('m', sql.NVarChar(64), h.modelCode).input('h', sql.NVarChar(64), h.code);
+  // Clash scan first: it locks mdm.Release before mdm.HierarchyRelease, the order publishEntity takes them in, so the two cannot deadlock.
+  const holder = await tableHolder(tx, h.modelCode, h.code, 'hierarchy');
+  if (holder) {
+    return fail<HierarchyReleaseDto>([fe('hierarchyCode', 'conflict', 'Table pub.{model}_{hierarchy} already holds releases of {holder}', { model: h.modelCode, hierarchy: h.code, holder })]);
+  }
+  // Serialises publishes of one hierarchy: the range lock covers "no release yet" too.
+  const head = await rq().query<{ n: number; at: Date }>(`SELECT ISNULL(MAX(number), 0) + 1 AS n, CAST(SYSUTCDATETIME() AS datetime2(3)) AS at
+    FROM mdm.HierarchyRelease WITH (UPDLOCK, HOLDLOCK) WHERE modelCode = @m AND hierarchyCode = @h`);
+  const { n: number, at } = head.recordset[0];
+  const nodes = (await loadTree(tx, h.levels, null)).rows();
+  await tx.request().input('t', sql.NVarChar(300), target).query(`IF OBJECT_ID(@t) IS NULL CREATE TABLE ${target} (
+    [releaseNumber] int NOT NULL, [publishedAt] datetime2(3) NOT NULL, [level] int NOT NULL, [modelCode] nvarchar(64) NOT NULL,
+    [entityCode] nvarchar(64) NOT NULL, [code] nvarchar(100) NOT NULL, [name] nvarchar(200) NULL, [parentLevel] int NULL, [parentCode] nvarchar(100) NULL,
+    PRIMARY KEY ([releaseNumber], [level], [code]))`);
+  await tx.request().input('n', sql.Int, number).input('at', sql.DateTime2(3), at).input('j', sql.NVarChar(sql.MAX), JSON.stringify(nodes))
+    .query(`INSERT INTO ${target} ([releaseNumber], [publishedAt], ${COLS})
+      SELECT @n, @at, ${COLS} FROM OPENJSON(@j) WITH ([level] int, [modelCode] nvarchar(64), [entityCode] nvarchar(64), [code] nvarchar(100),
+        [name] nvarchar(200), [parentLevel] int, [parentCode] nvarchar(100))`);
+  const row: ReleaseRow = { number, publishedBy: by, publishedAt: at, nodeCount: nodes.length, note, modelVersion };
+  await rq().input('n', sql.Int, number).input('by', sql.NVarChar(254), by).input('at', sql.DateTime2(3), at)
+    .input('cnt', sql.Int, row.nodeCount).input('note', sql.NVarChar(MAX_NOTE), note).input('v', sql.Int, modelVersion)
+    .query('INSERT INTO mdm.HierarchyRelease (modelCode, hierarchyCode, number, publishedBy, publishedAt, nodeCount, note, modelVersion) VALUES (@m, @h, @n, @by, @at, @cnt, @note, @v)');
+  await emit(tx, { kind: 'hierarchy.published', modelCode: h.modelCode, entityCode: h.levels[0].entityCode, memberCode: h.code, version: number, actorEmail: by });
+  return ok(toRelease(row, h.modelCode, h.code));
+}
 
 udf.func('listHierarchyReleases', async (input: In<'listHierarchyReleases'>, ctx: SqlContext): Promise<HierarchyReleaseDto[]> => {
   const { db, model } = await begin(ctx, input.modelCode);
   const h = model?.hierarchies.find((x) => same(x.code, String(input.hierarchyCode)));
   if (!model || !h) throw refuse(NOT_FOUND);
   const r = await db.request().input('m', sql.NVarChar(64), model.code).input('h', sql.NVarChar(64), h.code)
-    .query<ReleaseRow>(`SELECT number, publishedBy, publishedAt, nodeCount, note FROM mdm.HierarchyRelease
+    .query<ReleaseRow>(`SELECT number, publishedBy, publishedAt, nodeCount, note, modelVersion FROM mdm.HierarchyRelease
       WHERE modelCode = @m AND hierarchyCode = @h ORDER BY number DESC`);
   return r.recordset.map((x) => toRelease(x, model.code, h.code));
 });

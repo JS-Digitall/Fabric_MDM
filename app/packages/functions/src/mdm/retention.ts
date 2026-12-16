@@ -1,6 +1,6 @@
 // Retention (B-18, E5): per-category policies applied in batches until a deadline. Shared by applyRetention and the retention job.
 // Never deletes a member's latest version, a pending request, a request a kept version refers to, an entity's or hierarchy's
-// latest release, or an outbox event that is not done.
+// latest release, a release of a model version, or an outbox event that is not done.
 import sql from 'mssql';
 import type { RetentionCategory, RetentionRun } from '@rayfin-app/shared';
 import { publicationTableName } from './publication.js';
@@ -26,10 +26,10 @@ const FROM: Record<RetentionCategory, string> = {
   changeRequests: `FROM mdm.ChangeRequest c WHERE c.state <> 'pending' AND c.updatedAt < @cut
     AND NOT EXISTS (SELECT 1 FROM mdm.MemberHistory h WHERE h.changeRequestId = c.id)`,
   securityLog: 'FROM mdm.SecurityLog WHERE at < @cut',
-  // Entity and hierarchy releases alike; `code` is the entity or hierarchy code.
-  releases: `FROM (SELECT 'entity' AS kind, r.modelCode, r.entityCode AS code, r.number, r.publishedAt FROM mdm.Release r WHERE r.publishedAt < @cut
+  // Entity and hierarchy releases alike; `code` is the entity or hierarchy code. A release of a model version (E12) is kept.
+  releases: `FROM (SELECT 'entity' AS kind, r.modelCode, r.entityCode AS code, r.number, r.publishedAt FROM mdm.Release r WHERE r.publishedAt < @cut AND r.modelVersion IS NULL
       AND r.number < (SELECT MAX(x.number) FROM mdm.Release x WHERE x.modelCode = r.modelCode AND x.entityCode = r.entityCode)
-    UNION ALL SELECT 'hierarchy', r.modelCode, r.hierarchyCode, r.number, r.publishedAt FROM mdm.HierarchyRelease r WHERE r.publishedAt < @cut
+    UNION ALL SELECT 'hierarchy', r.modelCode, r.hierarchyCode, r.number, r.publishedAt FROM mdm.HierarchyRelease r WHERE r.publishedAt < @cut AND r.modelVersion IS NULL
       AND r.number < (SELECT MAX(x.number) FROM mdm.HierarchyRelease x WHERE x.modelCode = r.modelCode AND x.hierarchyCode = r.hierarchyCode)) r`,
   outbox: `FROM mdm.Outbox WHERE state = 'done' AND at < @cut`,
   attachments: `FROM mdm.ChangeRequestAttachment a JOIN mdm.ChangeRequest c ON c.id = a.changeRequestId WHERE c.state <> 'pending' AND c.updatedAt < @cut`,

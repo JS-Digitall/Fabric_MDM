@@ -11,7 +11,7 @@ const mdmMock = vi.mocked(mdm);
 
 const customer = (x: Partial<EntityDto> = {}): EntityDto => ({ ...catalogFixture().models[0].entities.find((e) => e.code === 'Customer')!, ...x });
 const release = (x: Partial<ReleaseDto> = {}): ReleaseDto => ({
-  number: 1, publishedBy: 'admin@example.com', publishedAt: '2026-12-09T10:00:00.000Z', memberCount: 2, note: 'Q4', table: 'pub.crm_Customer', ...x,
+  number: 1, publishedBy: 'admin@example.com', publishedAt: '2026-12-09T10:00:00.000Z', memberCount: 2, note: 'Q4', table: 'pub.crm_Customer', modelVersion: null, ...x,
 });
 const serve = (releases: ReleaseDto[], published?: Awaited<ReturnType<typeof mdm<'publishEntity'>>>) =>
   mdmMock.mockImplementation((async (name: string) => {
