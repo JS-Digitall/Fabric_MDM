@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
-import type { AttributeDto, EntityDto, FieldError, MemberValue, Result, ValidationIssue } from '@rayfin-app/shared';
-import { formatDate, formatDecimal } from '@/ui';
+import type { AttributeDto, EntityDto, FieldError, MemberValue, ModelDto, ModelLock, Result, ValidationIssue } from '@rayfin-app/shared';
+import { formatDate, formatDateTime, formatDecimal } from '@/ui';
 
 /** Runs a Function that returns `Result`, tracking busy state and field errors. */
 export function useAction() {
@@ -66,3 +66,9 @@ export const issueCount = (issues: ValidationIssue[]) => issues.reduce((n, i) =>
 
 /** Administrators only: a rule changed after the last finished validate all began, so stored outcomes may be out of date. */
 export const rulesChanged = (e: EntityDto) => !!e.rulesChangedAt && (!e.rulesValidatedAt || e.rulesChangedAt > e.rulesValidatedAt);
+
+/** "Locked by {by} since {at}", the banner's words for a model lock (E12). */
+export const lockText = (l: ModelLock) => `Locked by ${l.by} since ${formatDateTime(l.at)}`;
+
+/** Why the caller may not write members of `model` now: it is locked and they are not a model administrator. Null when nothing holds them off. The server still enforces it. */
+export const lockReason = (model: ModelDto | undefined) => (model?.lock && !model.canAdmin ? lockText(model.lock) : null);

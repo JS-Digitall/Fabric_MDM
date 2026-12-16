@@ -17,7 +17,7 @@ import { ReleasesButton } from './ReleasePanel';
 import { STATUS_LABEL } from './lifecycle';
 import { formatRoute } from './route';
 import { chunk, parseTsv, toCellValue, withEdit, type RowEdits } from './grid-edit';
-import { issueCount, rulesChanged } from './form';
+import { issueCount, lockReason, rulesChanged } from './form';
 import { Button, controlClass, formatDate, formatDecimal, formatInt, gridTheme, LoadingState, MaskedValue, Notice, PageHeader, StatusBadge } from '@/ui';
 
 ModuleRegistry.registerModules([AllCommunityModule]);
@@ -72,10 +72,13 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
   /** Changing this drops all unsaved edits, row errors and save messages (a parent's "Discard"). */
   discardToken?: number;
 }) {
-  const entity = catalog.models.find((m) => m.code === modelCode)?.entities.find((e) => e.code === entityCode);
+  const model = catalog.models.find((m) => m.code === modelCode);
+  const entity = model?.entities.find((e) => e.code === entityCode);
+  const locked = lockReason(model); // edits made before the lock arrived can only be discarded
   // On an approval entity, edits are submitted as change requests.
   const approval = entity?.editMode === 'approval';
-  const canEdit = !!entity && (approval ? entity.canSubmit : entity.canWrite);
+  const mayEdit = !!entity && (approval ? entity.canSubmit : entity.canWrite);
+  const canEdit = mayEdit && !locked;
   const [draft, setDraft] = useState('');
   const [q, setQ] = useState<Query>({ search: '', status: 'live', warnings: false, orderBy: [] });
   const [page, setPage] = useState<Page | null>(null);
@@ -351,11 +354,11 @@ export function MemberList({ catalog, modelCode, entityCode, selectedCode, updat
           </label>
           {entity && <ExportButton key={`${modelCode}/${entityCode}`} source={memberSource(entity, currentQuery())} disabled={dirty} />}
           {entity && <ReleasesButton key={`rel:${modelCode}/${entityCode}`} modelCode={modelCode} entity={entity} disabled={dirty} />}
-          {canEdit && <ImportWizard key={entityKey} modelCode={modelCode} entity={entity} disabled={dirty} onImported={() => setImports((n) => n + 1)} />}
+          {mayEdit && <ImportWizard key={entityKey} modelCode={modelCode} entity={entity} disabled={dirty || !!locked} onImported={() => setImports((n) => n + 1)} />}
           {dirty && (
             <div className="ml-auto flex items-center gap-2">
               <span role="status" className="tabular text-200 text-muted-foreground">{formatInt(changed)} {changed === 1 ? 'row' : 'rows'} changed</span>
-              <Button size="sm" busy={saving} onClick={() => void saveAll()}>{approval ? `Submit ${formatInt(changed)} for approval` : 'Save all'}</Button>
+              <Button size="sm" busy={saving} disabled={!!locked} title={locked ?? undefined} onClick={() => void saveAll()}>{approval ? `Submit ${formatInt(changed)} for approval` : 'Save all'}</Button>
               <Button size="sm" variant="ghost" disabled={saving} onClick={discard}>Discard</Button>
             </div>
           )}

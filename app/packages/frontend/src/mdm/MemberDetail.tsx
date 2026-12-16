@@ -6,7 +6,7 @@ import {
   Button, changedFields, controlClass, EmptyState, ErrorState, Field, FormErrors, formatDateTime, InlineConfirm, LoadingState, MaskedValue,
   Notice, RevisionTable, StageStrip, StatusBadge, TitleBlock,
 } from '@/ui';
-import { issueText, show, useAction, writableValues } from './form';
+import { issueText, lockReason, show, useAction, writableValues } from './form';
 import { DuplicateNotice } from './DuplicateNotice';
 import { MOVE_LABEL, STATUS_LABEL, TRANSITIONS } from './lifecycle';
 import { formatRoute } from './route';
@@ -172,12 +172,13 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
   const approval = entity.editMode === 'approval';
   // The requester edits their open create or update request; a status request can only be withdrawn.
   const editing = !!own?.canEdit && own.kind !== 'status';
-  const readOnly = member?.status === 'retired' || (approval ? !entity.canSubmit || ((!!ownId || !!pending) && !editing) : !entity.canWrite);
+  const locked = lockReason(model);
+  const readOnly = !!locked || member?.status === 'retired' || (approval ? !entity.canSubmit || ((!!ownId || !!pending) && !editing) : !entity.canWrite);
   const masked = member?.masked ?? own?.proposed.masked ?? [];
   const others = otherErrors(['code', 'name', ...attrs.map((a) => a.code)]);
   const conflict = others.some((e) => e.code === 'conflict');
   const moves = member && !readOnly && !own ? TRANSITIONS[member.status] : [];
-  const canRestore = !!member && member.status !== 'retired' && !member.pending && (approval ? entity.canSubmit : entity.canWrite);
+  const canRestore = !locked && !!member && member.status !== 'retired' && !member.pending && (approval ? entity.canSubmit : entity.canWrite);
   const primary = editing ? 'Update request' : approval ? 'Submit for approval' : member ? 'Save' : 'Create member';
 
   function save(ev: FormEvent) {
@@ -322,7 +323,8 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
             {reqError && <p className="text-destructive">{reqError}</p>}
           </Notice>
         ) : readOnly && (
-          <Notice tone="info">{member?.status === 'retired' ? 'Retired members are kept for history and cannot be changed.' : 'You can view this member but not change it.'}</Notice>
+          <Notice tone="info">{member?.status === 'retired' ? 'Retired members are kept for history and cannot be changed.'
+            : locked ? `${locked}. Only model administrators can change members until it is unlocked.` : 'You can view this member but not change it.'}</Notice>
         )}
         <div className="grid gap-x-4 gap-y-3 @[520px]:grid-cols-2">
           {!member && (

@@ -13,7 +13,8 @@ import { RequestInbox } from './requests/RequestInbox';
 import { SecurityScreen } from './security/SecurityScreen';
 import { formatRoute, useRoute, type Route } from './route';
 import { appName, logo } from '@/brand';
-import { Button, ErrorState, LoadingState } from '@/ui';
+import { Button, ErrorState, LoadingState, Notice } from '@/ui';
+import { lockText } from './form';
 
 type Load = { state: 'loading' } | { state: 'error'; message: string } | { state: 'ready'; catalog: CatalogDto };
 
@@ -64,6 +65,7 @@ export function AppShell() {
           {isDark ? <Sun className="size-4" /> : <Moon className="size-4" />}
         </Button>
       </header>
+      {catalog && <LockBanner catalog={catalog} route={route} />}
       <div className="flex min-h-0 flex-1">
         {catalog && <Rail catalog={catalog} route={route} waiting={waiting} />}
         <main className={workspace && catalog ? 'flex min-w-0 flex-1 flex-col bg-card' : 'min-w-0 flex-1 overflow-auto p-6'}>
@@ -98,6 +100,17 @@ function Breadcrumb({ catalog, route }: { catalog: CatalogDto; route: Route }) {
         </>)}
       </ol>
     </nav>
+  );
+}
+
+/** On every page of a locked model: who locked it, since when, and their note. */
+function LockBanner({ catalog, route }: { catalog: CatalogDto; route: Route }) {
+  const lock = catalog.models.find((m) => m.code === routeModel(route))?.lock;
+  if (!lock) return null;
+  return (
+    <Notice tone="info" className="shrink-0 rounded-none border-x-0 border-t-0">
+      <span className="font-semibold">{lockText(lock)}</span>{lock.note && <span className="text-muted-foreground"> · {lock.note}</span>}
+    </Notice>
   );
 }
 

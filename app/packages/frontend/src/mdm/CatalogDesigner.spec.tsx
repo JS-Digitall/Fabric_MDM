@@ -7,6 +7,7 @@ import { catalogFixture } from './fixtures';
 
 vi.mock('@/lib/mdm', () => ({ mdm: vi.fn() }));
 vi.mock('./BusinessRules', () => ({ BusinessRules: () => <p>Business rules editor</p> })); // tested in BusinessRules.spec
+vi.mock('./ModelLock', () => ({ ModelLock: () => <p>Lock and versions</p> })); // tested in ModelLock.spec
 const mdmMock = vi.mocked(mdm);
 
 describe('CatalogDesigner', () => {
@@ -89,5 +90,10 @@ describe('CatalogDesigner', () => {
     unmount();
     render(<CatalogDesigner catalog={catalogFixture(false)} model="crm" onChanged={vi.fn()} />);
     expect(screen.queryByText('Business rules editor')).toBeNull();
+  });
+
+  it('mounts lock and versions on the model page', () => {
+    render(<CatalogDesigner catalog={catalogFixture(false)} model="crm" onChanged={vi.fn()} />);
+    expect(screen.getByText('Lock and versions')).toBeVisible();
   });
 });

@@ -35,4 +35,20 @@ describe('ChangeLogTab', () => {
     expect(await screen.findByText('No security changes yet')).toBeVisible();
     expect(mdmMock).toHaveBeenCalledWith('getSecurityLog', { modelCode: null });
   });
+
+  it('describes lock, unlock and commit in words', async () => {
+    const lock = { by: 'boss@example.com', at: '2026-12-16T09:00:00.000Z', note: 'Month-end close' };
+    mdmMock.mockResolvedValue({ entries: [
+      entry(3, { action: 'commit', entityCode: null, before: lock, after: { number: 4, label: 'November', committedBy: 'boss@example.com', committedAt: '2026-12-16T10:00:00.000Z',
+        releases: [{ kind: 'entity', code: 'Customer', releaseNumber: 7 }, { kind: 'hierarchy', code: 'Tree', releaseNumber: 2 }] } }),
+      entry(2, { action: 'unlock', entityCode: null, before: lock, after: null }),
+      entry(1, { action: 'lock', entityCode: null, before: null, after: lock }),
+      entry(0, { action: 'lock', entityCode: null, before: null, after: { ...lock, note: null } }),
+    ], next: null } as never);
+    render(<ChangeLogTab modelCode="crm" />);
+    expect(await screen.findByText('Version 4 “November”, 2 releases')).toBeVisible();
+    expect(screen.getByText('Unlocked')).toBeVisible();
+    expect(screen.getAllByText('Note: Month-end close')).toHaveLength(2); // the unlock shows the lock it ended
+    expect(screen.getByText('No note')).toBeVisible();
+  });
 });

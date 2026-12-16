@@ -4,7 +4,7 @@ import { mdm } from '@/lib/mdm';
 import {
   Button, controlClass, Dialog, ErrorState, Field, FormErrors, InlineConfirm, LoadingState, Notice, PageHeader, StatusBadge,
 } from '@/ui';
-import { show, useAction } from '../form';
+import { lockReason, show, useAction } from '../form';
 import { formatRoute } from '../route';
 import { KIND_LABEL, REASON_REQUIRED, STALE_TEXT } from '../lifecycle';
 import { Attachments } from './Attachments';
@@ -40,7 +40,9 @@ export function RequestDetail({ catalog, id, onDecided }: { catalog: CatalogDto;
   const d = load.detail;
   if (!d) return <Notice tone="info">This request doesn&apos;t exist or you can&apos;t see it</Notice>;
 
-  const entity = catalog.models.find((m) => m.code === d.modelCode)?.entities.find((e) => e.code === d.entityCode);
+  const model = catalog.models.find((m) => m.code === d.modelCode);
+  const entity = model?.entities.find((e) => e.code === d.entityCode);
+  const locked = lockReason(model); // rejecting stays allowed while locked
   const attrs = [...(entity?.attributes ?? [])].sort((a, b) => a.displayOrder - b.displayOrder);
   const fields = ['name', 'status', ...attrs.map((a) => a.code), ...Object.keys(d.proposed.values).filter((k) => !attrs.some((a) => a.code === k))];
   const shown = showAll ? fields : fields.filter((f) => d.changedFields.includes(f));
@@ -89,8 +91,9 @@ export function RequestDetail({ catalog, id, onDecided }: { catalog: CatalogDto;
             onConfirm={() => void action.run(() => mdm('withdrawChangeRequest', { id: d.id, expectedRevision: d.revision }), () => {}).then(reload)} />}
           {d.canEdit && <Button variant="secondary" onClick={edit}>Edit</Button>}
           {d.canDecide && <Button variant="secondary" onClick={() => { setReasonError(undefined); setRejecting(true); }}>Reject</Button>}
-          {d.canDecide && <Button busy={action.busy && !rejecting} onClick={() => decide('approve')}>Approve</Button>}
+          {d.canDecide && <Button busy={action.busy && !rejecting} disabled={!!locked} onClick={() => decide('approve')}>Approve</Button>}
         </>} />
+      {d.canDecide && locked && <Notice tone="info">{locked}. Approving waits until the model is unlocked.</Notice>}
       {d.stale && pending && <Notice tone="warning">{STALE_TEXT}</Notice>}
       {!rejecting && <FormErrors errors={action.errors} />}
 

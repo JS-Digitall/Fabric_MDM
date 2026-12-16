@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { axe } from 'vitest-axe';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { mdm } from '@/lib/mdm';
-import { catalogFixture, requestFixture } from '../fixtures';
+import { catalogFixture, lockedCatalogFixture, requestFixture } from '../fixtures';
 import { RequestInbox } from './RequestInbox';
 
 vi.mock('@/lib/mdm', () => ({ mdm: vi.fn() }));
@@ -125,5 +125,21 @@ describe('RequestInbox', () => {
     expect(await screen.findByRole('link', { name: 'C-3' })).toBeVisible();
     expect(mdmMock).toHaveBeenLastCalledWith('listChangeRequests', { view: 'mine', after: 'c1' });
     expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+  });
+
+  it('on a locked model a non-administrator cannot approve the selection, but can reject it', async () => {
+    serve();
+    render(<RequestInbox catalog={lockedCatalogFixture(false)} tab="toDecide" />);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select C-1' }));
+    expect(screen.getByRole('button', { name: 'Approve selected' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Reject selected' })).toBeEnabled();
+    expect(screen.getByText(/CRM: Locked by boss@example\.com since .+\. Approving waits until the model is unlocked\./)).toBeVisible();
+  });
+
+  it('on a locked model a model administrator can approve the selection', async () => {
+    serve();
+    render(<RequestInbox catalog={lockedCatalogFixture(true)} tab="toDecide" />);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select C-1' }));
+    expect(screen.getByRole('button', { name: 'Approve selected' })).toBeEnabled();
   });
 });

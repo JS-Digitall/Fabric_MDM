@@ -126,7 +126,7 @@ By default the app keeps everything. A global administrator can set how long to 
 | `history` | Member versions older than the cutoff, including import versions | A member's latest version |
 | `changeRequests` | Approved, rejected and withdrawn requests older than the cutoff, with their comments and files | Pending requests, and requests a kept version refers to |
 | `securityLog` | Security log entries older than the cutoff | — |
-| `releases` | Published entity and hierarchy releases older than the cutoff: their rows in the `pub` table and the release itself | Each entity's and each hierarchy's latest release |
+| `releases` | Published entity and hierarchy releases older than the cutoff: their rows in the `pub` table and the release itself | Each entity's and each hierarchy's latest release, and every release of a model version (E12) |
 | `outbox` | Delivered outbox events older than the cutoff. **On by default: 30 days** | Pending and dead events |
 | `attachments` | Files on requests closed before the cutoff (the request and its comments stay) | Files on pending requests |
 
@@ -175,6 +175,17 @@ Enabling, disabling and retrying are logged in the security log as `jobs`; reten
 **Notifications (E7).** The `notify` handler sends change-request events of models with notifications on to the Eventstream in `MDM_NOTIFY_EVENTSTREAM` ([deploy.md](deploy.md) step 9). Approvers who can decide a request hear when it is submitted or revised (global administrators only when nobody else can decide it); the requester hears of the decision; a comment goes to the other side; nobody hears of their own action or of a withdrawal. A grid save, an import or a bulk decision sends one summary per person and one channel post. When the Eventstream refuses or does not answer within 10 seconds, the delivery is retried like any other, so a message may arrive twice but is not lost. Without the secret, events are marked done and nothing is sent.
 
 **When a run fails** the call is rejected with `Jobs failed: <names>`, so the scheduler marks the run failed. `jobs show` prints the error; the log line `[mdm] job <name> failed …` is in the error query above.
+
+## Period end: lock and commit (E12)
+
+To release a model's master data as one official version (month end, a planning cycle), a model administrator:
+
+1. **Locks the model.** On the model page, under "Lock and versions", enter an optional note (for example "November close, back on the 3rd") and choose **Lock**. Every page of the model then shows "Locked by … since …" with the note. Only model administrators can now change members: for everyone else the member form, grid editing, import, change-request submit and approve are disabled, and the server refuses such writes with `locked`. Rejecting a change request stays allowed. Reads, exports and the API's read Functions are unaffected.
+2. **Validates all.** On each entity with business rules, run "Validate all" so every member's outcome is current.
+3. **Fixes.** Filter the grid by "Has warnings" and fix or retire those members, then validate again. Open change requests wait; approve them before the commit if they belong in this version, or after it.
+4. **Commits.** Choose **Commit**, give an optional label, and confirm. If anything is not ready, the dialog lists every reason at once (members with warnings, members not validated, rules changed since the last validate all, a hierarchy that cannot be published) and nothing is written; fix them and commit again. A commit publishes every entity and hierarchy of the model as the next version number, writes `pub.ModelVersion`, and unlocks the model. The model page lists the versions with their label, who and when.
+
+**Unlock** ends a lock without committing. Lock, unlock and commit are in the security log; the outbox carries `model.locked`, `model.unlocked` and `model.committed`. The `releases` retention policy never prunes a release of a model version. Locking does not stop a standalone publish of one entity or hierarchy, design changes or retention.
 
 ## Data visibility
 

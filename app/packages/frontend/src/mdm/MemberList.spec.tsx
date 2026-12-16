@@ -4,7 +4,7 @@ import { axe } from 'vitest-axe';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MemberQuery } from '@rayfin-app/shared';
 import { mdm } from '@/lib/mdm';
-import { catalogFixture, memberFixture, requestFixture } from './fixtures';
+import { catalogFixture, lockedCatalogFixture, memberFixture, requestFixture } from './fixtures';
 import { formatDecimal, formatInt } from '@/ui';
 import { MemberList } from './MemberList';
 
@@ -507,6 +507,41 @@ describe('MemberList', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
       await waitFor(() => expect(box).toBeEnabled());
       expect(onChangedCount).toHaveBeenLastCalledWith(0);
+    });
+  });
+
+  describe('on a locked model', () => {
+    const cell = (code: string, col: string) => document.querySelector(`.ag-row[row-id="id-${code}"] [col-id="${col}"]`) as HTMLElement;
+
+    it('a non-administrator cannot edit cells, import or add members', async () => {
+      render(<MemberList catalog={lockedCatalogFixture(false)} modelCode="crm" entityCode="Customer" />);
+      await screen.findByText('C1', {}, { timeout: 5000 });
+      fireEvent.doubleClick(cell('C1', 'segment'), { detail: 2 });
+      expect(cell('C1', 'segment').querySelector('input')).toBeNull();
+      expect(screen.getByRole('button', { name: 'Import' })).toBeDisabled();
+      expect(screen.queryByRole('link', { name: 'New member' })).toBeNull();
+    });
+
+    it('a model administrator keeps editing', async () => {
+      render(<MemberList catalog={lockedCatalogFixture(true)} modelCode="crm" entityCode="Customer" />);
+      await screen.findByText('C1', {}, { timeout: 5000 });
+      fireEvent.doubleClick(cell('C1', 'segment'), { detail: 2 });
+      await waitFor(() => expect(cell('C1', 'segment').querySelector('input')).not.toBeNull());
+      expect(screen.getByRole('button', { name: 'Import' })).toBeEnabled();
+      expect(screen.getByRole('link', { name: 'New member' })).toBeVisible();
+    });
+
+    it('edits made before the lock arrived cannot be saved, only discarded', async () => {
+      const { rerender } = render(<MemberList catalog={catalogFixture()} modelCode="crm" entityCode="Customer" />);
+      await screen.findByText('C1', {}, { timeout: 5000 });
+      fireEvent.doubleClick(cell('C1', 'segment'), { detail: 2 });
+      const input = await waitFor(() => { const i = cell('C1', 'segment').querySelector('input'); expect(i).not.toBeNull(); return i!; });
+      fireEvent.input(input, { target: { value: 'ENT' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(await screen.findByRole('button', { name: 'Save all' })).toBeEnabled();
+      rerender(<MemberList catalog={lockedCatalogFixture(false)} modelCode="crm" entityCode="Customer" />);
+      expect(screen.getByRole('button', { name: 'Save all' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Discard' })).toBeEnabled();
     });
   });
 });

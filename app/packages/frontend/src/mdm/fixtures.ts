@@ -73,3 +73,10 @@ export function hierarchyCatalogFixture(admin = true): CatalogDto {
   });
   return c;
 }
+
+/** catalogFixture with model crm locked by boss@; with `canAdmin` false the caller still writes Customer but is held off by the lock. */
+export function lockedCatalogFixture(canAdmin: boolean): CatalogDto {
+  const c = catalogFixture();
+  Object.assign(c.models[0], { canAdmin, lock: { by: 'boss@example.com', at: '2026-12-16T09:00:00.000Z', note: 'Month-end close' } });
+  return c;
+}

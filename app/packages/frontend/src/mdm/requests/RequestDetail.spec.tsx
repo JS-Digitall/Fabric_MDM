@@ -3,7 +3,7 @@ import { axe } from 'vitest-axe';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChangeRequestDetail } from '@rayfin-app/shared';
 import { mdm } from '@/lib/mdm';
-import { catalogFixture, memberFixture, requestFixture } from '../fixtures';
+import { catalogFixture, lockedCatalogFixture, memberFixture, requestFixture } from '../fixtures';
 import { RequestDetail } from './RequestDetail';
 
 vi.mock('@/lib/mdm', () => ({ mdm: vi.fn() }));
@@ -138,5 +138,20 @@ describe('RequestDetail', () => {
     serve([null]);
     render(<RequestDetail catalog={catalogFixture()} id="nope" />);
     expect(await screen.findByText("This request doesn't exist or you can't see it")).toBeVisible();
+  });
+
+  it('on a locked model a non-administrator cannot approve, but can still reject', async () => {
+    serve([detail()]);
+    render(<RequestDetail catalog={lockedCatalogFixture(false)} id="r1" />);
+    expect(await screen.findByRole('button', { name: 'Approve' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Reject' })).toBeEnabled();
+    expect(screen.getByText(/Locked by boss@example\.com since .+\. Approving waits until the model is unlocked\./)).toBeVisible();
+  });
+
+  it('on a locked model a model administrator can approve', async () => {
+    serve([detail()]);
+    render(<RequestDetail catalog={lockedCatalogFixture(true)} id="r1" />);
+    expect(await screen.findByRole('button', { name: 'Approve' })).toBeEnabled();
+    expect(screen.queryByText(/Locked by/)).toBeNull();
   });
 });

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { SecurityLogEntry } from '@rayfin-app/shared';
+import type { ModelVersionDto, SecurityLogEntry } from '@rayfin-app/shared';
 import { mdm } from '@/lib/mdm';
 import { Button, DataTable, EmptyState, ErrorState, formatDateTime, LoadingState } from '@/ui';
 import { ROLE_LABEL } from '../lifecycle';
@@ -19,6 +19,12 @@ function describe(e: SecurityLogEntry): string {
     const c = (e.after ?? e.before) as { category: string };
     return e.after ? `${c.category}: keep ${String((e.after as { keepDays: number }).keepDays)} days` : `${c.category}: keep forever`;
   }
+  if (e.action === 'commit' && v) {
+    const c = v as unknown as ModelVersionDto;
+    return `Version ${c.number}${c.label ? ` “${c.label}”` : ''}, ${c.releases.length} ${c.releases.length === 1 ? 'release' : 'releases'}`;
+  }
+  // lock logs the new lock; unlock logs the lock it ended
+  if ((e.action === 'lock' || e.action === 'unlock') && v) return v.note ? `Note: ${String(v.note)}` : 'No note';
   if (v && typeof v.userEmail === 'string' && typeof v.role === 'string') return `${ROLE_LABEL[v.role as keyof typeof ROLE_LABEL] ?? v.role} for ${v.userEmail}`;
   if (v && typeof v.isSensitive === 'boolean') return `${String(v.attributeCode)}: ${v.isSensitive ? 'sensitive' : 'not sensitive'}`;
   if (v && typeof v.attributeCode === 'string') return `${v.attributeCode}, ${String(v.role)}: ${String(v.access ?? 'default')}`;
