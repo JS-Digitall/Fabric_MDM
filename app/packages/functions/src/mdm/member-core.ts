@@ -46,12 +46,13 @@ declare const OPEN: unique symbol;
 export type Open = { readonly [OPEN]: true };
 
 /**
- * First statement of every member-write transaction: locks the model row (lock order: model row, then member rows,
- * as lockModel takes it) and refuses everyone but model administrators while the model is locked.
+ * First statement of every member-write transaction: a shared lock on the model row held to the end (lock order: model row,
+ * then member rows), so lockModel's update waits for open writes while writers don't block each other.
+ * Refuses everyone but model administrators while the model is locked.
  */
 export async function assertOpen(tx: sql.Transaction, modelCode: string, caller: CallerRoles): Promise<Open> {
   const r = await tx.request().input('m', sql.NVarChar(64), modelCode).query<{ code: string; lockedBy: string | null; lockedAt: Date | null }>(
-    'SELECT code, lockedBy, lockedAt FROM mdm.Model WITH (UPDLOCK, HOLDLOCK) WHERE code = @m');
+    'SELECT code, lockedBy, lockedAt FROM mdm.Model WITH (HOLDLOCK) WHERE code = @m');
   const row = r.recordset[0];
   if (row?.lockedBy && row.lockedAt && !canManage(adminReach(caller), row.code, null)) {
     throw new Refusal([fe(null, 'locked', 'Model {model} is locked by {by} since {at}', { model: row.code, by: row.lockedBy, at: row.lockedAt.toISOString() })]);

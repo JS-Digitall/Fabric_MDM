@@ -14,6 +14,7 @@ let approver: TestClient;
 let pending: string; // R1 update, decided after unlock
 let forAdmin: string; // R2 update, approved by the model administrator while locked
 let toWithdraw: string; // R9 create
+let toReject: string; // R8 create, rejected by a non-admin approver while locked
 
 const errorsOf = <T>(r: Result<T>) => (r.ok ? [] : r.errors.map((e: FieldError) => `${e.field}:${e.code}`));
 const value = <T>(r: Result<T>): T => {
@@ -51,6 +52,7 @@ beforeAll(async () => {
   pending = await submit('R1', 'update', { baseVersion: 1, name: 'R1 v2' });
   forAdmin = await submit('R2', 'update', { baseVersion: 1, name: 'R2 v2' });
   toWithdraw = await submit('R9', 'create', { name: 'R9' });
+  toReject = await submit('R8', 'create', { name: 'R8' });
 });
 
 describe('while a model is locked', () => {
@@ -80,7 +82,7 @@ describe('while a model is locked', () => {
       .toEqual(['I1 v2', 'I2 v1', 'I3 v1', 'I4 v1', 'I5 v1']);
   });
 
-  test('change requests: submit, update and approve are refused; the request stays open; withdraw and comments still work', async () => {
+  test('change requests: submit, update and approve are refused; the request stays open; reject, withdraw and comments still work', async () => {
     expect(errorsOf(await requestor.functions.submitChangeRequest.invoke({ input: { ...req('R3'), kind: 'create', name: 'R3' } }))).toEqual(LOCKED);
     expect(errorsOf(await requestor.functions.submitChangeRequests.invoke({ input: { modelCode: m, entityCode: 'Req', rows: [{ code: 'R1', expectedVersion: 1, name: 'z' }] } })
       .then((r) => (r.ok ? { ok: false as const, errors: r.value.flatMap((x) => (x.ok ? [] : x.errors)) } : r)))).toEqual(LOCKED);
@@ -90,6 +92,8 @@ describe('while a model is locked', () => {
     expect(open).toMatchObject({ state: 'pending', revision: 1 });
 
     expect(value(await requestor.functions.addChangeRequestComment.invoke({ input: { id: pending, body: 'waiting for unlock' } })).body).toBe('waiting for unlock');
+    expect(value(await approver.functions.decideChangeRequest.invoke({ input: { id: toReject, expectedRevision: 1, decision: 'reject', comment: 'not now' } })).state)
+      .toBe('rejected');
     expect(value(await requestor.functions.withdrawChangeRequest.invoke({ input: { id: toWithdraw, expectedRevision: 1 } })).state).toBe('withdrawn');
   });
 
@@ -136,5 +140,30 @@ describe('a write racing a lock', () => {
     expect((await modelAdmin.functions.getMember.invoke({ input: item('I5') }))?.name).toBe('raced');
     expect(errorsOf(await steward.functions.updateMember.invoke({ input: { ...item('I5'), expectedVersion: 1, name: 'after', values: {} } }))).toEqual(LOCKED);
     await unlock();
+  });
+});
+
+describe('writes on an open model', () => {
+  test('two write transactions hold the guard at once: the second commits while the first is still open', async () => {
+    const app = await sqlApp();
+    const stewardRoles = { email: 'lgsteward@example.com', userId: 'race', assignments: [] };
+    const a = new sql.Transaction(app);
+    const b = new sql.Transaction(app);
+    await a.begin();
+    try {
+      await assertOpen(a, m, stewardRoles);
+      await b.begin();
+      try {
+        await assertOpen(b, m, stewardRoles);
+        await b.request().query(`UPDATE [${m}].[Item] SET name = 'parallel' WHERE code = 'I3'`);
+        await b.commit();
+      } catch (e) {
+        await b.rollback().catch(() => undefined);
+        throw e;
+      }
+    } finally {
+      await a.commit();
+    }
+    expect((await steward.functions.getMember.invoke({ input: item('I3') }))?.name).toBe('parallel');
   });
 });

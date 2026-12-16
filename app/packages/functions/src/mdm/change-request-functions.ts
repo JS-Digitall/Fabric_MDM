@@ -224,12 +224,13 @@ async function decideOne(
   const c = await context(ctx, v.meta.modelCode, v.meta.code, 'approve');
   const key = String(v.row.id);
   return inTx(c.db, async (tx) => {
-    const open = await assertOpen(tx, c.meta.modelCode, c.caller);
+    // Only approving writes member data; a reject stays allowed while the model is locked.
+    const open = decision === 'approve' ? await assertOpen(tx, c.meta.modelCode, c.caller) : null;
     const row = await loadRequest(tx, key, true);
     // Re-checked on the locked row: the requester may have moved it since.
     if (!row || !canDecide(c.caller, c.meta, requestScope(row))) throw forbidden(id);
     if (row.state !== 'pending' || row.revision !== expectedRevision) throw changedSinceListed();
-    const version = decision === 'approve' ? await apply(tx, open, c, row) : await liveVersion(tx, c, row.memberCode);
+    const version = open ? await apply(tx, open, c, row) : await liveVersion(tx, c, row.memberCode);
     const updated = await updateRequestRow(tx, key, { state: decision === 'approve' ? 'approved' : 'rejected', decidedBy: c.caller.email }, c.caller.email, actionId);
     if (note !== null) await addComment(tx, key, c.caller.email, note, actionId);
     return ok(toSummary(updated, version));
