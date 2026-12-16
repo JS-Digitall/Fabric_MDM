@@ -10,6 +10,7 @@ let admin: TestClient;
 let steward: TestClient;
 let reader: TestClient;
 let outsider: TestClient;
+let scopedReader: TestClient;
 
 const attr = (code: string, entityCode: string | null = null) => ({
   code, name: code, dataType: entityCode ? 'reference' : 'text', mandatory: false, defaultValue: null, displayWidth: null, description: null,
@@ -80,14 +81,16 @@ beforeAll(async () => {
   await grant('admin@example.com', 'administrator');
   admin = await signInAs('admin@example.com');
   value(await admin.functions.createModel.invoke({ input: { code: m, name: m } }));
-  for (const [e, isReference] of [['Region', true], ['Country', true], ['Customer', false], ['Category', true], ['Product', false]] as const) {
+  for (const [e, isReference] of [['Region', true], ['Country', true], ['Customer', false], ['Category', true], ['Product', false], ['Employee', true]] as const) {
     value(await admin.functions.createEntity.invoke({ input: { modelCode: m, code: e, name: e, isReference } }));
   }
-  for (const [e, a, ref] of [['Country', 'region', 'Region'], ['Customer', 'country', 'Country'], ['Category', 'parent', 'Category'], ['Product', 'category', 'Category']]) {
+  for (const [e, a, ref] of [['Country', 'region', 'Region'], ['Customer', 'country', 'Country'], ['Category', 'parent', 'Category'], ['Product', 'category', 'Category'],
+    ['Employee', 'dept', 'Region'], ['Employee', 'manager', 'Employee']]) {
     value(await admin.functions.addAttribute.invoke({ input: { modelCode: m, entityCode: e, attribute: attr(a, ref) } }));
   }
-  // Countries are row-scoped by region; Region, Customer, Category and Product are not scoped.
+  // Countries and Employees are row-scoped by region; Region, Customer, Category and Product are not scoped.
   value(await admin.functions.setScopeAttrs.invoke({ input: { modelCode: m, entityCode: 'Country', scopeAttrs: ['region', null, null] } }));
+  value(await admin.functions.setScopeAttrs.invoke({ input: { modelCode: m, entityCode: 'Employee', scopeAttrs: ['dept', null, null] } }));
   const db = await sqlAdmin();
   await db.request().query(`
     INSERT INTO [${m}].[Region] (code, name, status) VALUES ('EMEA', 'Europe', 'active'), ('APAC', 'Asia', 'active');
@@ -100,10 +103,15 @@ beforeAll(async () => {
     INSERT INTO [${m}].[Category] (code, name, status, parent) VALUES
       ('ROOT', 'Root', 'active', NULL), ('A', 'A', 'active', 'ROOT'), ('B', 'B', 'active', 'A'),
       ('BIG', 'Big', 'active', NULL), ('RET', 'Retired', 'retired', 'ROOT'),
-      ('L1', 'Loop 1', 'active', 'L2'), ('L2', 'Loop 2', 'active', 'L1'), ('L3', 'Below loop', 'active', 'L1');
+      ('L1', 'Loop 1', 'active', 'L2'), ('L2', 'Loop 2', 'active', 'L1'), ('L3', 'Below loop', 'active', 'L1'),
+      ('RC', 'Below retired', 'active', 'RET'), ('RC2', 'Two below retired', 'active', 'RC');
     INSERT INTO [${m}].[Product] (code, name, status, category) VALUES
       ('P1', 'P1', 'active', 'B'), ('P2', 'P2', 'active', 'ROOT'), ('PR', 'Under retired', 'active', 'RET'),
-      ('PX', 'Retired', 'retired', 'A'), ('PL', 'In loop', 'active', 'L1');
+      ('PX', 'Retired', 'retired', 'A'), ('PL', 'In loop', 'active', 'L1'), ('PRC', 'Deep below retired', 'active', 'RC2');
+    INSERT INTO [${m}].[Employee] (code, name, status, dept, manager, scope1) VALUES
+      ('BOSS', 'Boss', 'active', 'APAC', NULL, 'APAC'), ('HEAD', 'Head', 'active', 'EMEA', 'BOSS', 'EMEA'),
+      ('E1', 'One', 'active', 'EMEA', 'HEAD', 'EMEA'), ('E2', 'Two', 'active', 'EMEA', 'E1', 'EMEA'),
+      ('E3', 'Three', 'active', 'EMEA', 'BOSS', 'EMEA');
     WITH n AS (SELECT TOP (1200) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS i FROM sys.all_objects a CROSS JOIN sys.all_objects b)
     INSERT INTO [${m}].[Product] (code, name, status, category)
       SELECT CONCAT('Q', RIGHT(CONCAT('0000', i), 4)), NULL, 'active', 'BIG' FROM n;`);
@@ -112,14 +120,18 @@ beforeAll(async () => {
   });
   value(await save('Geo', 'Customer', ['country', 'region']));
   value(await save('Cats', 'Product', ['category', 'parent']));
+  value(await save('Org', 'Employee', ['manager']));
   await grant('hrsteward@example.com', 'steward', { model: m, scope1: 'EMEA' });
   await grant('hrreader@example.com', 'readonly', { model: m });
+  await grant('hrscoped@example.com', 'readonly', { model: m, scope1: 'EMEA' });
   await grant('hroutsider@example.com', 'readonly', { model: m, entity: 'Customer' });
   await grant('hroutsider@example.com', 'readonly', { model: m, entity: 'Country' });
   await setRule('Customer', 'country', 'readonly', 'none');
+  await setRule('Employee', 'manager', 'readonly', 'none');
   steward = await signInAs('hrsteward@example.com');
   reader = await signInAs('hrreader@example.com');
   outsider = await signInAs('hroutsider@example.com');
+  scopedReader = await signInAs('hrscoped@example.com');
 });
 
 describe('a three-level hierarchy', () => {
@@ -164,7 +176,10 @@ describe('a recursive hierarchy', () => {
     expect(codes(top.nodes)).toEqual(['1:BIG+', '1:ROOT+']);
     expect(codes((await children(admin, 'Cats', { level: 1, code: 'ROOT' })).nodes)).toEqual(['1:A+', '0:P2']);
     expect(codes((await children(admin, 'Cats', { level: 1, code: 'A' })).nodes)).toEqual(['1:B+']);
-    expect(codes((await children(admin, 'Cats', 'none')).nodes)).toEqual(['1:L1+', '1:L2', '1:L3', '0:PR']);
+    expect(codes((await children(admin, 'Cats', 'none')).nodes)).toEqual(['1:L1+', '1:L2', '1:L3', '1:RC+', '0:PR']);
+    // RC's parent is retired: RC goes under (none) and keeps its subtree.
+    expect(codes((await children(admin, 'Cats', { level: 1, code: 'RC' })).nodes)).toEqual(['1:RC2+']);
+    expect(codes((await children(admin, 'Cats', { level: 1, code: 'RC2' })).nodes)).toEqual(['0:PRC']);
     expect(codes((await children(admin, 'Cats', { level: 1, code: 'L1' })).nodes)).toEqual(['0:PL']);
     expect(rows.filter((r) => ['L1', 'L2', 'L3'].includes(r.code))).toEqual(['L1', 'L2', 'L3'].map((code) => expect.objectContaining({ code, parentCode: null })));
     expect(rows.some((r) => ['RET', 'PX'].includes(r.code))).toBe(false);
@@ -187,6 +202,41 @@ describe('a recursive hierarchy', () => {
     expect(seen.at(-1)).toBe('Q1200');
     // pageSize is clamped to 1..500.
     expect((await children(admin, 'Cats', { level: 1, code: 'BIG' }, 9999)).nodes).toHaveLength(500);
+  });
+});
+
+describe('a row-scoped recursive hierarchy', () => {
+  test('a member whose manager is out of scope sits under (none) with its visible subtree below it', async () => {
+    const { json, top, rows } = await walk(steward, 'Org');
+    expect(top.nodes).toEqual([]);
+    expect(codes((await children(steward, 'Org', 'none')).nodes)).toEqual(['0:E3', '0:HEAD+']);
+    expect(codes((await children(steward, 'Org', { level: 0, code: 'HEAD' })).nodes)).toEqual(['0:E1+']);
+    expect(codes((await children(steward, 'Org', { level: 0, code: 'E1' })).nodes)).toEqual(['0:E2']);
+    expect(rows.find((r) => r.code === 'HEAD')).toMatchObject({ parentLevel: null, parentCode: null });
+    expect(json).not.toContain('BOSS');
+  });
+
+  test('a recursive attribute hidden by field access puts every member under (none), not on top, and no manager code appears', async () => {
+    const all = await walk(reader, 'Org');
+    expect(all.top.nodes).toEqual([]);
+    expect(codes((await children(reader, 'Org', 'none')).nodes)).toEqual(['0:BOSS', '0:E1', '0:E2', '0:E3', '0:HEAD']);
+    expect(all.rows.every((r) => r.parentCode === null && r.parentLevel === null)).toBe(true);
+    // Scoped to EMEA as well: BOSS (out of scope) is a manager code the reader must never see.
+    const { json, top } = await walk(scopedReader, 'Org');
+    expect(top.nodes).toEqual([]);
+    expect(codes((await children(scopedReader, 'Org', 'none')).nodes)).toEqual(['0:E1', '0:E2', '0:E3', '0:HEAD']);
+    expect(json).not.toContain('BOSS');
+  });
+
+  test('publication: a retired ancestor does not flatten the subtree below it', async () => {
+    const rel = value(await admin.functions.publishHierarchy.invoke({ input: { modelCode: m, hierarchyCode: 'Cats' } }));
+    const pub = (await (await sqlAdmin()).request().input('n', sql.Int, rel.number).query<Record<string, unknown>>(
+      `SELECT level, code, parentLevel, parentCode FROM [pub].[${m}_Cats] WHERE releaseNumber = @n AND code IN ('RC', 'RC2', 'PRC', 'RET') ORDER BY level DESC, code`)).recordset;
+    expect(pub).toEqual([
+      { level: 1, code: 'RC', parentLevel: null, parentCode: null },
+      { level: 1, code: 'RC2', parentLevel: 1, parentCode: 'RC' },
+      { level: 0, code: 'PRC', parentLevel: 1, parentCode: 'RC2' },
+    ]);
   });
 });
 

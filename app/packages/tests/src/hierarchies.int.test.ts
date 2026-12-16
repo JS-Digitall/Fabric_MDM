@@ -103,6 +103,15 @@ describe('definition checks', () => {
     expect(await listed(modelAdmin)).toEqual([]);
     value(await admin.functions.deleteHierarchy.invoke({ input: { modelCode: m, code: 'Groups' } }));
   });
+
+  test('publishing a hierarchy crossing into a model the administrator cannot read is refused, and nothing is written', async () => {
+    value(await save(admin, 'Groups', ['category', 'grp']));
+    await expect(modelAdmin.functions.publishHierarchy.invoke({ input: { modelCode: m, hierarchyCode: 'Groups' } })).rejects.toThrow(/forbidden/i);
+    const n = (await (await sqlAdmin()).request().input('m', m)
+      .query<{ n: number }>(`SELECT COUNT(*) AS n FROM mdm.HierarchyRelease WHERE modelCode = @m AND hierarchyCode = 'Groups'`)).recordset[0].n;
+    expect(n).toBe(0);
+    value(await admin.functions.deleteHierarchy.invoke({ input: { modelCode: m, code: 'Groups' } }));
+  });
 });
 
 describe('visibility and guards', () => {

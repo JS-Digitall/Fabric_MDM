@@ -401,8 +401,8 @@ export interface RetentionRun {
 }
 
 /** One published release of an entity. `table` is the publication table, e.g. `pub.CRM_Customer`. */
-export interface HierarchyReleaseDto { modelCode: string; hierarchyCode: string; number: number; publishedBy: string; publishedAt: string; nodeCount: number; note: string | null }
 export interface ReleaseDto { number: number; publishedBy: string; publishedAt: string; memberCount: number; note: string | null; table: string }
+export interface HierarchyReleaseDto { modelCode: string; hierarchyCode: string; number: number; publishedBy: string; publishedAt: string; nodeCount: number; note: string | null }
 
 // Names that must never become a model (SQL schema) or an attribute column; lower case.
 export const RESERVED_SCHEMAS: readonly string[] = ['mdm', 'dbo', 'sys', 'guest', 'information_schema', 'pub'];

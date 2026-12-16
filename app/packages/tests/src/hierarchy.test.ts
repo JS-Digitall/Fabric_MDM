@@ -88,6 +88,32 @@ describe('buildTree', () => {
     expect(new Set(rows.map((x) => `${x.level}:${x.code}`)).size).toBe(rows.length);
     expect(rows).toHaveLength(7);
   });
+  test('recursive top: a member whose parent is invisible (scope, retired, missing) sits under (none) and keeps its subtree', () => {
+    // 'gone' is not loaded: out of scope or retired. HEAD -> gone, E1 -> HEAD, E2 -> E1.
+    const t = buildTree(rec, [[r('p1', 'E2')], [r('HEAD', null, 'gone'), r('E1', null, 'HEAD'), r('E2', null, 'E1'), r('R')]]);
+    expect(codes(t.children(null))).toEqual(['R']);
+    expect(codes(t.children('none'))).toEqual(['HEAD']);
+    expect(codes(t.children({ level: 1, code: 'HEAD' }))).toEqual(['E1']);
+    expect(codes(t.children({ level: 1, code: 'E1' }))).toEqual(['E2']);
+    expect(codes(t.children({ level: 1, code: 'E2' }))).toEqual(['p1']);
+    const rows = t.rows();
+    expect(rows.find((x) => x.code === 'HEAD')).toMatchObject({ parentLevel: null, parentCode: null });
+    expect(rows.find((x) => x.code === 'E2')).toMatchObject({ parentLevel: 1, parentCode: 'E1' });
+    expect(JSON.stringify(rows)).not.toContain('gone');
+    expect(rows).toHaveLength(5);
+  });
+  test('recursive top: a hidden recursive attribute puts the member under (none), not on top; its subtree stays', () => {
+    const t = buildTree(rec, [[], [{ ...r('H'), selfHidden: true }, r('K', null, 'H'), r('R')]]);
+    expect(codes(t.children(null))).toEqual(['R']);
+    expect(codes(t.children('none'))).toEqual(['H']);
+    expect(codes(t.children({ level: 1, code: 'H' }))).toEqual(['K']);
+  });
+  test('recursive top: a subtree below an invisible parent still has the depth cap and loops', () => {
+    const cats = Array.from({ length: 101 }, (_, i) => r(`c${i}`, null, i === 0 ? 'gone' : `c${i - 1}`));
+    const t = buildTree(rec, [[], [...cats, r('L1', null, 'L2'), r('L2', null, 'L1')]]);
+    expect(codes(t.children('none'))).toEqual(['L1', 'L2', 'c0', 'c100']);
+    expect(t.rows()).toHaveLength(103);
+  });
   test('depth 100 stays in the tree, the 101st goes under (none)', () => {
     const cats = Array.from({ length: 101 }, (_, i) => r(`c${i}`, null, i === 0 ? null : `c${i - 1}`));
     const t = buildTree(rec, [[], cats]);

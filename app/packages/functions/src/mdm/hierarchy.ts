@@ -10,8 +10,8 @@ export const NONE_DEPTH = 100;
 
 /** `up` = attribute pointing to the next level; `self` = recursive attribute (top level only). */
 export interface Level { modelCode: string; entityCode: string; up: string | null; self: string | null }
-/** One member of a level, already masked by the loader (hidden reference -> null). */
-export interface LevelRow { code: string; name: string | null; up: string | null; self: string | null }
+/** One member of a level, already masked by the loader (hidden reference -> null; a hidden `self` also sets `selfHidden`). */
+export interface LevelRow { code: string; name: string | null; up: string | null; self: string | null; selfHidden?: boolean }
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const bad = (template: string, params: Record<string, string | number> = {}) => fe('steps', 'invalid', template, params);
@@ -99,14 +99,16 @@ export function buildTree(levels: Level[], rows: LevelRow[][]): Tree {
     parentOf.set(key(level, code), parent);
   };
 
-  // Recursive top: reachable = within NONE_DEPTH of a root, walking down by `self`.
+  // Recursive top: reachable = within NONE_DEPTH of a start, walking down by `self`. Starts are the roots (empty `self`) and the
+  // members whose parent is invisible (hidden, out of scope, retired, missing): those sit under (none) but keep their subtrees.
   const reachable = new Set<string>();
+  const visibleParent = (r: LevelRow) => r.self !== null && byCode[top].has(r.self);
   if (levels[top].self) {
     const sub = new Map<string, string[]>();
     let frontier: string[] = [];
     for (const r of rows[top]) {
-      if (r.self === null) frontier.push(r.code);
-      else (sub.get(r.self) ?? sub.set(r.self, []).get(r.self)!).push(r.code);
+      if (!visibleParent(r)) frontier.push(r.code);
+      else (sub.get(r.self!) ?? sub.set(r.self!, []).get(r.self!)!).push(r.code);
     }
     for (let depth = 1; frontier.length && depth <= NONE_DEPTH; depth++) {
       frontier.forEach((c) => reachable.add(c));
@@ -119,8 +121,8 @@ export function buildTree(levels: Level[], rows: LevelRow[][]): Tree {
       if (level < top) {
         if (r.up !== null && byCode[level + 1].has(r.up)) attach(key(level + 1, r.up), { level: level + 1, code: r.up }, level, r.code);
         else attach('none', 'none', level, r.code);
-      } else if (!levels[top].self || r.self === null) attach('top', null, level, r.code);
-      else if (reachable.has(r.code)) attach(key(top, r.self), { level: top, code: r.self }, level, r.code);
+      } else if (!levels[top].self || (r.self === null && !r.selfHidden)) attach('top', null, level, r.code);
+      else if (visibleParent(r) && reachable.has(r.code)) attach(key(top, r.self!), { level: top, code: r.self! }, level, r.code);
       else attach('none', 'none', level, r.code);
     }
   });

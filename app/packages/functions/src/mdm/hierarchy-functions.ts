@@ -99,7 +99,8 @@ const NOT_FOUND = 'Hierarchy not found';
 
 /**
  * Each level's non-retired members as tree rows. With a caller: only rows in their read scope, and a reference they may not
- * read on that row (judged by the row's own scope, as queryMembers masks) counts as empty. `null` = publication: everything.
+ * read on that row (judged by the row's own scope, as queryMembers masks) counts as empty; a hidden recursive one is flagged
+ * `selfHidden`, so the member goes under (none) rather than on top. `null` = publication: everything.
  */
 // shortcut: the whole tree is built in memory per read; move children to SQL-side paging if the go-live load test says hierarchy reads are too slow
 export async function loadTree(db: sql.ConnectionPool | sql.Transaction, levels: Level[], caller: CallerRoles | null): Promise<Tree> {
@@ -122,7 +123,7 @@ export async function loadTree(db: sql.ConnectionPool | sql.Transaction, levels:
     rows.push(res.recordset.map((r) => {
       const shown = readable?.(r);
       const ref = (a: string | null) => (a !== null && (!shown || shown.has(a)) ? (r[a] as string | null) ?? null : null);
-      return { code: String(r.code), name: (r.name as string | null) ?? null, up: ref(l.up), self: ref(l.self) };
+      return { code: String(r.code), name: (r.name as string | null) ?? null, up: ref(l.up), self: ref(l.self), selfHidden: l.self !== null && !!shown && !shown.has(l.self) };
     }));
   }
   return buildTree(levels, rows);
@@ -170,6 +171,8 @@ udf.func('publishHierarchy', async (input: In<'publishHierarchy'>, ctx: SqlConte
   const lookup = lookupIn(models);
   const r = resolveLevels(h, lookup);
   if ('errors' in r) return fail(r.errors);
+  // As save: the publisher must read every level's entity, or a hierarchy crossing models would publish members they cannot read.
+  if (!readableLevels(caller, h, models)) throw refuse(`Forbidden: read on every level of ${h.code}`);
   // Publication leaves sensitive attributes out; parent codes would reveal them.
   for (const l of r.levels) {
     const meta = lookup(l.modelCode, l.entityCode)!;
