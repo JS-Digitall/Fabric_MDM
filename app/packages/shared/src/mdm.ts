@@ -14,7 +14,7 @@ export type ScopeAttrs = [string | null, string | null, string | null];
 export interface FieldError {
   field: string | null;
   code: 'required' | 'type' | 'tooLong' | 'precision' | 'range' | 'reference' | 'conflict'
-    | 'transition' | 'duplicate' | 'invalid' | 'notSupported' | 'forbiddenField' | 'lastAdmin' | 'approvalRequired' | 'pending' | 'rule';
+    | 'transition' | 'duplicate' | 'invalid' | 'notSupported' | 'forbiddenField' | 'lastAdmin' | 'approvalRequired' | 'pending' | 'rule' | 'locked';
   message: string;
   /** The English message with {placeholders}, and their values: the key for a translated UI (1.2). Absent on errors made in the browser. */
   template?: string;

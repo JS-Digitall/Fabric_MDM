@@ -12,7 +12,7 @@ import { toField, type EntityMeta } from './catalog.js';
 import { propose, submitOne } from './change-request-functions.js';
 import { mineSql } from './change-requests.js';
 import {
-  checkCreate, checkUpdate, context, editMember, fail, fe, inTx, insertMember, maskMember, ok, readRow, Refusal, scopeOf, shownIssues, toMember, writeUpdate,
+  assertOpen, checkCreate, checkUpdate, context, editMember, fail, fe, inTx, insertMember, maskMember, ok, readRow, Refusal, scopeOf, shownIssues, toMember, writeUpdate,
   type Checked, type Ctx,
 } from './member-core.js';
 import { decimalKey, matchDuplicates, type Candidate, type PoolRow } from './duplicates.js';
@@ -225,8 +225,9 @@ async function commitRow(c: Ctx, row: ImportCommitRow, batchId: string): Promise
     return result(await submitOne(c, 'update', code, expectedVersion, left as Proposed, 'import', batchId), 'requested');
   }
   return result(await inTx(c.db, async (tx) => {
+    const open = await assertOpen(tx, meta.modelCode, caller);
     if (expectedVersion === null) {
-      await insertMember(tx, meta, await checkCreate(tx, c, row, true), caller.email, 'import', null);
+      await insertMember(tx, open, meta, await checkCreate(tx, c, row, true), caller.email, 'import', null);
       return ok(null);
     }
     const raw = await readRow(() => tx.request(), meta, code, c.scope, true);
@@ -234,7 +235,7 @@ async function commitRow(c: Ctx, row: ImportCommitRow, batchId: string): Promise
     const { left } = staged(c, raw, row);
     if (isEmpty(left)) return ok(null);
     const checked = await checkUpdate(tx, c, code, expectedVersion, left.values, editMember(left), true);
-    if (!sameAfterRules(meta, checked)) await writeUpdate(tx, meta, checked, expectedVersion, caller.email, 'import', null);
+    if (!sameAfterRules(meta, checked)) await writeUpdate(tx, open, meta, checked, expectedVersion, caller.email, 'import', null);
     return ok(null);
   }), expectedVersion === null ? 'created' : 'updated');
 }

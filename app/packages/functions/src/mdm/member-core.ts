@@ -3,10 +3,10 @@
 // followed by a write step (versioned UPDATE or INSERT → history snapshot), both in the caller's transaction.
 import sql from 'mssql';
 import type { FieldError, MemberRow, MemberStatus, MemberValue, Result, ScopeAttrs, ValidationIssue, ValidationStatus } from '@rayfin-app/shared';
-import { getPool, loadCaller, type SqlContext } from '../db.js';
+import { getPool, loadCaller, type CallerRoles, type SqlContext } from '../db.js';
 import { bindParams, ident, ParamBag, schemaIdent, scopePredicate, selectList, SYSTEM_FIELDS, type FieldDef, type ScopeGroup } from '../query.js';
 import {
-  bestAccess, callerIdentity, fieldPolicy, inScope, readableIn, requireScope, writableIn, type AccessOp, type FieldPolicy,
+  adminReach, bestAccess, callerIdentity, canManage, fieldPolicy, inScope, readableIn, requireScope, writableIn, type AccessOp, type FieldPolicy,
 } from './authz.js';
 import { loadEntity, loadRules, toField, type EntityMeta } from './catalog.js';
 import { canSeeRequest, isRequester } from './change-requests.js';
@@ -39,6 +39,24 @@ export const channelOf = (c: unknown): Channel => (c === 'ui' || c === 'grid' ? 
 /** Thrown inside a transaction to roll back and return field errors. */
 export class Refusal extends Error {
   constructor(readonly errors: FieldError[]) { super('refused'); }
+}
+
+declare const OPEN: unique symbol;
+/** Proof that `assertOpen` ran in this transaction; `insertMember` and `writeUpdate` require it. */
+export type Open = { readonly [OPEN]: true };
+
+/**
+ * First statement of every member-write transaction: locks the model row (lock order: model row, then member rows,
+ * as lockModel takes it) and refuses everyone but model administrators while the model is locked.
+ */
+export async function assertOpen(tx: sql.Transaction, modelCode: string, caller: CallerRoles): Promise<Open> {
+  const r = await tx.request().input('m', sql.NVarChar(64), modelCode).query<{ code: string; lockedBy: string | null; lockedAt: Date | null }>(
+    'SELECT code, lockedBy, lockedAt FROM mdm.Model WITH (UPDLOCK, HOLDLOCK) WHERE code = @m');
+  const row = r.recordset[0];
+  if (row?.lockedBy && row.lockedAt && !canManage(adminReach(caller), row.code, null)) {
+    throw new Refusal([fe(null, 'locked', 'Model {model} is locked by {by} since {at}', { model: row.code, by: row.lockedBy, at: row.lockedAt.toISOString() })]);
+  }
+  return {} as Open;
 }
 
 export async function context(ctx: SqlContext, model: string, entity: string, op: AccessOp) {
@@ -257,7 +275,7 @@ export async function checkUpdate(
 
 /** Versioned UPDATE of a checked change plus its history snapshot. Returns the unmasked row. */
 export async function writeUpdate(
-  tx: sql.Transaction, meta: EntityMeta, { stored, next, rowScope, warnings }: Checked, expectedVersion: number, by: string, channel: Channel,
+  tx: sql.Transaction, _open: Open, meta: EntityMeta, { stored, next, rowScope, warnings }: Checked, expectedVersion: number, by: string, channel: Channel,
   changeRequestId: string | null, restoredFrom: number | null = null,
 ): Promise<MemberRow> {
   const bag = new ParamBag();
@@ -319,7 +337,7 @@ export async function checkCreate(
 
 /** INSERT of a checked create plus its history snapshot. Returns the unmasked row. */
 export async function insertMember(
-  tx: sql.Transaction, meta: EntityMeta, checked: CheckedCreate, by: string, channel: Channel, changeRequestId: string | null,
+  tx: sql.Transaction, _open: Open, meta: EntityMeta, checked: CheckedCreate, by: string, channel: Channel, changeRequestId: string | null,
 ): Promise<MemberRow> {
   const bag = new ParamBag();
   const cols = ['[code]', '[name]', '[scope1]', '[scope2]', '[scope3]', '[status]', '[modifiedBy]', '[validationStatus]', '[validationIssues]', ...meta.attributes.map((a) => ident(a.code))];

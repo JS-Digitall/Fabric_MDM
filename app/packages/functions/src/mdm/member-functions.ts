@@ -10,7 +10,7 @@ import type { SqlContext } from '../db.js';
 import { bindParams, buildSelect, cursorFor, SYSTEM_FIELDS } from '../query.js';
 import { readableIn, requireScope } from './authz.js';
 import {
-  channelOf, checkCreate, checkUpdate, context, editMember, fail, fe, inTx, insertMember, maskMember, memberFields, ok, readRow, scopeOf,
+  assertOpen, channelOf, checkCreate, checkUpdate, context, editMember, fail, fe, inTx, insertMember, maskMember, memberFields, ok, readRow, scopeOf,
   statusChange, toMember, withPending, writeUpdate, type Change, type Channel, type Ctx,
 } from './member-core.js';
 
@@ -31,8 +31,9 @@ async function writeContext(ctx: SqlContext, modelCode: string, entityCode: stri
 /** One member's direct update in its own transaction. Throws `Forbidden:` when the row is missing or out of scope. */
 async function directUpdate(c: Ctx, code: string, expectedVersion: number, channel: Channel, given: Record<string, unknown>, change: Change): Promise<Result<MemberRow>> {
   return inTx(c.db, async (tx) => {
+    const open = await assertOpen(tx, c.meta.modelCode, c.caller);
     const checked = await checkUpdate(tx, c, code, expectedVersion, given, change, true);
-    return ok(maskMember(c.meta, c.policy, await writeUpdate(tx, c.meta, checked, expectedVersion, c.caller.email, channel, null)));
+    return ok(maskMember(c.meta, c.policy, await writeUpdate(tx, open, c.meta, checked, expectedVersion, c.caller.email, channel, null)));
   });
 }
 
@@ -99,8 +100,9 @@ udf.func('createMember', async (input: In<'createMember'>, ctx: SqlContext): Pro
   const c = await writeContext(ctx, input.modelCode, input.entityCode);
   if ('ok' in c) return c;
   return inTx(c.db, async (tx) => {
+    const open = await assertOpen(tx, c.meta.modelCode, c.caller);
     const checked = await checkCreate(tx, c, { code: input.code, name: input.name, values: input.values }, true);
-    return ok(maskMember(c.meta, c.policy, await insertMember(tx, c.meta, checked, c.caller.email, channelOf(input.channel), null)));
+    return ok(maskMember(c.meta, c.policy, await insertMember(tx, open, c.meta, checked, c.caller.email, channelOf(input.channel), null)));
   });
 }, []);
 

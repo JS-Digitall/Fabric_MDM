@@ -15,8 +15,8 @@ import {
   addComment, canDecide, canonical, canSeeRequest, insertRequest, isRequester, loadRequest, mineSql, requestScope, toSummary, updateRequestRow, type Proposal, type RequestRow,
 } from './change-requests.js';
 import {
-  checkCreate, checkUpdate, context, editMember, fail, fe, inTx, insertMember, loadSnapshot, maskMember, ok, readRow, Refusal, scopeOf, statusChange,
-  toMember, writeUpdate, type Channel, type Checked, type Ctx,
+  assertOpen, checkCreate, checkUpdate, context, editMember, fail, fe, inTx, insertMember, loadSnapshot, maskMember, ok, readRow, Refusal, scopeOf, statusChange,
+  toMember, writeUpdate, type Channel, type Checked, type Ctx, type Open,
 } from './member-core.js';
 import { refuse } from './refuse.js';
 
@@ -64,6 +64,7 @@ export async function submitOne(
   restoredFrom: number | null = null,
 ): Promise<Result<ChangeRequestSummary>> {
   return inTx(c.db, async (tx) => {
+    await assertOpen(tx, c.meta.modelCode, c.caller);
     const p = await propose(tx, c, kind, code, baseVersion, given);
     try {
       return ok(toSummary(await insertRequest(tx, c.meta, p, c.caller, channel, batchId, restoredFrom), p.baseVersion));
@@ -146,6 +147,7 @@ udf.func('submitChangeRequests', async (input: In<'submitChangeRequests'>, ctx: 
 udf.func('updateChangeRequest', async (input: In<'updateChangeRequest'>, ctx: SqlContext): Promise<Result<ChangeRequestSummary>> => {
   const { c, id } = await requesterContext(ctx, input.id);
   return inTx(c.db, async (tx) => {
+    await assertOpen(tx, c.meta.modelCode, c.caller);
     const row = await ownPending(tx, c, id, input.expectedRevision);
     // Re-checked at the member's current version: that is how a stale request is brought up to date.
     const version = row.kind === 'create' ? 0 : await liveVersion(tx, c, row.memberCode);
@@ -186,13 +188,13 @@ function textOf(field: string, raw: unknown): string | FieldError {
 }
 
 /** Replays the stored proposal with the data checks only; writes as the requester, linked to the request. */
-async function apply(tx: sql.Transaction, c: Ctx, row: RequestRow): Promise<number> {
+async function apply(tx: sql.Transaction, open: Open, c: Ctx, row: RequestRow): Promise<number> {
   const p = JSON.parse(row.proposed) as ProposedChange;
   const id = String(row.id);
   if (row.kind === 'create') {
     const checked = await checkCreate(tx, c, { code: row.memberCode, name: p.name, values: p.values }, false);
     if (!inScope(c.scope, checked.rowScope)) throw forbidden(id);
-    return (await insertMember(tx, c.meta, checked, row.requestedBy, row.channel, id)).version;
+    return (await insertMember(tx, open, c.meta, checked, row.requestedBy, row.channel, id)).version;
   }
   const base = row.baseVersion as number;
   let checked;
@@ -205,7 +207,7 @@ async function apply(tx: sql.Transaction, c: Ctx, row: RequestRow): Promise<numb
     throw e;
   }
   if (!inScope(c.scope, checked.rowScope)) throw forbidden(id);
-  return (await writeUpdate(tx, c.meta, checked, base, row.requestedBy, row.channel, id, row.restoredFrom)).version;
+  return (await writeUpdate(tx, open, c.meta, checked, base, row.requestedBy, row.channel, id, row.restoredFrom)).version;
 }
 
 /** One decision in its own transaction. Anything the caller may not decide gets the answer of a missing id. */
@@ -222,11 +224,12 @@ async function decideOne(
   const c = await context(ctx, v.meta.modelCode, v.meta.code, 'approve');
   const key = String(v.row.id);
   return inTx(c.db, async (tx) => {
+    const open = await assertOpen(tx, c.meta.modelCode, c.caller);
     const row = await loadRequest(tx, key, true);
     // Re-checked on the locked row: the requester may have moved it since.
     if (!row || !canDecide(c.caller, c.meta, requestScope(row))) throw forbidden(id);
     if (row.state !== 'pending' || row.revision !== expectedRevision) throw changedSinceListed();
-    const version = decision === 'approve' ? await apply(tx, c, row) : await liveVersion(tx, c, row.memberCode);
+    const version = decision === 'approve' ? await apply(tx, open, c, row) : await liveVersion(tx, c, row.memberCode);
     const updated = await updateRequestRow(tx, key, { state: decision === 'approve' ? 'approved' : 'rejected', decidedBy: c.caller.email }, c.caller.email, actionId);
     if (note !== null) await addComment(tx, key, c.caller.email, note, actionId);
     return ok(toSummary(updated, version));
@@ -287,8 +290,9 @@ udf.func('rollbackMember', async (input: In<'rollbackMember'>, ctx: SqlContext):
   }
   const w = { ...c, scope: requireScope(c.caller, meta.modelCode, meta.code, 'write', meta.scopeAttrs) };
   return inTx(c.db, async (tx) => {
+    const open = await assertOpen(tx, meta.modelCode, c.caller);
     const checked = await checkUpdate(tx, w, code, expectedVersion, values, editMember(given), true);
-    const row = await writeUpdate(tx, meta, checked, expectedVersion, c.caller.email, 'rollback', null, toVersion);
+    const row = await writeUpdate(tx, open, meta, checked, expectedVersion, c.caller.email, 'rollback', null, toVersion);
     return ok({ applied: maskMember(meta, c.policy, row) });
   });
 }, []);
