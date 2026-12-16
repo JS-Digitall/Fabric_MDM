@@ -14,7 +14,8 @@ Date: 2026-12-14, revised the same day after 1.2 was merged. Inputs: Product Own
 
 **Goals (next 12 months)**
 - 1.3: everything that can be proven without a production workspace is proven, and the gaps that would block daily use are closed.
-- 2.0: an MDS model with business rules and a derived hierarchy migrates and runs without workarounds.
+- 2.0: an MDS model with a derived hierarchy migrates and runs without workarounds; business rules, lock and commit work in the app.
+- 2.1: MDS business rules migrate too.
 - Go-live (whenever a production-like workspace exists): safe to run in production at 100k+ members per entity.
 - 3.0 (after): golden records from several sources.
 
@@ -84,7 +85,13 @@ In this order:
 2. **E9 Business rules:** conditional validation, defaults and derived values in the existing check step, plus a **validate all** report over existing members.
 3. **E10 Derived hierarchies:** a tree view over the existing reference attributes, with export (B-10), API (B-24) and publication.
 4. **E12 Lock and commit** (B-12). No version copies: published releases are already the fixed snapshots.
-5. **E13b MDS migration, rules.**
+E13b (MDS migration of rules) moved to 2.1 (PO decision, 2026-12-16).
+
+- **Exit:** a reference MDS model with a derived hierarchy migrates and runs end to end on dev without workarounds; its rules are re-created in the Designer.
+
+### 2.1 "MDS rules"
+
+1. **E13b MDS migration, rules:** the migration CLI converts MDS business rules into E9 rules and reports the ones it cannot express.
 
 - **Exit:** a reference MDS model with rules and a derived hierarchy migrates and runs end to end on dev without workarounds.
 

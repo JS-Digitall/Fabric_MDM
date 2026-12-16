@@ -43,7 +43,7 @@ Running the same package again changes nothing: the configuration plan is empty 
 | Domain-based attribute | `reference` to the domain entity. One pointing at its own entity (such as Manager or Parent) becomes a reference to that entity; its members are loaded first without it, then it is set, so a member may point at one later in the package. Other cycles between entities are a conversion error |
 | Derived hierarchy | Hierarchy of the model (code from the name, as for entities; never an entity's code). The bottom visible level is the leaf, each domain-based level above it a step on that attribute, a recursive level a recursive step (top only). See below for what is not converted |
 | `DisplayWidth`, `SortOrder` | `displayWidth`, `displayOrder` |
-| Mandatory | Always `false` (MDS expresses it as a rule, which E13b migrates) |
+| Mandatory | Always `false` (MDS expresses it as a rule, which E13b migrates in 2.1) |
 | Leaf members | Members, `active`, with their values; a domain value becomes the referenced member's code; empty values are left out |
 
 Codes: model, entity and attribute codes take the MDS name with characters outside `[A-Za-z0-9_]` replaced by `_`, a leading digit prefixed with `x`, cut to 64; a clash gets `_2`, `_3` and so on. Every changed code is in the report. **Member codes are never changed**; one is refused (conversion error) only when it is longer than 100 characters, has control or invisible characters, or has leading or trailing whitespace.
@@ -63,7 +63,7 @@ Reported with the count and the epic that covers it.
 
 | MDS object | Covered by |
 |---|---|
-| Business rules | E13b |
+| Business rules | E13b (2.1); until then re-create them in the Designer |
 | Explicit hierarchies, collections, consolidated members, attribute groups | E10b (unscheduled) |
 | File attributes | Not scheduled |
 | Subscription views | Not scheduled |
