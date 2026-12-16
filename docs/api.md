@@ -332,6 +332,15 @@ A release is written to the table `pub.<model>_<entity>` in the MDM database, on
 
 A hierarchy release goes to `pub.<model>_<hierarchy>`, one row per node as `readHierarchy` returns it (`level`, `modelCode`, `entityCode`, `code`, `name`, `parentLevel`, `parentCode`) plus `releaseNumber` and `publishedAt`, keyed by `releaseNumber`, `level` and `code`. The same tree rules apply: retired members are left out (a member below a retired one sits under `(none)` with its subtree), and loop members sit under `(none)` with no parent. Two publications that would share a table name (codes may contain `_`) are refused with `conflict`. Each release emits an outbox event `hierarchy.published` (`entityCode` = the leaf entity, `memberCode` = the hierarchy code, `version` = the release number). The `releases` retention policy prunes hierarchy releases like entity releases, always keeping each hierarchy's latest.
 
+### Lock
+
+| Function | Who | What |
+|---|---|---|
+| `lockModel` | Administrator of the model (*app administration*) | `{ modelCode, note? }` (note at most 500 characters): lock the whole model. Returns `{ by, at, note }`. Locking a locked model is refused with `invalid` on `modelCode`. Logged as `lock` |
+| `unlockModel` | Administrator of the model (*app administration*) | `{ modelCode }`: unlock without committing. Unlocking an open model is refused with `invalid` on `modelCode`. Logged as `unlock` |
+
+An entity-only administrator is not an administrator of the model. `getCatalog` shows every reader of a model its lock as `lock: { by, at, note }`, or `null` while it is open. Each lock and unlock emits an outbox event `model.locked` or `model.unlocked` (`modelCode`, `actorEmail`); model events carry an empty `entityCode` (`''`) and no `memberCode`.
+
 ### Security
 
 All of these are *app administration*. A model administrator can change only their own model.

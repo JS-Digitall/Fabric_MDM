@@ -8,7 +8,7 @@ const MDM_FUNCTION_NAMES = ['getCatalog', 'createModel', 'createEntity', 'addAtt
   'listAccess', 'grantAccess', 'updateAccess', 'revokeAccess', 'listScopeValues', 'getFieldAccess', 'setFieldAccess', 'getSecurityLog', 'setOwners',
   'submitChangeRequest', 'submitChangeRequests', 'updateChangeRequest', 'withdrawChangeRequest', 'decideChangeRequest', 'decideChangeRequests',
   'listChangeRequests', 'getChangeRequest', 'addChangeRequestComment', 'rollbackMember', 'previewImport', 'importMembers',
-  'saveDuplicateRule', 'deleteDuplicateRule', 'listBusinessRules', 'saveBusinessRule', 'deleteBusinessRule', 'saveHierarchy', 'deleteHierarchy', 'getHierarchyChildren', 'readHierarchy', 'publishHierarchy', 'listHierarchyReleases', 'validateMembers', 'findDuplicates', 'publishEntity', 'listReleases',
+  'saveDuplicateRule', 'deleteDuplicateRule', 'listBusinessRules', 'saveBusinessRule', 'deleteBusinessRule', 'saveHierarchy', 'deleteHierarchy', 'getHierarchyChildren', 'readHierarchy', 'publishHierarchy', 'listHierarchyReleases', 'lockModel', 'unlockModel', 'validateMembers', 'findDuplicates', 'publishEntity', 'listReleases',
   'getRetention', 'setRetention', 'applyRetention', 'runJobs', 'listJobs', 'setJobEnabled', 'retryOutbox', 'getNotifications', 'setNotifications', 'raiseAlerts', 'addChangeRequestAttachment', 'getChangeRequestAttachment', 'deleteChangeRequestAttachment'] as const satisfies readonly (keyof MdmFunctionsSchema)[];
 
 interface MetaFn { functionName: string; delegateParameters: { name: string; type: string; isFabricParameter: boolean }[] }

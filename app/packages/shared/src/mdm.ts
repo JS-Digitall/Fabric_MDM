@@ -82,7 +82,7 @@ export interface AccessGrant {
 }
 export interface FieldRule { attributeCode: string; role: Role; access: FieldAccess; isDefault: boolean }
 export interface SecurityLogEntry {
-  id: number; at: string; byEmail: string; action: 'grant' | 'update' | 'revoke' | 'fieldAccess' | 'owners' | 'retention' | 'jobs' | 'notifications' | 'attribute' | 'businessRule' | 'validate' | 'hierarchy';
+  id: number; at: string; byEmail: string; action: 'grant' | 'update' | 'revoke' | 'fieldAccess' | 'owners' | 'retention' | 'jobs' | 'notifications' | 'attribute' | 'businessRule' | 'validate' | 'hierarchy' | 'lock' | 'unlock' | 'commit';
   modelCode: string | null; entityCode: string | null; before: unknown; after: unknown;
 }
 export interface GrantInput { userEmail: string; role: Role; modelCode: string | null; entityCode: string | null; scopes: [string | null, string | null, string | null] }
@@ -149,7 +149,11 @@ export interface ModelDto {
   owners: string[];
   /** Derived hierarchies whose every level the caller can read. */
   hierarchies: HierarchyDto[];
+  /** Set while the model is locked (E12); every reader sees it. */
+  lock: ModelLock | null;
 }
+/** `at` is ISO. */
+export interface ModelLock { by: string; at: string; note: string | null }
 
 export interface CatalogDto {
   caller: { email: string; canCreateModels: boolean; assignments: AccessGrant[] };
@@ -345,6 +349,10 @@ export type MdmFunctionsSchema = {
   publishHierarchy: { input: { input: { modelCode: string; hierarchyCode: string; note?: string } }; output: Result<HierarchyReleaseDto> };
   /** Administrators of the model; newest first. */
   listHierarchyReleases: { input: { input: { modelCode: string; hierarchyCode: string } }; output: HierarchyReleaseDto[] };
+  /** Administrators of the model; refused while locked. Optional `note` (at most 500 characters). Logged as `lock`. */
+  lockModel: { input: { input: { modelCode: string; note?: string } }; output: Result<ModelLock> };
+  /** Administrators of the model; refused while open. Logged as `unlock`. */
+  unlockModel: { input: { input: { modelCode: string } }; output: Result<null> };
   /** Administrators of the entity: re-runs the rules over every member (code order, 500 per batch) and stores status and issues only. Call again with `after: nextCursor` and `startedAt` until `nextCursor` is null. */
   validateMembers: { input: { input: EntityRef & { after?: string; startedAt?: string } }; output: Result<{ checked: number; warnings: number; errors: number; nextCursor: string | null; startedAt: string }> };
   /** Possible duplicates of a new or edited member among those the caller can read (best 20). `code`: the member itself, excluded. */
@@ -382,7 +390,7 @@ export interface AlertFailure { ref: string; functionName: string; at: string }
 export interface NotificationSetting { modelCode: string; enabled: boolean; changedBy: string | null; changedAt: string | null }
 
 export type OutboxKind = 'member.changed' | 'request.submitted' | 'request.updated' | 'request.withdrawn'
-  | 'request.decided' | 'request.commented' | 'release.published' | 'hierarchy.published';
+  | 'request.decided' | 'request.commented' | 'release.published' | 'hierarchy.published' | 'model.locked' | 'model.unlocked' | 'model.committed';
 export type JobName = 'outbox' | 'retention';
 export type JobOutcomeKind = 'ok' | 'partial' | 'failed';
 export interface JobStatus {

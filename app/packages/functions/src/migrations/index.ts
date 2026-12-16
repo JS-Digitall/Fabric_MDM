@@ -448,4 +448,37 @@ EXEC sp_executesql @s;`,
          CHECK (action IN ('grant','update','revoke','fieldAccess','owners','retention','jobs','notifications','attribute','businessRule','validate','hierarchy'))`,
     ],
   },
+  {
+    version: 18,
+    batches: [
+      // E12: a model is locked while administrators fix it, then committed as one numbered model version.
+      `ALTER TABLE mdm.Model ADD lockedBy nvarchar(254) NULL, lockedAt datetime2(3) NULL, lockNote nvarchar(500) NULL`,
+      `CREATE TABLE mdm.ModelVersion (
+         modelCode nvarchar(64) NOT NULL,
+         number int NOT NULL,
+         label nvarchar(200) NULL,
+         committedBy nvarchar(254) NOT NULL,
+         committedAt datetime2(3) NOT NULL,
+         PRIMARY KEY (modelCode, number))`,
+      `ALTER TABLE mdm.Release ADD modelVersion int NULL`,
+      `ALTER TABLE mdm.HierarchyRelease ADD modelVersion int NULL`,
+      // Downstream selects every release of one model version from here.
+      `CREATE TABLE pub.ModelVersion (
+         modelCode nvarchar(64) NOT NULL,
+         versionNumber int NOT NULL,
+         label nvarchar(200) NULL,
+         committedBy nvarchar(254) NOT NULL,
+         committedAt datetime2(3) NOT NULL,
+         kind nvarchar(10) NOT NULL,
+         code nvarchar(64) NOT NULL,
+         releaseNumber int NOT NULL,
+         PRIMARY KEY (modelCode, versionNumber, kind, code))`,
+      `ALTER TABLE mdm.Outbox DROP CONSTRAINT CK_Outbox_kind`,
+      `ALTER TABLE mdm.Outbox ADD CONSTRAINT CK_Outbox_kind CHECK (kind IN ('member.changed','request.submitted','request.updated',
+         'request.withdrawn','request.decided','request.commented','release.published','hierarchy.published','model.locked','model.unlocked','model.committed'))`,
+      `ALTER TABLE mdm.SecurityLog DROP CONSTRAINT CK_SecurityLog_action`,
+      `ALTER TABLE mdm.SecurityLog ADD CONSTRAINT CK_SecurityLog_action
+         CHECK (action IN ('grant','update','revoke','fieldAccess','owners','retention','jobs','notifications','attribute','businessRule','validate','hierarchy','lock','unlock','commit'))`,
+    ],
+  },
 ];

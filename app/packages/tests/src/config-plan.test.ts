@@ -39,7 +39,7 @@ function targetOf(p: ConfigPackage): TargetState {
   const catalog: CatalogDto = {
     caller: { email: 'a@x', canCreateModels: true, assignments: [] },
     models: p.models.map((m) => ({
-      code: m.code, name: m.name, description: m.description, canAdmin: true, owners: [], hierarchies: [],
+      code: m.code, name: m.name, description: m.description, canAdmin: true, owners: [], hierarchies: [], lock: null,
       entities: m.entities.map((e): EntityDto => {
         rules[`${m.code}.${e.code}`] = [
           ...e.fieldAccess.map((r) => ({ ...r, isDefault: false })),

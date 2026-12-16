@@ -20,7 +20,7 @@ export function catalogFixture(admin = true): CatalogDto {
         grantedBy: null, grantedAt: null, inherited: false },
     ] },
     models: [{
-      code: 'crm', name: 'CRM', description: null, canAdmin: admin, owners: [], hierarchies: [],
+      code: 'crm', name: 'CRM', description: null, canAdmin: admin, owners: [], hierarchies: [], lock: null,
       entities: [
         entity({ code: 'Region', isReference: true, canAdmin: admin, canWrite: admin }),
         entity({
@@ -57,7 +57,7 @@ export const requestFixture = (id: string, x: Partial<ChangeRequestSummary> = {}
 export function hierarchyCatalogFixture(admin = true): CatalogDto {
   const c = catalogFixture(admin);
   c.models.push({
-    code: 'pim', name: 'PIM', description: null, canAdmin: admin, owners: [],
+    code: 'pim', name: 'PIM', description: null, canAdmin: admin, owners: [], lock: null,
     hierarchies: [{ code: 'ProductTree', name: 'Product tree', description: null, leaf: { modelCode: 'pim', entityCode: 'Product' },
       steps: [{ attributeCode: 'category' }, { attributeCode: 'parent' }], updatedBy: 'admin@example.com', updatedAt: '2026-12-15T00:00:00.000Z' }],
     entities: [

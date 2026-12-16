@@ -153,6 +153,14 @@ export type AppFunctionsSchema = {
     input: { input: { modelCode: string; hierarchyCode: string } };
     output: HierarchyReleaseDto[];
   };
+  lockModel: {
+    input: { input: { modelCode: string; note?: undefined | string } };
+    output: { ok: false; errors: FieldError[] } | { ok: true; value: ModelLock };
+  };
+  unlockModel: {
+    input: { input: { modelCode: string } };
+    output: { ok: false; errors: FieldError[] } | { ok: true; value: null };
+  };
   validateMembers: {
     input: { input: EntityRef & { after?: undefined | string; startedAt?: undefined | string } };
     output: { ok: false; errors: FieldError[] } | { ok: true; value: { checked: number; warnings: number; errors: number; nextCursor: null | string; startedAt: string } };

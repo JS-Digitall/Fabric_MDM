@@ -103,7 +103,7 @@ udf.func('getCatalog', async (input: In<'getCatalog'>, ctx: SqlContext): Promise
     models.push({
       code: m.code, name: m.name, description: m.description, entities,
       canAdmin: modelWide.some((a) => a.role === 'administrator'), owners: m.owners,
-      hierarchies: m.hierarchies.filter((h) => readableLevels(caller, h, all) !== null),
+      hierarchies: m.hierarchies.filter((h) => readableLevels(caller, h, all) !== null), lock: m.lock,
     });
   }
   const assignments: AccessGrant[] = caller.assignments.map((a) => ({
@@ -123,7 +123,7 @@ udf.func('createModel', async (input: In<'createModel'>, ctx: SqlContext): Promi
   await db.request().input('c', sql.NVarChar(64), input.code).input('n', sql.NVarChar(200), input.name.trim())
     .input('d', sql.NVarChar(2000), input.description ?? null).input('by', sql.NVarChar(254), caller.email)
     .query('INSERT INTO mdm.Model (code, name, description, createdBy) VALUES (@c, @n, @d, @by)');
-  return ok({ code: input.code, name: input.name.trim(), description: input.description ?? null, entities: [], canAdmin: true, owners: [], hierarchies: [] });
+  return ok({ code: input.code, name: input.name.trim(), description: input.description ?? null, entities: [], canAdmin: true, owners: [], hierarchies: [], lock: null });
 }, []);
 
 udf.func('createEntity', async (input: In<'createEntity'>, ctx: SqlContext): Promise<Result<EntityDto>> => {

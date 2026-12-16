@@ -1,6 +1,6 @@
 // Loads model/entity/attribute metadata from the mdm schema.
 import sql from 'mssql';
-import type { AttributeDto, BusinessRuleDto, DataType, DuplicateRuleDto, EntityDto, HierarchyDto, ScopeAttrs } from '@rayfin-app/shared';
+import type { AttributeDto, BusinessRuleDto, DataType, DuplicateRuleDto, EntityDto, HierarchyDto, ModelLock, ScopeAttrs } from '@rayfin-app/shared';
 import type { AttributeRule } from './authz.js';
 import { SYSTEM_FIELDS, type FieldDef } from '../query.js';
 
@@ -122,12 +122,15 @@ export async function loadRules(db: sql.ConnectionPool | sql.Transaction, modelC
   return r.recordset;
 }
 
-export interface CatalogModel { code: string; name: string; description: string | null; owners: string[]; entities: EntityMeta[]; hierarchies: HierarchyDto[] }
+export interface CatalogModel {
+  code: string; name: string; description: string | null; owners: string[]; entities: EntityMeta[]; hierarchies: HierarchyDto[]; lock: ModelLock | null;
+}
 
 /** Everything; small by nature (metadata, not members). getCatalog filters by access. */
 export async function loadAll(db: sql.ConnectionPool): Promise<CatalogModel[]> {
-  const models = (await db.request().query<{ code: string; name: string; description: string | null; owners: string | null }>(
-    'SELECT code, name, description, owners FROM mdm.Model ORDER BY name, code')).recordset;
+  const models = (await db.request().query<{ code: string; name: string; description: string | null; owners: string | null;
+    lockedBy: string | null; lockedAt: Date | null; lockNote: string | null }>(
+    'SELECT code, name, description, owners, lockedBy, lockedAt, lockNote FROM mdm.Model ORDER BY name, code')).recordset;
   const entities = (await db.request().query<EntityRow>(`${ENTITY_SELECT} ORDER BY e.name, e.code`)).recordset;
   const attrs = (await db.request().query<AttrRow>(ATTR_SELECT)).recordset;
   const byEntity = new Map<string, AttrRow[]>();
@@ -137,8 +140,9 @@ export async function loadAll(db: sql.ConnectionPool): Promise<CatalogModel[]> {
   const business = new Map<string, BusinessRuleDto[]>();
   for (const r of (await db.request().query<BusinessRuleRow>(BUSINESS_RULE_SELECT)).recordset) business.set(String(r.entityId), [...(business.get(String(r.entityId)) ?? []), rowToRule(r)]);
   const hierarchies = (await db.request().query<Parameters<typeof rowToHierarchy>[0] & { modelCode: string }>(`${HIERARCHY_SELECT} ORDER BY h.name, h.code`)).recordset;
-  return models.map((m) => ({
+  return models.map(({ lockedBy, lockedAt, lockNote, ...m }) => ({
     ...m,
+    lock: lockedBy && lockedAt ? { by: lockedBy, at: lockedAt.toISOString(), note: lockNote } : null,
     hierarchies: hierarchies.filter((h) => h.modelCode === m.code).map(rowToHierarchy),
     owners: parseOwners(m.owners),
     entities: entities.filter((e) => e.modelCode === m.code).map((e) => toMeta(e, byEntity.get(e.id) ?? [], (rules.get(String(e.id)) ?? []).sort(byName), business.get(String(e.id)) ?? [])),
