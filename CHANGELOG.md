@@ -2,6 +2,8 @@
 
 ## 2.0.0 (unreleased)
 
+MDS parity: migration, business rules, derived hierarchies, lock and commit. The migration of MDS business rules (E13b) moved to 2.1; until then, re-create rules in the Designer. The [whitepaper](docs/whitepaper/fabric-mdm.pdf) is refreshed for 2.0.
+
 - **MDS migration (E13a):** `npm run ops -- mds migrate --pkg <file> [--apply]` moves an MDS model deployment package (model design and leaf members) into Fabric MDM through the normal Functions and reports what it did not migrate. See [mds-migration.md](docs/mds-migration.md).
 - **Member codes:** any printable characters, 1 to 100, without leading or trailing whitespace (was letter or digit first, then `_ . -`). `-1` and `N/A` are now valid codes.
 - **Import rows take an optional `status`** (`draft` or `active`), applied only when the row creates a member; an error on approval entities.
