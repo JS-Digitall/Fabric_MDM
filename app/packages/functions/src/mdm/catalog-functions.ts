@@ -8,7 +8,7 @@ import { getPool, loadCaller, type CallerRoles, type SqlContext } from '../db.js
 import { addColumn, alterColumn, columnType, createEntityTable, ident, type FieldDef, RESERVED_ATTRIBUTE_CODES, RESERVED_SCHEMAS, schemaIdent } from '../query.js';
 import { adminReach, bestAccess, canCreateModels, canManage, callerIdentity, fieldPolicy, requireScope, scopeFor, type AttributeRule } from './authz.js';
 import { openRequestCount } from './member-core.js';
-import { loadAll, loadEntity, loadRules, parseOwners, toField, type EntityMeta } from './catalog.js';
+import { loadAll, loadEntity, loadRules, loadRulesByEntity, parseOwners, toField, type EntityMeta } from './catalog.js';
 import { writeLog } from './security-log.js';
 import { rulesUsing } from './rules.js';
 import { hierarchiesUsing, readableLevels } from './hierarchy.js';
@@ -67,13 +67,13 @@ function withAccess(meta: EntityMeta, caller: CallerRoles, rules: AttributeRule[
   });
 }
 
-async function entityDto(db: sql.ConnectionPool, meta: EntityMeta, caller: CallerRoles): Promise<EntityDto> {
+async function entityDto(db: sql.ConnectionPool, meta: EntityMeta, caller: CallerRoles, rules?: AttributeRule[]): Promise<EntityDto> {
   const { modelCode, code, scopeAttrs } = meta;
   const canAdmin = scopeFor(caller, modelCode, code, 'admin', scopeAttrs) !== null;
   return {
     code, name: meta.name, description: meta.description, isReference: meta.isReference, editMode: meta.editMode,
     scopeAttrs, duplicateRules: meta.duplicateRules,
-    attributes: withAccess(meta, caller, await loadRules(db, modelCode, code)),
+    attributes: withAccess(meta, caller, rules ?? await loadRules(db, modelCode, code)),
     canAdmin,
     canWrite: scopeFor(caller, modelCode, code, 'write', scopeAttrs) !== null,
     canSubmit: scopeFor(caller, modelCode, code, 'submit', scopeAttrs) !== null,
@@ -94,9 +94,9 @@ udf.func('getCatalog', async (input: In<'getCatalog'>, ctx: SqlContext): Promise
   const models: ModelDto[] = [];
   const all = await loadAll(db);
   for (const m of all) {
-    const entities = await Promise.all(m.entities
-      .filter((e) => scopeFor(caller, m.code, e.code, 'read', e.scopeAttrs) !== null)
-      .map((e) => entityDto(db, e, caller)));
+    const readable = m.entities.filter((e) => scopeFor(caller, m.code, e.code, 'read', e.scopeAttrs) !== null);
+    const rules = readable.length ? await loadRulesByEntity(db, m.code) : new Map<string, AttributeRule[]>();
+    const entities = await Promise.all(readable.map((e) => entityDto(db, e, caller, rules.get(e.code.toLowerCase()) ?? [])));
     // A model-wide assignment shows the model even before it has entities.
     const modelWide = caller.assignments.filter((a) => a.entityCode === null && (a.modelCode === null || sameModel(a.modelCode, m.code)));
     if (!entities.length && !modelWide.length) continue;
@@ -234,6 +234,10 @@ udf.func('addAttribute', async (input: In<'addAttribute'>, ctx: SqlContext): Pro
               VALUES (@eid, @c, @n, @d, @t, @len, @p, @s, @mand, @def, @ord, @w, @ref, @sens)`);
     // Only a mandatory attribute backfills existing members; defaults otherwise apply to new members.
     await addColumn(tx, meta.modelCode, meta.code, field, attr.mandatory ? backfill : undefined);
+    if (attr.isSensitive) {
+      await writeLog(tx, { byEmail: caller.email, action: 'fieldAccess', modelCode: meta.modelCode, entityCode: meta.code,
+        before: { attributeCode: attr.code, isSensitive: false }, after: { attributeCode: attr.code, isSensitive: true } });
+    }
   });
   return ok(withAccess({ ...meta, attributes: [...meta.attributes, attr] }, caller, await loadRules(db, meta.modelCode, meta.code)).find((x) => x.code === attr.code)!);
 }, []);
@@ -353,6 +357,16 @@ udf.func('updateAttribute', async (input: In<'updateAttribute'>, ctx: SqlContext
   const changed = LOGGED.filter((k) => (next[k] ?? null) !== (current[k] ?? null));
   const resized = changed.some((k) => k === 'length' || k === 'precision' || k === 'scale');
   return inTx(db, async (tx) => {
+    // The checks above ran on an unlocked read: lock the row and refuse if someone changed it since.
+    const locked = await tx.request().input('eid', sql.UniqueIdentifier, meta.id).input('c', sql.NVarChar(64), current.code)
+      .query<{ mandatory: boolean; length: number | null; precision: number | null; scale: number | null; defaultValue: string | null; isSensitive: boolean; retiredAt: Date | null }>(
+        `SELECT mandatory, length, precision, scale, defaultValue, isSensitive, retiredAt FROM mdm.Attribute WITH (UPDLOCK, HOLDLOCK)
+         WHERE entityId = @eid AND code = @c`);
+    const now = locked.recordset[0];
+    if (!now || now.retiredAt !== null || now.isSensitive !== current.isSensitive
+      || LOGGED.some((k) => (now[k] ?? null) !== (current[k] ?? null))) {
+      return fail<AttributeDto>([fe(null, 'conflict', 'Someone else changed this attribute; reload and try again')]);
+    }
     if (next.mandatory && !current.mandatory) {
       // The table lock keeps a member without a value from appearing between the count and the switch.
       const r = await tx.request().query<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table} WITH (TABLOCKX, HOLDLOCK)
@@ -427,6 +441,7 @@ udf.func('setEditMode', async (input: In<'setEditMode'>, ctx: SqlContext): Promi
 
 udf.func('setOwners', async (input: In<'setOwners'>, ctx: SqlContext): Promise<Result<string[]>> => {
   const { db, caller } = await begin(ctx);
+  if (input.entityCode === undefined) return fail([fe('entityCode', 'required', 'Give an entity code, or null for the model')]);
   const entityCode = input.entityCode === null ? null : String(input.entityCode);
   if (!canManage(adminReach(caller), String(input.modelCode), entityCode)) {
     throw refuse(`Forbidden: admin on ${input.modelCode}${entityCode === null ? '' : `.${entityCode}`}`);
@@ -435,7 +450,8 @@ udf.func('setOwners', async (input: In<'setOwners'>, ctx: SqlContext): Promise<R
   const emails = raw.map((x) => (typeof x === 'string' ? x.trim().toLowerCase() : ''));
   const owners = [...new Set(emails)];
   if (emails.some((x) => !EMAIL.test(x) || x.length > 254)) return fail([fe('owners', 'invalid', 'Each owner must be an email address')]);
-  if (owners.length > MAX_OWNERS || owners.join(';').length > 1000) return fail([fe('owners', 'invalid', 'At most {MAX_OWNERS} owners', { MAX_OWNERS })]);
+  if (owners.length > MAX_OWNERS) return fail([fe('owners', 'invalid', 'At most {MAX_OWNERS} owners', { MAX_OWNERS })]);
+  if (owners.join(';').length > 1000) return fail([fe('owners', 'tooLong', 'At most 1000 characters in all')]);
   const target = entityCode === null
     ? 'FROM mdm.Model m WHERE m.code = @m'
     : 'FROM mdm.Entity t JOIN mdm.Model m ON m.id = t.modelId WHERE m.code = @m AND t.code = @e';

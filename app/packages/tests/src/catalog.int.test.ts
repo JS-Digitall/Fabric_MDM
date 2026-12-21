@@ -275,6 +275,36 @@ describe('metadata functions', () => {
     ]);
   });
 
+  test('setOwners over 1000 characters says so', async () => {
+    const m = await model();
+    const long = Array.from({ length: 20 }, (_, i) => `${'x'.repeat(50)}${i}@example.com`);
+    const r = await admin.functions.setOwners.invoke({ input: { modelCode: m, entityCode: null, owners: long } });
+    expect(errorsOf(r)).toEqual(['owners:tooLong']);
+    expect(!r.ok && r.errors[0].message).toBe('At most 1000 characters in all');
+  });
+
+  test('setOwners without entityCode is a validation error', async () => {
+    const m = await model();
+    const r = await admin.functions.setOwners.invoke({ input: { modelCode: m, owners: [] } as never });
+    expect(errorsOf(r)).toEqual(['entityCode:required']);
+  });
+
+  test('setOwners model owners still work', async () => {
+    const m = await model();
+    expect((await admin.functions.setOwners.invoke({ input: { modelCode: m, entityCode: null, owners: ['a@example.com'] } })).ok).toBe(true);
+  });
+
+  test('addAttribute sensitive writes a fieldAccess log entry', async () => {
+    const m = await model();
+    expect((await admin.functions.addAttribute.invoke({ input: { modelCode: m, entityCode: 'Customer',
+      attribute: attr({ code: 'salary', dataType: 'int', displayOrder: 1, isSensitive: true }) } })).ok).toBe(true);
+    const log = await (await sqlAdmin()).request().input('m', sql.NVarChar(64), m)
+      .query(`SELECT [before], [after] FROM mdm.SecurityLog WHERE modelCode = @m AND action = 'fieldAccess'`);
+    expect(log.recordset.map((x) => [JSON.parse(x.before), JSON.parse(x.after)])).toEqual([
+      [{ attributeCode: 'salary', isSensitive: false }, { attributeCode: 'salary', isSensitive: true }],
+    ]);
+  });
+
   test("catalog lists the caller's own assignments", async () => {
     const m = await model();
     await grant('mine@example.com', 'steward', { model: m, entity: 'Customer', scope1: 'EMEA', grantedBy: 'admin@example.com' });
