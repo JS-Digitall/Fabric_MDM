@@ -59,6 +59,7 @@ describe('AttributeForm', () => {
     render(<AttributeForm catalog={catalog} modelCode="crm" entityCode="Customer" onAdded={vi.fn()} />);
     fireEvent.change(screen.getByLabelText('Code'), { target: { value: 'Region' } });
     expect(screen.getByLabelText('Sensitive')).toBeDisabled();
+    expect(screen.getByLabelText('Sensitive')).toHaveAccessibleDescription('A scope dimension cannot be sensitive.');
   });
 
   it('sends no reference target until one is chosen', () => {

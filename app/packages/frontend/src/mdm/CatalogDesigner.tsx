@@ -8,7 +8,7 @@ import { DuplicateRules } from './DuplicateRules';
 import { Hierarchies } from './Hierarchies';
 import { ModelLock } from './ModelLock';
 import { formatRoute } from './route';
-import { Button, controlClass, DataTable, EmptyState, Field, FormErrors, PageHeader } from '@/ui';
+import { Button, controlClass, DataTable, EmptyState, Field, FormErrors, MaskedValue, PageHeader } from '@/ui';
 import { useAction } from './form';
 
 const TYPE_LABEL: Record<string, string> = { text: 'Text', int: 'Whole number', decimal: 'Decimal', date: 'Date', bool: 'Yes / no', reference: 'Reference' };
@@ -116,7 +116,9 @@ function EntityCard({ catalog, model, entity, onChanged }: { catalog: CatalogDto
             { key: 'mandatory', header: 'Required' }, { key: 'default', header: 'Default' },
           ]} rows={attrs.map((a) => ({
             name: a.name, code: <span className="font-monospace text-200">{a.code}</span>, type: typeText(catalog, a),
-            mandatory: a.mandatory ? 'Yes' : 'No', default: <span className="font-monospace text-200">{a.defaultValue ?? '—'}</span>,
+            mandatory: a.mandatory ? 'Yes' : 'No',
+            // The server withholds a default the admin may not read: mark it hidden rather than empty.
+            default: a.access === 'none' ? <MaskedValue /> : <span className="font-monospace text-200">{a.defaultValue ?? '—'}</span>,
           }))} />
         </div>
       )}

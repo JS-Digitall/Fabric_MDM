@@ -82,7 +82,7 @@ export function AttributeForm({ catalog, modelCode, entityCode, onAdded }: {
       <Field label="Required" inline className="justify-end pb-2">
         {(p) => <input {...p} type="checkbox" className="size-4 accent-[var(--color-primary)]" checked={f.mandatory} onChange={(e) => set('mandatory', e.target.checked)} />}
       </Field>
-      <Field label="Sensitive" inline error={fieldError('isSensitive')} hint="Hidden from everyone until granted in Security.">
+      <Field label="Sensitive" inline error={fieldError('isSensitive')} hint={isScope ? 'A scope dimension cannot be sensitive.' : 'Hidden from everyone until granted in Security.'}>
         {(p) => <input {...p} type="checkbox" className="size-4 accent-[var(--color-primary)]" disabled={isScope} checked={f.isSensitive && !isScope} onChange={(e) => set('isSensitive', e.target.checked)} />}
       </Field>
       <div className="flex flex-col gap-2 sm:col-span-4">
