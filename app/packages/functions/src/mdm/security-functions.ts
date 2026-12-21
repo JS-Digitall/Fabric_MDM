@@ -13,6 +13,7 @@ import { loadEntity, loadRules, type EntityMeta } from './catalog.js';
 import { writeLog } from './security-log.js';
 import { refuse } from './refuse.js';
 import { fe } from './errors.js';
+import { isDeadlock, RETRY, rollbackQuietly } from './member-core.js';
 
 type In<K extends keyof MdmFunctionsSchema> = MdmFunctionsSchema[K]['input']['input'];
 
@@ -40,8 +41,9 @@ async function inTx<T>(db: sql.ConnectionPool, fn: (tx: sql.Transaction) => Prom
     await tx.commit();
     return r;
   } catch (e) {
-    await tx.rollback();
+    await rollbackQuietly(tx);
     if (e instanceof Refusal) return fail(e.errors);
+    if (isDeadlock(e)) return fail(RETRY());
     throw e;
   }
 }

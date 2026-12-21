@@ -7,7 +7,7 @@ import type {
 import { getPool, loadCaller, type CallerRoles, type SqlContext } from '../db.js';
 import { addColumn, alterColumn, columnType, createEntityTable, ident, type FieldDef, RESERVED_ATTRIBUTE_CODES, RESERVED_SCHEMAS, schemaIdent } from '../query.js';
 import { adminReach, bestAccess, canCreateModels, canManage, callerIdentity, fieldPolicy, requireScope, scopeFor, type AttributeRule } from './authz.js';
-import { openRequestCount } from './member-core.js';
+import { openRequestCount, rollbackQuietly } from './member-core.js';
 import { loadAll, loadEntity, loadRules, loadRulesByEntity, parseOwners, toField, type EntityMeta } from './catalog.js';
 import { writeLog } from './security-log.js';
 import { rulesUsing } from './rules.js';
@@ -42,7 +42,7 @@ async function inTx<T>(db: sql.ConnectionPool, fn: (tx: sql.Transaction) => Prom
     await tx.commit();
     return r;
   } catch (e) {
-    await tx.rollback();
+    await rollbackQuietly(tx);
     throw e;
   }
 }
