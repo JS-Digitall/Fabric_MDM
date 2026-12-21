@@ -197,6 +197,16 @@ describe('MemberDetail', () => {
     expect(within(v2).getAllByRole('cell')[4]).not.toHaveTextContent(/revenue/i);
   });
 
+  it('shows the refusal for a hidden required field on create', async () => {
+    const catalog = catalogFixture();
+    catalog.models[0].entities[1].attributes.find((a) => a.code === 'revenue')!.access = 'none';
+    serve(memberFixture('X'), { ok: false, errors: [{ field: 'revenue', code: 'required', message: 'Only someone with access to Revenue can create this member' }] });
+    render(<MemberDetail catalog={catalog} modelCode="crm" entityCode="Customer" />);
+    fireEvent.change(await screen.findByLabelText('Code'), { target: { value: 'N1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create member' }));
+    expect(await screen.findByText('Only someone with access to Revenue can create this member')).toBeVisible();
+  });
+
   it('leaves fields you cannot read off the create form', async () => {
     const catalog = catalogFixture();
     catalog.models[0].entities[1].attributes.find((a) => a.code === 'revenue')!.access = 'none';

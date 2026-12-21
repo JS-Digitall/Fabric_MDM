@@ -175,7 +175,9 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
   const locked = lockReason(model);
   const readOnly = !!locked || member?.status === 'retired' || (approval ? !entity.canSubmit || ((!!ownId || !!pending) && !editing) : !entity.canWrite);
   const masked = member?.masked ?? own?.proposed.masked ?? [];
-  const others = otherErrors(['code', 'name', ...attrs.map((a) => a.code)]);
+  // A new member has no hidden values to show: fields you cannot read stay off the form, and their errors go to the form.
+  const shown = attrs.filter((a) => member || own || a.access !== 'none');
+  const others = otherErrors(['code', 'name', ...shown.map((a) => a.code)]);
   const conflict = others.some((e) => e.code === 'conflict');
   const moves = member && !readOnly && !own ? TRANSITIONS[member.status] : [];
   const canRestore = !locked && !!member && member.status !== 'retired' && !member.pending && (approval ? entity.canSubmit : entity.canWrite);
@@ -335,8 +337,7 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
           <Field label="Name" error={fieldError('name')}>
             {(p) => <input {...p} readOnly={readOnly} className={controlClass} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />}
           </Field>
-          {/* A new member has no hidden values to show: fields you cannot read stay off the form. */}
-          {attrs.filter((a) => member || own || a.access !== 'none').map((a) => {
+          {shown.map((a) => {
             const v = form.values[a.code];
             if (masked.includes(a.code)) {
               return (

@@ -16,7 +16,7 @@
 
 **UI**
 - **Security, field access:** a changed cell keeps its new value while it saves; errors name the field and role, and one cell's save no longer clears another's error.
-- **Security:** the grant dialog says that scopes on a model-wide grant apply per entity, and clears scopes on a global grant. A failed *Load more* in the change log keeps the loaded entries. Owners show the saved, normalized list.
+- **Security:** the grant dialog says that scopes on a model-wide grant apply per entity, and, on an older global grant that still holds scopes, warns that saving removes them so the grant covers all rows. A failed *Load more* in the change log keeps the loaded entries. Owners show the saved, normalized list.
 - **Member detail:** fields hidden from you are listed once above the revisions instead of on every version; the create form leaves out fields you cannot read.
 - **Designer:** a default you may not read shows the hidden marker instead of "—"; the disabled *Sensitive* box on a scope attribute says why.
 

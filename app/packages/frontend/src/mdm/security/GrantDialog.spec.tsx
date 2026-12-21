@@ -36,6 +36,8 @@ describe('GrantDialog', () => {
   it('clears the scopes of a global grant', async () => {
     serve([]);
     render(<GrantDialog modelCode={null} entity={null} grant={grant({ id: 'g1', modelCode: null, entityCode: null, scopes: ['EMEA', null, null] })} onClose={vi.fn()} onSaved={vi.fn()} />);
+    // Scopes on a global grant still limit rows today, so dropping them widens access: say so before saving.
+    expect(screen.getByText('Saving removes the scopes EMEA: this grant will cover all rows.')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(mdmMock).toHaveBeenCalledWith('updateAccess', expect.objectContaining({ id: 'g1', scopes: [null, null, null] }));
   });

@@ -1,7 +1,7 @@
 import { useEffect, useId, useState, type FormEvent } from 'react';
 import type { AccessGrant, EntityDto, Role } from '@rayfin-app/shared';
 import { mdm } from '@/lib/mdm';
-import { Button, controlClass, Dialog, Field, FormErrors } from '@/ui';
+import { Button, controlClass, Dialog, Field, FormErrors, Notice } from '@/ui';
 import { useAction } from '../form';
 import { ROLE_LABEL } from '../lifecycle';
 
@@ -83,6 +83,9 @@ export function GrantDialog({ modelCode, entity, grant, onClose, onSaved }: {
         })}
         {!entity && modelCode !== null && grant?.scopes.some(Boolean) && (
           <p className="text-200 text-muted-foreground">Scopes on this grant are kept; they apply per entity.</p>
+        )}
+        {modelCode === null && grant?.scopes.some(Boolean) && (
+          <Notice tone="warning"><p>Saving removes the scopes {grant.scopes.filter(Boolean).join(', ')}: this grant will cover all rows.</p></Notice>
         )}
         <FormErrors errors={otherErrors(['userEmail', 'role', ...dims.map((i) => `scope${i + 1}`)])} />
       </form>
