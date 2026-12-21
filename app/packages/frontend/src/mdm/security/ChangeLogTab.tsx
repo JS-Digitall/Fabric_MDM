@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ModelVersionDto, SecurityLogEntry } from '@rayfin-app/shared';
 import { mdm } from '@/lib/mdm';
-import { Button, DataTable, EmptyState, ErrorState, formatDateTime, LoadingState } from '@/ui';
+import { Button, DataTable, EmptyState, ErrorState, formatDateTime, LoadingState, Notice } from '@/ui';
 import { ROLE_LABEL } from '../lifecycle';
 
 const ACTION_LABEL: Record<SecurityLogEntry['action'], string> = {
@@ -37,6 +37,7 @@ export function ChangeLogTab({ modelCode }: { modelCode: string | null }) {
   const [next, setNext] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [moreError, setMoreError] = useState<string | null>(null);
   const [reloads, setReloads] = useState(0);
 
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
@@ -51,9 +52,11 @@ export function ChangeLogTab({ modelCode }: { modelCode: string | null }) {
 
   function more(after: number, keep: SecurityLogEntry[]) {
     setBusy(true);
+    setMoreError(null);
+    // A failed next page keeps what is loaded; only the first load replaces the tab with an error.
     mdm('getSecurityLog', { modelCode, after }).then(
       (r) => { setEntries([...keep, ...r.entries]); setNext(r.next); },
-      fail,
+      (e: unknown) => setMoreError(e instanceof Error ? e.message : String(e)),
     ).finally(() => setBusy(false));
   }
 
@@ -72,6 +75,7 @@ export function ChangeLogTab({ modelCode }: { modelCode: string | null }) {
           what: describe(e),
         }))} />
       </div>
+      {moreError && <Notice tone="danger"><p>{moreError}</p></Notice>}
       {next !== null && <div><Button variant="secondary" size="sm" busy={busy} onClick={() => more(next, entries)}>Load more</Button></div>}
     </div>
   );

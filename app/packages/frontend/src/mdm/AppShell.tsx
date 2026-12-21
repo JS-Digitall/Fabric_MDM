@@ -15,6 +15,7 @@ import { formatRoute, useRoute, type Route } from './route';
 import { appName, logo } from '@/brand';
 import { Button, ErrorState, LoadingState, Notice } from '@/ui';
 import { lockText } from './form';
+import { railLabel, railLink } from './rail';
 
 type Load = { state: 'loading' } | { state: 'error'; message: string } | { state: 'ready'; catalog: CatalogDto };
 
@@ -137,9 +138,6 @@ function Page({ catalog, route, onChanged, onDecided }: { catalog: CatalogDto; r
   }
 }
 
-const railLink = 'flex items-center px-2 py-1.5 text-130 text-foreground transition-colors duration-[120ms] hover:bg-hover ' +
-  'aria-[current=page]:bg-card aria-[current=page]:font-semibold aria-[current=page]:shadow-[inset_2px_0_0_var(--color-primary)]';
-const railLabel = 'px-2 pb-1 pt-2 text-110 font-semibold uppercase tracking-[0.06em] text-muted-foreground';
 
 /** Admin reach anywhere: the Security screen has something to show. */
 const canAdminAny = (c: CatalogDto) => c.caller.canCreateModels || c.models.some((m) => m.canAdmin || m.entities.some((e) => e.canAdmin));

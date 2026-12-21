@@ -33,6 +33,19 @@ describe('GrantDialog', () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 
+  it('clears the scopes of a global grant', async () => {
+    serve([]);
+    render(<GrantDialog modelCode={null} entity={null} grant={grant({ id: 'g1', modelCode: null, entityCode: null, scopes: ['EMEA', null, null] })} onClose={vi.fn()} onSaved={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(mdmMock).toHaveBeenCalledWith('updateAccess', expect.objectContaining({ id: 'g1', scopes: [null, null, null] }));
+  });
+
+  it('says that scopes of a model-wide grant apply per entity', () => {
+    serve([]);
+    render(<GrantDialog modelCode="crm" entity={null} grant={grant({ id: 'g2', entityCode: null, scopes: ['EMEA', null, null] })} onClose={vi.fn()} onSaved={vi.fn()} />);
+    expect(screen.getByText('Scopes on this grant are kept; they apply per entity.')).toBeVisible();
+  });
+
   it('uses a code field when the dimension has more than 200 values', async () => {
     serve(Array.from({ length: 201 }, (_, i) => ({ code: `R${i}`, name: null })));
     render(<GrantDialog modelCode="crm" entity={customer()} onClose={vi.fn()} onSaved={vi.fn()} />);
