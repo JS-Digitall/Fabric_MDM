@@ -81,8 +81,32 @@ describe('security functions', () => {
     // Both the old and the new target must be in reach.
     await expect(madmin.functions.updateAccess.invoke({ input: { ...g({ userEmail: 'inside@example.com', modelCode: other }), id: own.id } })).rejects.toThrow(/Forbidden/);
     const outside = value(await admin.functions.grantAccess.invoke({ input: g({ userEmail: 'outside@example.com', modelCode: other }) }));
-    await expect(madmin.functions.updateAccess.invoke({ input: { ...g({ userEmail: 'outside@example.com' }), id: outside.id } })).rejects.toThrow(/Forbidden/);
-    await expect(madmin.functions.revokeAccess.invoke({ input: { id: outside.id } })).rejects.toThrow(/Forbidden/);
+    // A grant out of reach answers like an unknown one: no existence oracle.
+    expect(errorsOf(await madmin.functions.updateAccess.invoke({ input: { ...g({ userEmail: 'outside@example.com' }), id: outside.id } }))).toEqual(['id:invalid']);
+    expect(errorsOf(await madmin.functions.revokeAccess.invoke({ input: { id: outside.id } }))).toEqual(['id:invalid']);
+  });
+
+  test('unmanageable grant looks like an unknown one', async () => {
+    const outside = value(await admin.functions.grantAccess.invoke({ input: g({ userEmail: 'oracle@example.com', modelCode: other }) }));
+    const hidden = await madmin.functions.revokeAccess.invoke({ input: { id: outside.id } });
+    const unknown = await madmin.functions.revokeAccess.invoke({ input: { id: '00000000-0000-0000-0000-000000000001' } });
+    expect(hidden).toEqual(unknown);
+    expect(errorsOf(unknown)).toEqual(['id:invalid']);
+  });
+
+  test('a global grant has no scope; a model-wide one keeps it', async () => {
+    const global = await admin.functions.grantAccess.invoke({ input: g({ userEmail: 'globscope@example.com', modelCode: null, scopes: ['EMEA', null, null] }) });
+    expect(errorsOf(global)).toEqual(['scope1:invalid']);
+    expect(!global.ok && global.errors[0].message).toBe('A global grant has no scope');
+    expect(errorsOf(await admin.functions.grantAccess.invoke({ input: g({ userEmail: 'modelscope@example.com', scopes: ['EMEA', null, null] }) }))).toEqual([]);
+  });
+
+  test('a cross-model move is logged under both models', async () => {
+    const created = value(await admin.functions.grantAccess.invoke({ input: g({ userEmail: 'mover@example.com' }) }));
+    value(await admin.functions.updateAccess.invoke({ input: { ...g({ userEmail: 'mover@example.com', modelCode: geo }), id: created.id } }));
+    const r = await (await sqlAdmin()).request().query<{ modelCode: string }>(
+      `SELECT modelCode FROM mdm.SecurityLog WHERE action = 'update' AND [after] LIKE '%"userEmail":"mover@example.com"%' ORDER BY id`);
+    expect(r.recordset.map((x) => x.modelCode).sort()).toEqual([m, geo].sort());
   });
 
   test('model admin may grant administrator on their model', async () => {
@@ -168,6 +192,8 @@ describe('security functions', () => {
     const log = (await (await sqlAdmin()).request().input('m', sql.NVarChar(64), m)
       .query<{ before: string; after: string }>(`SELECT [before], [after] FROM mdm.SecurityLog WHERE modelCode = @m AND action = 'fieldAccess' ORDER BY id`)).recordset;
     expect(log.map((x) => [JSON.parse(x.before), JSON.parse(x.after)])).toEqual([
+      // beforeAll added salary as sensitive (logged since 2.0.1).
+      [{ attributeCode: 'salary', isSensitive: false }, { attributeCode: 'salary', isSensitive: true }],
       [{ attributeCode: 'note', role: 'readonly', access: null }, { attributeCode: 'note', role: 'readonly', access: 'none' }],
       [{ attributeCode: 'note', role: 'readonly', access: 'none' }, { attributeCode: 'note', role: 'readonly', access: null }],
     ]);

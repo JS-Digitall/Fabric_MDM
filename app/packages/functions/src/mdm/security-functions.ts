@@ -99,7 +99,8 @@ async function checkGrant(tx: sql.Transaction, input: GrantInput, excludeId: str
     if (typeof v !== 'string') { errors.push(fe(field, 'invalid', 'Scope values are codes')); continue; }
     if (v.trim().length > 100) { errors.push(fe(field, 'tooLong', 'At most 100 characters')); continue; }
     scopes[i] = v.trim();
-    if (entityIn === null) continue; // model-wide or global: dimensions differ per entity, so accepted as typed
+    if (modelIn === null && entityIn === null) { errors.push(fe(field, 'invalid', 'A global grant has no scope')); continue; }
+    if (entityIn === null) continue; // model-wide: dimensions differ per entity, so accepted as typed
     if (!meta) continue;
     const ref = meta.attributes.find((a) => meta.scopeAttrs[i] !== null && a.code.toLowerCase() === meta.scopeAttrs[i]!.toLowerCase())?.reference;
     if (!ref) { errors.push(fe(field, 'invalid', '{code} has no scope dimension {p}', { code: meta.code, p: i + 1 })); continue; }
@@ -130,8 +131,8 @@ async function lockRow(tx: sql.Transaction, reach: AdminReach, id: unknown): Pro
   const r = await tx.request().input('id', sql.UniqueIdentifier, id)
     .query<Row>(`SELECT ${ROW} FROM mdm.RoleAssignment WITH (UPDLOCK, HOLDLOCK) WHERE id = @id`);
   const row = r.recordset[0];
-  if (!row) throw new Refusal([fe('id', 'invalid', 'Assignment does not exist')]);
-  requireManage(reach, row.modelCode, row.entityCode);
+  // Out of reach answers like unknown: no existence oracle.
+  if (!row || !canManage(reach, row.modelCode, row.entityCode)) throw new Refusal([fe('id', 'invalid', 'Assignment does not exist')]);
   return row;
 }
 
@@ -199,6 +200,10 @@ udf.func('updateAccess', async (input: In<'updateAccess'>, ctx: SqlContext): Pro
         WHERE id = @id`);
     const row = r.recordset[0];
     await writeLog(tx, { byEmail: email, action: 'update', modelCode: row.modelCode, entityCode: row.entityCode, before: snapshot(old), after: snapshot(row) });
+    // A move out of a model is that model's history too.
+    if (!sameCode(old.modelCode, row.modelCode)) {
+      await writeLog(tx, { byEmail: email, action: 'update', modelCode: old.modelCode, entityCode: old.entityCode, before: snapshot(old), after: snapshot(row) });
+    }
     return ok(toGrant(row));
   });
 }, []);

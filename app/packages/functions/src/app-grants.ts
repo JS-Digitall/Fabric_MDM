@@ -23,6 +23,7 @@ export async function applyAppGrants(db: sql.ConnectionPool, appUser: string): P
     -- Data schemas created before the app user owned them (the owner already has every right).
     SELECT @s += N'GRANT ALTER, CONTROL ON SCHEMA::' + QUOTENAME(s.name) + N' TO ' + @q + N';'
       FROM sys.schemas s
-      WHERE s.schema_id BETWEEN 5 AND 16383 AND s.name <> N'mdm' AND s.principal_id <> DATABASE_PRINCIPAL_ID(@u);
+      WHERE s.schema_id BETWEEN 5 AND 16383 AND s.name <> N'mdm' AND s.principal_id <> DATABASE_PRINCIPAL_ID(@u)
+        AND (s.name = N'pub' OR s.name IN (SELECT code FROM mdm.Model));
     EXEC sp_executesql @s;`);
 }
