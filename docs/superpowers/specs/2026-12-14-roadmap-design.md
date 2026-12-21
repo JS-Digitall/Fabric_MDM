@@ -65,6 +65,7 @@ Date: 2026-12-14, revised the same day after 1.2 was merged. Inputs: Product Own
 | 1.0 | MDS core: models, members, security, stewardship, import/export, API, publication | none |
 | 1.1 | CI, pinned SDK, indexes, stable identity, grid cap, restore runbook, load test written | load test not run, restore not rehearsed |
 | 1.2 | Outbox and jobs, notifications, alerts, attachments, indexed search, reference picker, message codes | notification delivery and alert not tested end to end |
+| 2.0.1 | Small fixes from earlier reviews, design review, README for 1.2 to 2.0 | none new |
 
 Two 1.2 items are closed without building them:
 - **Service-principal API:** the platform does not allow it yet ([api.md](../../api.md#2-access)). Watch Fabric Apps.

@@ -42,7 +42,9 @@ Native to Fabric: it is a Fabric App, stores master data in SQL Server in the cu
 - Release 1.1 (shipped; load test and restore rehearsal not yet run): production readiness - CI on GitHub Actions and the Rayfin SDK pinned to 2.1.0; migration v9 indexes; role assignments bound to the Rayfin user id on first sign-in (roles follow a person across email changes) and change requests storing the requester's user id; the first administrator bootstrapped only once; the grid shows the member total and caps at 5,000 loaded rows; import preview prefilters duplicates and marks rows "Not checked for duplicates"; internal errors show a support reference; a 100k load test and a restore rehearsal runbook (not yet run).
 - Release 1.2 (shipped; notification delivery and alerts not tested end to end): outbox and jobs, change-request notifications, operator alerts, attachments, indexed search and a searchable reference picker.
 - Release 1.3 (shipped; verified on dev, load test and restore rehearsal skipped): retire, restore and change attributes; overdue-jobs warning for administrators; grid and member-detail usability fixes from a design review.
-- Next: 2.0 "MDS parity" (see [the roadmap](docs/superpowers/specs/2026-12-14-roadmap-design.md)). No production-ready workspace exists yet; the load test and restore rehearsal move to the go-live gate.
+- Release 2.0 (shipped): MDS migration, business rules, derived hierarchies, lock and commit.
+- Release 2.0.1 (shipped): small fixes from earlier reviews, a design review, README for 1.2 to 2.0.
+- Next: 2.1 "MDS rules" (see [the roadmap](docs/superpowers/specs/2026-12-14-roadmap-design.md)). No production-ready workspace exists yet; the load test and restore rehearsal move to the go-live gate.
 - Stack: React 19, Vite, Tailwind v4, AG Grid Community, lucide icons, Rayfin SDK.
 - **Rebrandable per client:** the app is open source and reused by other organisations; no hard-coded brand beyond a replaceable accent and logo.
 - **No external CDNs:** fonts and icons ship with the app or come from the system; locked-down tenants block Google Fonts and similar.

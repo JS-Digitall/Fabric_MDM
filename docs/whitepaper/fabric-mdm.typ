@@ -83,7 +83,7 @@
     v(14pt)
     text(fill: white, size: 13pt, [Open-source master data management as a Microsoft Fabric App: the successor to SQL Server Master Data Services, running in your own tenant, with the models, entities, members and history MDS teams already know.])
     v(22pt)
-    text(fill: light, size: 9.5pt, weight: "bold", tracking: 0.14em, "WHITEPAPER · VERSION 2.0 · DECEMBER 2026")
+    text(fill: light, size: 9.5pt, weight: "bold", tracking: 0.14em, "WHITEPAPER · VERSION 2.0.1 · DECEMBER 2026")
   }))
 ]
 
@@ -95,7 +95,7 @@
   } },
   footer: context { if counter(page).get().first() > 1 {
     set text(size: 8pt, fill: muted)
-    grid(columns: (1fr, auto), [Fabric MDM 2.0 · open source (MIT)], counter(page).display())
+    grid(columns: (1fr, auto), [Fabric MDM 2.0.1 · open source (MIT)], counter(page).display())
   } })
 #counter(page).update(1)
 
