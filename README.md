@@ -52,6 +52,9 @@ These match the five roles: `administrator`, `steward`, `requestor`, `approver` 
 | **History** | Every version of a member: who, when, through which channel, and what changed |
 | **Rollback** | Restoring an earlier version of a member as a new change. Nothing is deleted |
 | **Release** | A numbered, read-only snapshot of an entity, published to the Lakehouse |
+| **Business rule** | A check on an entity's members: conditions, then actions. An error refuses the save; a warning is kept on the member |
+| **Hierarchy** | A tree built from reference attributes, such as Product → Subcategory → Category |
+| **Model version** | All releases of a model's entities and hierarchies, published together when the model is committed |
 
 </details>
 
@@ -64,6 +67,7 @@ Administrators build the data model in the app. No code and no redeploy.
 - Reference entities for lookup lists, and reference attributes that point to them.
 - Up to three scope dimensions per entity, used to limit role grants by row.
 - A *Changes need approval* switch per entity.
+- Change an attribute later: required, size (only grows) and default. An attribute is retired rather than deleted, and can be restored with its values.
 
 <img src="docs/images/designer.png" alt="The designer showing the Customer entity: five attributes, the approval switch, Region as scope dimension 1 and the form for a new attribute" width="100%">
 
@@ -118,6 +122,34 @@ Administrators set up to 10 rules per entity in the catalog designer. A rule com
 - While a member is entered or edited, the form lists *Possible duplicates* with links. The import preview flags matching rows; when every rule has an *Exact* field it reads only members that can match the file's rows.
 - Duplicates are flagged, never blocked. Only members the user can read are compared, retired members are left out, and a rule on a field the user cannot read is skipped. At most 50,000 members are checked per entity. Import rows that were not checked (more members than that, or the preview ran out of time) say *Not checked for duplicates*.
 
+### Business rules
+Administrators define rules per entity under *Business rules* in the designer: conditions, then *then* and *else* actions, a severity and an optional message.
+
+- Every create and change runs the enabled rules, on every path (form, grid, import, API). An error rule refuses the save; a warning rule saves and keeps the issue on the member.
+- The grid has a *Rules* column with the issue count and a *Has warnings* filter; the member detail lists its issues; the import preview shows warnings per row.
+- *Validate all* re-checks every member. The designer and grid say when rules changed since the last run.
+
+### Derived hierarchies
+Model administrators define hierarchies under *Hierarchies* in the designer: a leaf entity, then reference attributes bottom up. Levels may cross models, and the top level may point at itself, such as a category tree.
+
+- Anyone who can read every level browses the hierarchy as a tree from the model's navigation. Children load on expand, a page at a time; members without a visible parent sit under *(none)*; a node opens its member.
+- Export the tree to CSV or Excel, read it through the API (`getHierarchyChildren`, `readHierarchy`), and publish it to `pub.<model>_<hierarchy>`.
+
+### Lock and commit
+For period end, a model administrator locks a whole model, with an optional note that shows in a banner on every page of the model.
+
+- While a model is locked, everyone else's member writes are refused (form, grid, import, rollback, submitting and approving change requests); rejecting stays allowed. Administrators fix the data.
+- *Commit* checks that no member has warnings and that ruled entities are validated since their last rule change. Then it publishes every entity and hierarchy as one numbered model version and unlocks. A refused commit lists every reason and writes nothing.
+- The model page lists its versions. Releases that belong to a version are never pruned. See the [period-end procedure](docs/operations.md#period-end-lock-and-commit-e12).
+
+### Notifications and attachments
+- Change requests notify approvers and requesters by email and post to a Teams channel per model, through Eventstream and Fabric Activator. Model administrators switch it on per model. Messages carry names and links, never values.
+- Attach files to a change request (up to 2 MB, 5 per request). Whoever sees the request sees them; the uploader removes them while the request is open.
+- Background jobs send the notifications and apply retention; global administrators see on the home page when each job last ran.
+
+### Migration from MDS
+`npm run ops -- mds migrate --pkg <file> [--apply]` moves an MDS model deployment package (model design, leaf members, derived hierarchies) into Fabric MDM through the normal Functions, and reports what it did not migrate. MDS business rules follow in 2.1; until then, re-create them in the designer. See [mds-migration.md](docs/mds-migration.md).
+
 ### Publication to the Lakehouse
 An administrator presses **Publish** on an entity to create a numbered, read-only release of its active members. Sensitive attributes are left out.
 
@@ -161,6 +193,8 @@ The [new-client guide](docs/new-client.md) takes you from an empty workspace to 
 |---|---|
 | Deploy another environment, check a deployment, read errors | [docs/deploy.md](docs/deploy.md) |
 | Migrate a Microsoft MDS model | [docs/mds-migration.md](docs/mds-migration.md) |
+| Close a period: lock, fix, commit a model version | [operations.md → Lock and commit](docs/operations.md#period-end-lock-and-commit-e12) |
+| Run jobs (notifications, retention) and alerts on a schedule | [deploy.md](docs/deploy.md) step 8 |
 | Backup and point-in-time restore | [operations.md → Backup and restore](docs/operations.md#backup-and-restore-b-27) |
 | Monitoring with telemetry queries | [operations.md → Observability](docs/operations.md#observability-b-28) |
 | Retention of old versions, requests and the security log | [operations.md → Retention](docs/operations.md#retention-b-18) |

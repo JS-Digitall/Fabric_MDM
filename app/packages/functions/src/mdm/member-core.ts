@@ -218,6 +218,19 @@ export async function loadSnapshot(
   return h ? { name: h.name, values: JSON.parse(h.values) as Record<string, unknown> } : null;
 }
 
+/** SQL Server chose this transaction as the deadlock victim (error 1205): safe to retry. */
+export const isDeadlock = (e: unknown): boolean => {
+  const x = e as { number?: number; originalError?: { info?: { number?: number } } } | null;
+  return x?.number === 1205 || x?.originalError?.info?.number === 1205;
+};
+
+/** Roll back, but never let a failed rollback (the server already aborted the transaction) hide the cause. */
+export async function rollbackQuietly(tx: sql.Transaction): Promise<void> {
+  try { await tx.rollback(); } catch { /* already rolled back by the server */ }
+}
+
+export const RETRY = (): FieldError[] => [fe(null, 'invalid', 'Could not be saved, try again')];
+
 export async function inTx<T>(db: sql.ConnectionPool, fn: (tx: sql.Transaction) => Promise<Result<T>>): Promise<Result<T>> {
   const tx = new sql.Transaction(db);
   await tx.begin();
@@ -226,8 +239,9 @@ export async function inTx<T>(db: sql.ConnectionPool, fn: (tx: sql.Transaction) 
     await tx.commit();
     return r;
   } catch (e) {
-    await tx.rollback();
+    await rollbackQuietly(tx);
     if (e instanceof Refusal) return fail(e.errors);
+    if (isDeadlock(e)) return fail(RETRY());
     throw e;
   }
 }

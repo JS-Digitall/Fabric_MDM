@@ -1,6 +1,30 @@
 # Changelog
 
-## 2.0.0 (unreleased)
+## 2.0.1 (2026-12-21)
+
+"Clean slate": the small findings collected since 1.0, a design review, and a README that covers 1.2 to 2.0. No migration and no change a client must react to. See the [design](docs/superpowers/specs/2026-12-21-release-2.0.1-design.md) and the [design review](docs/superpowers/specs/2026-12-21-design-review-2.0.1.md).
+
+**Server**
+- **Saves under load:** a save that loses a deadlock now answers *Could not be saved, try again* (the retry message [api.md](docs/api.md) already names) instead of an internal error. A failed rollback no longer hides the error that caused it.
+- **Attribute changes** re-read the attribute under a lock and refuse with a conflict if someone changed it meanwhile.
+- **Owners:** more than 1000 characters in all has its own message (was "At most 20 owners"); `setOwners` without `entityCode` is a validation error (pass `null` for the model).
+- **Security log:** adding a sensitive attribute is logged as a field-access change; moving a grant to another model is logged under both models.
+- **Grants:** a global grant with a scope is refused (model-wide grants keep theirs). Updating or revoking a grant outside your reach now answers like an unknown id, with no existence oracle (was a `Forbidden` error).
+- **Filters:** two roles on the same rows no longer hide an attribute's filter.
+- **Least privilege:** the app login gets schema control only on model schemas and `pub`, not on every other schema in the database.
+- **Catalog:** field-access rules load with one query per model instead of one per entity.
+
+**UI**
+- **Security, field access:** a changed cell keeps its new value while it saves; errors name the field and role, and one cell's save no longer clears another's error.
+- **Security:** the grant dialog says that scopes on a model-wide grant apply per entity, and, on an older global grant that still holds scopes, warns that saving removes them so the grant covers all rows. A failed *Load more* in the change log keeps the loaded entries. Owners show the saved, normalized list.
+- **Member detail:** fields hidden from you are listed once above the revisions instead of on every version; the create form leaves out fields you cannot read.
+- **Designer:** a default you may not read shows the hidden marker instead of "—"; the disabled *Sensitive* box on a scope attribute says why.
+
+**Docs:** README sections for business rules, derived hierarchies, lock and commit, notifications and attachments, attribute changes and MDS migration; whitepaper 2.0.1.
+
+**Not in this release:** the create form's "Only someone with access to … can create this member" wording (an accepted shortcut); `Assignment.id` stays optional (authz builds assignments without ids); caching the rule lookups per call (after the load test); deleting models, so Fabric test runs still leave `F…` models; popovers following scroll; the outbox `invocationId` (the SDK has none); the member-grid toolbar wrapping below about 900 px. Two frontend component tests (ImportWizard, ModelLock) still time out now and then when the whole suite runs under load; they pass alone.
+
+## 2.0.0 (2026-12-16)
 
 MDS parity: migration, business rules, derived hierarchies, lock and commit. The migration of MDS business rules (E13b) moved to 2.1; until then, re-create rules in the Designer. The [whitepaper](docs/whitepaper/fabric-mdm.pdf) is refreshed for 2.0.
 

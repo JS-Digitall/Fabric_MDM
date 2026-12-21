@@ -107,7 +107,10 @@ export function fieldPolicy(
       if (access === 'write' && (GRANTS.write.has(a.role) || GRANTS.submit.has(a.role))) write.get(att.code)!.push(g);
     }
   }
-  const readEverywhere = new Set([...read].filter(([, gs]) => assignments.length > 0 && gs.length === assignments.length).map(([k]) => k));
+  // Compare distinct row groups, not grants: two roles on the same rows are one group.
+  const distinct = (gs: ScopeGroup[]) => new Set(gs.map((g) => JSON.stringify(g))).size;
+  const allGroups = distinct(assignments.map((a) => groupOf(a, meta.scopeAttrs)));
+  const readEverywhere = new Set([...read].filter(([, gs]) => assignments.length > 0 && distinct(gs) === allGroups).map(([k]) => k));
   return { read, write, readEverywhere };
 }
 

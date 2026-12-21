@@ -175,7 +175,9 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
   const locked = lockReason(model);
   const readOnly = !!locked || member?.status === 'retired' || (approval ? !entity.canSubmit || ((!!ownId || !!pending) && !editing) : !entity.canWrite);
   const masked = member?.masked ?? own?.proposed.masked ?? [];
-  const others = otherErrors(['code', 'name', ...attrs.map((a) => a.code)]);
+  // A new member has no hidden values to show: fields you cannot read stay off the form, and their errors go to the form.
+  const shown = attrs.filter((a) => member || own || a.access !== 'none');
+  const others = otherErrors(['code', 'name', ...shown.map((a) => a.code)]);
   const conflict = others.some((e) => e.code === 'conflict');
   const moves = member && !readOnly && !own ? TRANSITIONS[member.status] : [];
   const canRestore = !locked && !!member && member.status !== 'retired' && !member.pending && (approval ? entity.canSubmit : entity.canWrite);
@@ -335,7 +337,7 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
           <Field label="Name" error={fieldError('name')}>
             {(p) => <input {...p} readOnly={readOnly} className={controlClass} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />}
           </Field>
-          {attrs.map((a) => {
+          {shown.map((a) => {
             const v = form.values[a.code];
             if (masked.includes(a.code)) {
               return (
@@ -400,9 +402,15 @@ export function MemberDetail({ catalog, modelCode, entityCode, code, request, sh
       {member && (
         <section aria-labelledby="revisions-h" className="flex flex-col gap-1 p-4">
           <h3 id="revisions-h" ref={revisionsHeading} tabIndex={-1} className="text-110 focus:outline-none font-semibold uppercase tracking-[0.06em] text-muted-foreground">Revisions</h3>
+          {(() => {
+            // The same fields are hidden on every version: say so once instead of on each row.
+            const newest = load.history.reduce<HistoryEntry | null>((x, h) => (!x || h.version > x.version ? h : x), null);
+            const hiddenNames = (newest?.masked ?? []).map((c) => attrs.find((a) => a.code === c)?.name ?? c);
+            return hiddenNames.length > 0 && <p className="text-200 text-muted-foreground">Hidden from you: {hiddenNames.join(', ')} <MaskedValue /></p>;
+          })()}
           <RevisionTable rows={[...load.history].sort((a, b) => b.version - a.version).map((h) => ({
             version: h.version, status: <StatusBadge status={h.status} />, changedAt: formatDateTime(h.changedAt),
-            changedBy: h.changedBy, channel: h.channel, fields: fields.get(h.version) ?? [], masked: h.masked,
+            changedBy: h.changedBy, channel: h.channel, fields: fields.get(h.version) ?? [],
             note: h.restoredFrom ? `Rolled back to version ${h.restoredFrom}` : undefined,
             action: canRestore && h.version < member.version && restoring !== h.version && (
               <Button size="sm" variant="ghost" disabled={busy || dirty || restoring !== null} aria-label={`Restore this version (${h.version})`}

@@ -1,7 +1,7 @@
 import { useEffect, useId, useState, type FormEvent } from 'react';
 import type { AccessGrant, EntityDto, Role } from '@rayfin-app/shared';
 import { mdm } from '@/lib/mdm';
-import { Button, controlClass, Dialog, Field, FormErrors } from '@/ui';
+import { Button, controlClass, Dialog, Field, FormErrors, Notice } from '@/ui';
 import { useAction } from '../form';
 import { ROLE_LABEL } from '../lifecycle';
 
@@ -40,8 +40,8 @@ export function GrantDialog({ modelCode, entity, grant, onClose, onSaved }: {
     ev.preventDefault();
     const input = {
       userEmail: email.trim().toLowerCase(), role, modelCode, entityCode,
-      // Model-wide and global grants have no scope controls; an edit keeps what they hold.
-      scopes: (entity ? scopes.map((s) => s.trim() || null) : grant?.scopes ?? [null, null, null]) as AccessGrant['scopes'],
+      // Only entity grants have scope controls. A model-wide edit keeps what it holds; a global grant has none.
+      scopes: (entity ? scopes.map((s) => s.trim() || null) : modelCode !== null ? grant?.scopes ?? [null, null, null] : [null, null, null]) as AccessGrant['scopes'],
     };
     void run(() => (grant ? mdm('updateAccess', { ...input, id: grant.id }) : mdm('grantAccess', input)), onSaved);
   }
@@ -81,6 +81,12 @@ export function GrantDialog({ modelCode, entity, grant, onClose, onSaved }: {
             </Field>
           );
         })}
+        {!entity && modelCode !== null && grant?.scopes.some(Boolean) && (
+          <p className="text-200 text-muted-foreground">Scopes on this grant are kept; they apply per entity.</p>
+        )}
+        {modelCode === null && grant?.scopes.some(Boolean) && (
+          <Notice tone="warning"><p>Saving removes the scopes {grant.scopes.filter(Boolean).join(', ')}: this grant will cover all rows.</p></Notice>
+        )}
         <FormErrors errors={otherErrors(['userEmail', 'role', ...dims.map((i) => `scope${i + 1}`)])} />
       </form>
     </Dialog>

@@ -12,7 +12,7 @@ import { toField, type EntityMeta } from './catalog.js';
 import { propose, submitOne } from './change-request-functions.js';
 import { mineSql } from './change-requests.js';
 import {
-  assertOpen, checkCreate, checkUpdate, context, editMember, fail, fe, inTx, insertMember, maskMember, ok, readRow, Refusal, scopeOf, shownIssues, toMember, writeUpdate,
+  assertOpen, checkCreate, checkUpdate, context, editMember, fail, fe, inTx, insertMember, maskMember, ok, readRow, Refusal, rollbackQuietly, scopeOf, shownIssues, toMember, writeUpdate,
   type Checked, type Ctx,
 } from './member-core.js';
 import { decimalKey, matchDuplicates, type Candidate, type PoolRow } from './duplicates.js';
@@ -117,7 +117,7 @@ export async function dryRun<T>(db: sql.ConnectionPool, fn: (tx: sql.Transaction
   try {
     return await fn(tx);
   } finally {
-    await tx.rollback();
+    await rollbackQuietly(tx);
   }
 }
 

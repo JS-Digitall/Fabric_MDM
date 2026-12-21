@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import type { ScopeAttrs } from '@rayfin-app/shared';
+import type { AttributeDto, ScopeAttrs } from '@rayfin-app/shared';
 import { adminReach, bestAccess, callerEmail, callerIdentity, canCreateModels, canManage, defaultAccess, fieldPolicy, readableIn, requireScope, scopeFor, writableIn } from '../../functions/src/mdm/authz.js';
 import type { Assignment, CallerRoles, SqlContext } from '../../functions/src/db.js';
 
@@ -74,7 +74,7 @@ describe('callerEmail', () => {
 });
 
 describe('fieldPolicy', () => {
-  const attr = (code: string, isSensitive = false) => ({ code, isSensitive }) as never;
+  const attr = (code: string, isSensitive = false) => ({ code, isSensitive }) as Partial<AttributeDto> as AttributeDto;
   const meta = { modelCode: 'crm', code: 'Customer', scopeAttrs: ['region', null, null] as ScopeAttrs, attributes: [attr('region'), attr('salary', true)] };
 
   test('defaults', () => {
@@ -108,6 +108,13 @@ describe('fieldPolicy', () => {
     expect(p.readEverywhere.has('salary')).toBe(false);
     expect(p.readEverywhere.has('region')).toBe(true);
   });
+  test('readEverywhere counts groups, not grants', () => {
+    // Two roles on the same rows: the steward reads salary there, so the caller reads it everywhere they can.
+    const p = fieldPolicy(caller(a({ role: 'readonly' }), a({ role: 'steward' })), meta, [
+      { attributeCode: 'salary', role: 'steward', access: 'read' },
+    ]);
+    expect(p.readEverywhere.has('salary')).toBe(true);
+  });
   test('a stale override on a scope attribute is ignored (role default applies)', () => {
     const p = fieldPolicy(caller(a({ role: 'steward' })), meta, [{ attributeCode: 'region', role: 'steward', access: 'read' }]);
     expect(bestAccess(p, 'region')).toBe('write');
@@ -116,7 +123,7 @@ describe('fieldPolicy', () => {
 
 describe('writableIn', () => {
   test('steward write override in a scoped group', () => {
-    const meta = { modelCode: 'crm', code: 'Customer', scopeAttrs: ['region', null, null] as ScopeAttrs, attributes: [{ code: 'salary', isSensitive: true }] as never };
+    const meta = { modelCode: 'crm', code: 'Customer', scopeAttrs: ['region', null, null] as ScopeAttrs, attributes: [{ code: 'salary', isSensitive: true } as Partial<AttributeDto> as AttributeDto] };
     const p = fieldPolicy(caller(a({ role: 'steward', scope1: 'EMEA' })), meta, [{ attributeCode: 'salary', role: 'steward', access: 'write' }]);
     expect(writableIn(p, ['EMEA', null, null]).has('salary')).toBe(true);
     expect(writableIn(p, ['APAC', null, null]).has('salary')).toBe(false);

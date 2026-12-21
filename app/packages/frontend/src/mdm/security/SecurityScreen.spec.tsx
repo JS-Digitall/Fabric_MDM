@@ -38,6 +38,19 @@ describe('SecurityScreen', () => {
     }
   });
 
+  it('owners show the saved, normalized list', async () => {
+    mdmMock.mockImplementation((async (name: string) => (name === 'setOwners' ? { ok: true, value: ['a@x.com'] } : name === 'getSecurityLog' ? { entries: [], next: null } : [])) as never);
+    const c = securityCatalog();
+    const { rerender } = render(<SecurityScreen catalog={c} model="crm" entity={null} onChanged={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('Owners'), { target: { value: 'A@X.com' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save owners' }));
+    await screen.findByRole('button', { name: 'Save owners' });
+    const saved = securityCatalog();
+    saved.models[0].owners = ['a@x.com'];
+    rerender(<SecurityScreen catalog={saved} model="crm" entity={null} onChanged={vi.fn()} />);
+    expect(screen.getByLabelText('Owners')).toHaveValue('a@x.com');
+  });
+
   it('offers only Access and Change log above the entity level', () => {
     render(<SecurityScreen catalog={securityCatalog()} model={null} entity={null} onChanged={vi.fn()} />);
     expect(screen.getByRole('heading', { name: 'All models' })).toBeVisible();

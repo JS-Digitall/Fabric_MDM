@@ -29,6 +29,16 @@ describe('ChangeLogTab', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull());
   });
 
+  it('keeps loaded entries when the next page fails', async () => {
+    mdmMock.mockResolvedValueOnce({ entries: [entry(9)], next: 9 } as never).mockRejectedValueOnce(new Error('Network down'));
+    render(<ChangeLogTab modelCode="crm" />);
+    expect(await screen.findByText(/Steward for ann@example\.com/)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    expect(await screen.findByText('Network down')).toBeVisible();
+    expect(screen.getByText(/Steward for ann@example\.com/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Load more' })).toBeVisible();
+  });
+
   it('says so when nothing has changed', async () => {
     mdmMock.mockResolvedValue({ entries: [], next: null } as never);
     render(<ChangeLogTab modelCode={null} />);

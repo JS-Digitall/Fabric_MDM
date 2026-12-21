@@ -54,6 +54,15 @@ describe('CatalogDesigner', () => {
     expect(screen.getByRole('button', { name: /create entity/i })).toBeVisible();
     expect(await axe(container)).toHaveNoViolations();
   });
+  it('marks a default the admin may not see as hidden', () => {
+    const catalog = catalogFixture();
+    const revenue = catalog.models[0].entities[1].attributes.find((a) => a.code === 'revenue')!;
+    Object.assign(revenue, { access: 'none', defaultValue: null });
+    render(<CatalogDesigner catalog={catalog} model="crm" onChanged={vi.fn()} />);
+    const row = screen.getByRole('row', { name: /Revenue/ });
+    expect(within(row).getByRole('img', { name: 'hidden — no access' })).toBeInTheDocument();
+  });
+
   it('offers attribute changes to admins only', () => {
     const { unmount } = render(<CatalogDesigner catalog={catalogFixture()} model="crm" onChanged={vi.fn()} />);
     expect(screen.getByRole('form', { name: 'Change an attribute of Customer' })).toBeVisible();

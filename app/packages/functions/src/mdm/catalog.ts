@@ -122,6 +122,21 @@ export async function loadRules(db: sql.ConnectionPool | sql.Transaction, modelC
   return r.recordset;
 }
 
+/** Field-access overrides of every entity of a model, keyed by lower-case entity code: one query for getCatalog. */
+export async function loadRulesByEntity(db: sql.ConnectionPool | sql.Transaction, modelCode: string): Promise<Map<string, AttributeRule[]>> {
+  const r = await db.request().input('m', sql.NVarChar(64), modelCode)
+    .query<AttributeRule & { entityCode: string }>(`SELECT e.code AS entityCode, a.code AS attributeCode, p.role, p.access
+      FROM mdm.AttributePermission p JOIN mdm.Attribute a ON a.id = p.attributeId
+      JOIN mdm.Entity e ON e.id = a.entityId JOIN mdm.Model m ON m.id = e.modelId
+      WHERE m.code = @m`);
+  const out = new Map<string, AttributeRule[]>();
+  for (const { entityCode, ...rule } of r.recordset) {
+    const k = entityCode.toLowerCase();
+    out.set(k, [...(out.get(k) ?? []), rule]);
+  }
+  return out;
+}
+
 export interface CatalogModel {
   code: string; name: string; description: string | null; owners: string[]; entities: EntityMeta[]; hierarchies: HierarchyDto[]; lock: ModelLock | null;
 }

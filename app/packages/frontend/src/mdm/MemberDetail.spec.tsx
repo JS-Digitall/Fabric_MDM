@@ -183,16 +183,37 @@ describe('MemberDetail', () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 
-  it('shows a field masked in history as hidden, not as changed', async () => {
+  it('lists fields hidden in history once, above the revisions, not as changed', async () => {
+    // The server masks the same never-readable fields on every entry.
     mdmMock.mockImplementation((async (name: string) => name === 'getMember' ? memberFixture('C1', { version: 2, masked: ['revenue'] }) : name === 'getMemberHistory' ? [
       { version: 2, status: 'draft', values: { segment: 'Mid' }, masked: ['revenue'], name: null, changedBy: 'b@example.com', changedAt: '2026-01-02T00:00:00Z', channel: 'ui', changeRequestId: null, approvedBy: null, restoredFrom: null },
-      { version: 1, status: 'draft', values: { segment: 'SMB', revenue: '1.0000' }, masked: [], name: null, changedBy: 'a@example.com', changedAt: '2026-01-01T00:00:00Z', channel: 'api', changeRequestId: null, approvedBy: null, restoredFrom: null },
+      { version: 1, status: 'draft', values: { segment: 'SMB' }, masked: ['revenue'], name: null, changedBy: 'a@example.com', changedAt: '2026-01-01T00:00:00Z', channel: 'api', changeRequestId: null, approvedBy: null, restoredFrom: null },
     ] : { rows: [], nextCursor: null }) as never);
     renderDetail();
     const revisions = await screen.findByRole('region', { name: 'Revisions' });
+    expect(within(revisions).getAllByRole('img', { name: 'hidden — no access' })).toHaveLength(1);
+    expect(within(revisions).getByText(/Hidden from you: Revenue/)).toBeVisible();
     const v2 = within(revisions).getAllByRole('row')[1];
-    expect(within(v2).getAllByRole('cell')[4]).toHaveTextContent(/^segment.*revenue.*••••••$/);
-    expect(within(v2).getByRole('img', { name: 'hidden — no access' })).toBeInTheDocument();
+    expect(within(v2).getAllByRole('cell')[4]).not.toHaveTextContent(/revenue/i);
+  });
+
+  it('shows the refusal for a hidden required field on create', async () => {
+    const catalog = catalogFixture();
+    catalog.models[0].entities[1].attributes.find((a) => a.code === 'revenue')!.access = 'none';
+    serve(memberFixture('X'), { ok: false, errors: [{ field: 'revenue', code: 'required', message: 'Only someone with access to Revenue can create this member' }] });
+    render(<MemberDetail catalog={catalog} modelCode="crm" entityCode="Customer" />);
+    fireEvent.change(await screen.findByLabelText('Code'), { target: { value: 'N1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create member' }));
+    expect(await screen.findByText('Only someone with access to Revenue can create this member')).toBeVisible();
+  });
+
+  it('leaves fields you cannot read off the create form', async () => {
+    const catalog = catalogFixture();
+    catalog.models[0].entities[1].attributes.find((a) => a.code === 'revenue')!.access = 'none';
+    serve(memberFixture('X'));
+    render(<MemberDetail catalog={catalog} modelCode="crm" entityCode="Customer" />);
+    await screen.findByLabelText('Code');
+    expect(screen.queryByLabelText('Revenue')).toBeNull();
   });
 
   it('lists stored rule issues with rule name and message, masked ones as given', async () => {

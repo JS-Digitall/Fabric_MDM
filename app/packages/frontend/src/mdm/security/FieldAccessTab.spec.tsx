@@ -42,6 +42,32 @@ describe('FieldAccessTab', () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 
+  it('keeps the chosen value while saving', async () => {
+    let finish = () => {};
+    const saving = new Promise((resolve) => { finish = () => resolve({ ok: true, value: null }); });
+    mdmMock.mockImplementation(((name: string) => (name === 'getFieldAccess' ? Promise.resolve(rules) : saving)) as never);
+    render(<FieldAccessTab modelCode="crm" entity={customer()} onChanged={vi.fn()} />);
+    const cell = await screen.findByLabelText('Segment, Steward');
+    fireEvent.change(cell, { target: { value: 'read' } });
+    expect(cell).toHaveValue('read');
+    expect(cell).toHaveAttribute('aria-busy', 'true');
+    finish();
+    await waitFor(() => expect(cell).not.toHaveAttribute('aria-busy'));
+  });
+
+  it('an error names its cell and leaves the errors of others', async () => {
+    mdmMock.mockImplementation((async (name: string, input?: { attributeCode?: string }) => {
+      if (name === 'getFieldAccess') return rules;
+      return input?.attributeCode === 'segment' ? { ok: false, errors: [{ field: null, code: 'invalid', message: 'Not allowed' }] } : { ok: true, value: null };
+    }) as never);
+    render(<FieldAccessTab modelCode="crm" entity={customer()} onChanged={vi.fn()} />);
+    fireEvent.change(await screen.findByLabelText('Segment, Steward'), { target: { value: 'read' } });
+    expect(await screen.findByText('Segment, Steward: Not allowed')).toBeVisible();
+    fireEvent.change(screen.getByLabelText('Revenue, Steward'), { target: { value: 'read' } });
+    await waitFor(() => expect(mdmMock.mock.calls.filter(([n]) => n === 'getFieldAccess').length).toBeGreaterThan(1));
+    expect(screen.getByText('Segment, Steward: Not allowed')).toBeVisible();
+  });
+
   it('marks a field sensitive, but not a scope attribute', async () => {
     serve();
     const onChanged = vi.fn();

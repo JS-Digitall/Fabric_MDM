@@ -45,6 +45,20 @@ describe('least-privilege app login', () => {
     await app.request().batch(`DROP TABLE ${t}`);
   });
 
+  test('app grants skip schemas that belong to no model', async () => {
+    const owner = await sqlAdmin();
+    const stray = uniqueCode('zz');
+    await owner.request().batch(`CREATE SCHEMA [${stray}] AUTHORIZATION dbo`);
+    try {
+      await applyAppGrants(owner, APP_USER);
+      const app = await sqlApp();
+      const r = await app.request().input('s', stray).query(`SELECT HAS_PERMS_BY_NAME(@s, 'SCHEMA', 'CONTROL') AS c, HAS_PERMS_BY_NAME('pub', 'SCHEMA', 'CONTROL') AS p`);
+      expect(r.recordset[0]).toEqual({ c: 0, p: 1 });
+    } finally {
+      await owner.request().batch(`DROP SCHEMA [${stray}]`);
+    }
+  });
+
   test('the app login can only read mdm.SchemaVersion', async () => {
     const app = await sqlApp();
     await app.request().query(`SELECT TOP 1 version FROM mdm.SchemaVersion`);

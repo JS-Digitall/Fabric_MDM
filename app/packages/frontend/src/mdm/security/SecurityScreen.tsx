@@ -1,6 +1,7 @@
 import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { CatalogDto } from '@rayfin-app/shared';
 import { EmptyState, PageHeader } from '@/ui';
+import { railLabel as treeLabel, railLink as treeLink } from '../rail';
 import { formatRoute } from '../route';
 import { AccessTab } from './AccessTab';
 import { ChangeLogTab } from './ChangeLogTab';
@@ -11,9 +12,6 @@ import { OwnersEditor } from './OwnersEditor';
 type Tab = 'access' | 'fields' | 'log';
 const TAB_LABEL: Record<Tab, string> = { access: 'Access', fields: 'Field access', log: 'Change log' };
 
-const treeLink = 'flex items-center px-2 py-1.5 text-130 text-foreground transition-colors duration-[120ms] hover:bg-hover ' +
-  'aria-[current=page]:bg-card aria-[current=page]:font-semibold aria-[current=page]:shadow-[inset_2px_0_0_var(--color-primary)]';
-const treeLabel = 'px-2 pb-1 pt-2 text-110 font-semibold uppercase tracking-[0.06em] text-muted-foreground';
 
 /** Access administration organised by model and entity, limited to the caller's admin reach. */
 export function SecurityScreen({ catalog, model, entity, onChanged }: {
@@ -54,7 +52,7 @@ export function SecurityScreen({ catalog, model, entity, onChanged }: {
         ) : (<>
           <header className="flex flex-col gap-3">
             <PageHeader title={e?.name ?? m?.name ?? 'All models'} meta={m && (e ? <span className="font-monospace">{`${m.code}.${e.code}`}</span> : '(whole model)')} />
-            {m && <OwnersEditor key={here} modelCode={m.code} entityCode={e?.code ?? null} owners={(e ?? m).owners} onSaved={onChanged} />}
+            {m && <OwnersEditor key={`${here}|${(e ?? m).owners.join(';')}`} modelCode={m.code} entityCode={e?.code ?? null} owners={(e ?? m).owners} onSaved={onChanged} />}
             {m && !e && m.canAdmin && <NotificationsToggle key={`n-${m.code}`} modelCode={m.code} />}
           </header>
           <Tabs key={here} tabs={['access', ...(e ? ['fields' as const] : []), ...((m ? m.canAdmin : global) ? ['log' as const] : [])]}>
