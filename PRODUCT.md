@@ -45,7 +45,7 @@ Native to Fabric: it is a Fabric App, stores master data in SQL Server in the cu
 - Release 2.0 (shipped): MDS migration, business rules, derived hierarchies, lock and commit.
 - Release 2.0.1 (shipped): small fixes from earlier reviews, a design review, README for 1.2 to 2.0.
 - Release 2.1 (built; end-to-end run on dev open): the MDS migration converts business rules too.
-- Next: the go-live gate, then 3.0 "Golden record" (see [the roadmap](docs/superpowers/specs/2026-12-14-roadmap-design.md)). No production-ready workspace exists yet; the load test and restore rehearsal move to the go-live gate.
+- Next: 2.2 "Safe at scale" (security, long-running statements, automated tests), then 3.0 "Golden record" (see [the roadmap](docs/superpowers/specs/2026-12-14-roadmap-design.md)). No production-ready workspace exists yet; the load test and restore rehearsal move to the go-live gate, which has no date and must pass before the first real go-live.
 - Stack: React 19, Vite, Tailwind v4, AG Grid Community, lucide icons, Rayfin SDK.
 - **Rebrandable per client:** the app is open source and reused by other organisations; no hard-coded brand beyond a replaceable accent and logo.
 - **No external CDNs:** fonts and icons ship with the app or come from the system; locked-down tenants block Google Fonts and similar.

@@ -1,6 +1,6 @@
-# Fabric MDM roadmap after 1.2 (design)
+# Fabric MDM roadmap after 2.1 (design)
 
-Date: 2026-12-14, revised the same day after 1.2 was merged. Inputs: Product Owner, Solution Architect and over-engineering ("ponytail") reviews of the roadmap and the code, and the market research behind the first version (sources at the end). Decisions marked **(PO)** were made by the human product owner; everything else is a proposal the next phase specs may refine.
+Date: 2026-12-14, revised 2026-12-22 on `release/2.1`. Inputs to this revision: Solution Architect, Product Owner, over-engineering ("ponytail") and security reviews of the code and documents (findings in section 6). Decisions marked **(PO)** were made by the human product owner; everything else is a proposal the next phase specs may refine.
 
 ## 1. Intent
 
@@ -13,11 +13,15 @@ Date: 2026-12-14, revised the same day after 1.2 was merged. Inputs: Product Own
 ## 2. Goals, non-goals, anti-goals
 
 **Goals (next 12 months)**
-- 1.3: everything that can be proven without a production workspace is proven, and the gaps that would block daily use are closed.
-- 2.0: an MDS model with a derived hierarchy migrates and runs without workarounds; business rules, lock and commit work in the app.
-- 2.1: MDS business rules migrate too.
-- Go-live (whenever a production-like workspace exists): safe to run in production at 100k+ members per entity.
+- Done in 1.3 to 2.1: an MDS model moves over with its members, derived hierarchies and most business rules; rules, lock and commit work in the app.
+- 2.2: what the app promises about security, history and scale is true at 100k+ members per entity, and automated tests guard it.
+- Go-live (whenever a production-like workspace exists): safe to run in production at that size.
 - 3.0 (after): golden records from several sources.
+
+**How we know it works** (proposed; the PO sets the targets)
+- One real MDS model migrated by a team other than ours, with the time it took and what they had to re-create by hand.
+- That team runs one full period end (lock, validate, commit) and reads the result from the Lakehouse.
+- No finding rated "must" in section 6 is open at go-live.
 
 **Non-goals (next 12 months)**
 - Data enrichment (address or company registries), AI rule generation, profiling and DQ scorecards beyond duplicate flags.
@@ -38,9 +42,19 @@ Date: 2026-12-14, revised the same day after 1.2 was merged. Inputs: Product Own
 3. **Order:** 1.3 "Prove it" before new MDS features, then a slimmer 2.0.
 4. **No production-ready workspace exists yet.** Nothing that needs one may block a release.
 
+**(PO), 2026-12-16**
+
+5. **E13b** (migration of MDS business rules) moved from 2.0 to 2.1.
+
+**(PO), 2026-12-22**
+
+6. **2.2 "Safe at scale" comes before 3.0** (sections 4 and 5).
+7. **Newly sensitive values are blanked in existing releases,** committed versions included, with a security-log entry. A committed version stays fixed except for values that must not be visible.
+8. **A hierarchy release holds active members only,** like an entity release.
+
 **Calls I made, open to correction**
 
-- 1.3 measures on the dev workspace. Those numbers are indicative, not the production proof.
+- Numbers measured on the dev workspace are indicative, not the production proof.
 - Production proof is a **go-live gate** (section 5) with no date and no version. Until it passes, the app is not declared production-ready.
 - Attributes are **retired** (hidden), never deleted: the column and history stay.
 - An attribute's type cannot be changed. Add a new attribute and import the values.
@@ -52,67 +66,71 @@ Date: 2026-12-14, revised the same day after 1.2 was merged. Inputs: Product Own
 
 | | Order | Trade-off |
 |---|---|---|
-| **A (chosen, PO)** | 1.3 "Prove it", then a slimmer 2.0 | New MDS features wait one release |
-| B | Keep the releases, only correct status and cut scope | Smallest edit, but production proof keeps no owner or gate |
-| C | Straight to the slimmer 2.0, prove production with the first client | Fastest to MDS features, but the first client finds the problems |
+| **A (PO, 2026-12-22)** | 2.1, then a small 2.2 "Safe at scale", then 3.0 | Golden record waits one short release |
+| B | 2.1, then 3.0; fix the findings along the way | Merging builds on publication, rules and long SQL statements, which is where the findings are |
+| C | Wait for the go-live gate before any new work | Safest, but the gate has no date, and decision 4 rules it out |
+
+The previous revision chose 1.3 "Prove it" before a slimmer 2.0 **(PO)**; both have shipped.
 
 ## 5. Releases
 
 ### Shipped
 
-| Release | Content | Exit criteria still open (moved to 1.3 or the go-live gate) |
+| Release | Content | Exit criteria still open |
 |---|---|---|
 | 1.0 | MDS core: models, members, security, stewardship, import/export, API, publication | none |
-| 1.1 | CI, pinned SDK, indexes, stable identity, grid cap, restore runbook, load test written | load test not run, restore not rehearsed |
-| 1.2 | Outbox and jobs, notifications, alerts, attachments, indexed search, reference picker, message codes | notification delivery and alert not tested end to end |
+| 1.1 | CI, pinned SDK, indexes, stable identity, grid cap, restore runbook, load test written | load test not run, restore not rehearsed (go-live gate) |
+| 1.2 | Outbox and jobs, notifications, alerts, attachments, indexed search, reference picker, message codes | notification delivery and alert not tested end to end (go-live gate) |
+| 1.3 "Prove it" | Attribute changes (retire, widen, mandatory, default), overdue jobs visible | the load test and restore on dev were skipped (go-live gate) |
+| 2.0 "MDS parity" | E13a MDS migration of model and members, E9 business rules, E10 derived hierarchies, E12 lock and commit | end-to-end migration on dev, carried into 2.1 |
 | 2.0.1 | Small fixes from earlier reviews, design review, README for 1.2 to 2.0 | none new |
-| 2.1 | MDS migration converts business rules (E13b) | end-to-end run on dev |
 
 Two 1.2 items are closed without building them:
 - **Service-principal API:** the platform does not allow it yet ([api.md](../../api.md#2-access)). Watch Fabric Apps.
 - **Publication on a schedule:** the job runner handles the outbox and retention only. Publishing stays a deliberate administrator action.
 
-### 1.3 "Prove it"
-
-- **Load and restore on dev:** run the 100k load test and the restore rehearsal on the dev workspace and record them with the capacity size in [operations.md](../../operations.md). Fix only what the numbers show.
-- **Jobs that can't stop unnoticed:** administrators see when jobs last ran, with a warning when they are overdue. Document running the task on an always-on host.
-- **Attribute changes:** retire an attribute; make it mandatory or optional (refused while existing members would break it); widen length or precision; change the default. This is the one new feature, because today one modelling mistake is permanent.
-- **Exit:** load and restore results recorded from dev; an overdue job is visible in the app; a wrong attribute can be corrected without the database; CI and the local integration suite green.
-
-### 2.0 "MDS parity"
-
-In this order:
-
-1. **E13a MDS migration, model and members:** a CLI that reads an MDS database and produces the configuration package and member imports the app already accepts.
-2. **E9 Business rules:** conditional validation, defaults and derived values in the existing check step, plus a **validate all** report over existing members.
-3. **E10 Derived hierarchies:** a tree view over the existing reference attributes, with export (B-10), API (B-24) and publication.
-4. **E12 Lock and commit** (B-12). No version copies: published releases are already the fixed snapshots.
-E13b (MDS migration of rules) moved to 2.1 (PO decision, 2026-12-16).
-
-- **Exit:** a reference MDS model with a derived hierarchy migrates and runs end to end on dev without workarounds; its rules are re-created in the Designer.
-
-### 2.1 "MDS rules"
+### 2.1 "MDS rules" (built, not released)
 
 1. **E13b MDS migration, rules:** the migration CLI converts MDS business rules into E9 rules and reports the ones it cannot express.
 
-- **Exit:** a reference MDS model with rules and a derived hierarchy migrates and runs end to end on dev without workarounds.
+- **Exit:** a reference MDS model with rules and a derived hierarchy migrates and runs end to end on dev without workarounds. **Still open.**
+- **Tag it** (F14): from 2.1 on, every release gets a git tag, so an environment can be rebuilt at the version it runs.
+
+### 2.2 "Safe at scale" (next)
+
+Fixes what the 2026-12-22 reviews found. No new user features. Design: [release 2.2](2026-12-22-release-2.2-design.md). Numbers refer to section 6. In this order:
+
+1. **Long SQL statements finish (F1):** set the SQL request timeout just under the Function limit on both connection pools. One line each, and it comes first because publishing, commits, migrations and the load test all depend on it.
+2. **Security promises hold (F2 to F5):** blank newly sensitive values in existing releases; log approval mode and row-scope changes; put a time limit on rule patterns; publish only active members in hierarchies.
+3. **The safety net runs by itself (F7 to F9):** the integration suite in CI, starting with the security, privilege and lock tests; the intended 30-second test limit applied; vulnerable packages updated and `npm audit` in CI. Spike first: does rayfin-local run on a CI machine next to SQL Server? If not, run the suite before each release and record the result in the changelog.
+4. **The load test measures the risky paths (F6):** add publish, commit, validate all, a hierarchy expand and a full hierarchy export. Without them the go-live gate can pass while these fail.
+5. **Less to maintain (F10, F15 to F17):** one transaction helper instead of three; template tests, the starter `Item` entity and the unused animation package removed.
+6. **Readers and documents (F12, F14):** a documented query for "the latest release" and "model version n" in the Lakehouse; README, PRODUCT and changelog match what shipped.
+
+- **Exit:** a test proves a statement longer than 15 seconds succeeds; each of F2 to F5 has a test that fails without its fix; the integration suite is green in CI or recorded for the release; the extended load test runs at a small size on rayfin-local.
+- **Not in 2.2:** faster hierarchy reads (the numbers from item 4 decide), new screens, new rule types.
 
 ### Go-live gate (not a release)
 
-Runs when a production-like workspace and a tenant with mail and Teams exist, at the latest before the first real go-live:
+Runs when a production-like workspace and a tenant with mail and Teams exist, at the latest before the first real go-live. It has been open since 1.1, so **name an owner and a target client**; without them the risk only grows with each release.
 
-- Load test at 100k members per entity passes the agreed latency, on the capacity the client will use.
+- 2.2 is deployed there.
+- Load test at 100k members per entity passes the agreed latency, on the capacity the client will use, including publish, commit, validate all and hierarchies.
 - Restore rehearsed there, with RPO and RTO recorded.
 - A change request reaches the approver by email and Teams within minutes; one alert fires end to end.
 - Deployed with a service account; jobs run unattended for a week on an always-on host.
+- The account that runs the jobs is accepted by the client's security team, or can do no more than run jobs (F11).
+- A reference reader outside the project finds the latest release in the Lakehouse from the documentation alone.
 
 ### 3.0 "Golden record"
 
 - **E18 Match, merge and survivorship:** set-based matching (notebook spike first), match-pair review for stewards, survivorship rules, merge as a versioned change that never deletes. Includes source lineage.
-- Depends on 2.0 rules.
+- Depends on 2.0 rules and on 2.2 (long statements, CI).
+- Start only when a client with a second source system is named; until then the notebook spike is enough.
 
 ### Unscheduled (pull in when someone takes them or a client asks)
 
+- E13c "must be unique" for an attribute (F13): an MDS check that has no equivalent here. First candidate to pull in if a pilot model uses it.
 - E10b explicit hierarchies and collections.
 - E11 multi-step approval with task queues. To my knowledge MDS has no built-in equivalent; verify before treating it as parity.
 - E14 admin screens for retention and configuration promotion.
@@ -120,30 +138,61 @@ Runs when a production-like workspace and a tenant with mail and Teams exist, at
 - E16 read-only MCP for agents over the existing API.
 - E17 German UI on top of the message codes.
 
-Dropped: chunked publication and batched scope updates. Each is already one set-based statement; revisit only if the load test says so.
+Dropped: chunked publication and batched scope updates. Each is already one set-based statement; revisit only if the load test says so, after F1.
 
-## 6. Requirements still partly open
+## 6. What is still open
+
+### Requirements
 
 | ID | Gap | Closed in |
 |---|---|---|
-| B-10 | No hierarchy export | 2.0 (E10) |
-| B-12 | No versions with lock and commit | 2.0 (E12) |
-| B-24 | No hierarchy read | 2.0 (E10) |
+| B-16 | Approval mode and row-scope changes are not recorded | 2.2 (F3) |
+| B-22 | Values published before an attribute was marked sensitive stay in the Lakehouse | 2.2 (F2) |
+| B-26 | Hierarchy releases contain draft, inactive and blocked members | 2.2 (F5) |
 | B-24, B-25, B-32 | Delegated accounts only, no service principal | platform |
-| B-27 | Restore not rehearsed | 1.3 on dev, go-live gate for real |
+| B-27 | Restore not rehearsed | go-live gate |
 | B-28 | Alerts not tested end to end | go-live gate |
+
+B-10, B-12 and the hierarchy part of B-24 closed in 2.0.
+
+### Review findings, 2026-12-22
+
+Lens: A architect, P product owner, L lean, S security. Paths are under `app/packages` unless they start at the repository root.
+
+| # | Lens | Rating | Finding | Where | Planned |
+|---|---|---|---|---|---|
+| F1 | A | must | No SQL request timeout is set, so the driver stops every statement after 15 s. The Function limit is 240 s, and start-up asks SQL Server to wait up to 120 s for its lock | `functions/src/db.ts`, `functions/src/bootstrap.ts` | 2.2 |
+| F2 | S | must | Marking an attribute sensitive leaves its values in existing releases. Retention never prunes a committed version, so there they stay for good | `functions/src/mdm/catalog-functions.ts`, `retention.ts` | 2.2 |
+| F3 | S | must | Turning approval off and on, and changing row-scope attributes, writes no security-log entry | `catalog-functions.ts` (`setEditMode`, `setScopeAttrs`) | 2.2 |
+| F4 | S | must | A slow pattern in a business rule blocks the whole Function process: `^(a+)+$` took 1.9 s on 28 characters and grows exponentially. Delegated entity administrators can write rules, and 2.1 imports patterns | `rules.ts` | 2.2 |
+| F5 | S, A | must | Hierarchy releases take every member that is not retired; entity releases take active ones only | `hierarchy-functions.ts` (`loadTree`), `publication-functions.ts` | 2.2 |
+| F6 | A | should | The load test measures queries and import preview only. Hierarchy reads rebuild the whole tree for every page and wait for a load-test result that is never taken | `tests/src/fabric/load.fabric.test.ts`, `hierarchy-functions.ts` | 2.2, go-live gate |
+| F7 | A, S | should | CI never runs the integration tests, which hold the role, privilege and lock checks | `.github/workflows/ci.yml` | 2.2 |
+| F8 | A | should | The 30 s limit does not reach the unit tests, which use 5 s; two failed on a busy machine and passed alone | `tests/vitest.config.ts` | 2.2 |
+| F9 | S | should | `npm audit` reports 1 high (`tedious`) and 5 moderate in shipped packages; CI does not check | `app/package-lock.json` | 2.2 |
+| F10 | L, A | should | Three copies of the transaction helper; the catalog copy turns a deadlock into a server error instead of "try again" | `catalog-functions.ts`, `security-functions.ts`, `member-core.ts` | 2.2 |
+| F11 | S | should | The scheduled jobs need a global administrator's sign-in on a host, which can also read and change all master data | `jobs-functions.ts`, `alerts-functions.ts` | go-live gate |
+| F12 | P | should | Release tables keep every release; nothing tells a reader how to pick the current one, which MDS subscription views did | `docs/api.md` | 2.2 |
+| F13 | P | should | MDS "must be unique" rules do not migrate and cannot be re-created | `docs/mds-migration.md` | E13c, unscheduled |
+| F14 | P | should | No git tag for any release; README and changelog lag behind (import status, ops CLI scope, 1.1.0 "unreleased") | repository, `README.md`, `CHANGELOG.md` | 2.1 tag, 2.2 |
+| F15 | L | nice | About 11,000 lines test the Microsoft starter template, not this app | `app/scripts` | 2.2 |
+| F16 | L, S | nice | The template's `Item` entity is still deployed: any signed-in user can store rows in it | `data/src/Item.ts` | 2.2 |
+| F17 | L | nice | `framer-motion` is installed and never imported | `frontend/package.json` | 2.2 |
+
+Reviewed and left as they are, because the documents already decide them: administrators' row scopes do not limit their administration; a lock does not stop design changes; adding a mandatory attribute fills existing members without a history version.
 
 ## 7. Risks
 
-- **No production workspace:** problems that only show on real capacity, tenant policies or mail will surface late. The go-live gate keeps them visible.
+- **No production workspace:** problems that only show on real capacity, tenant policies or mail will surface late. Six releases have been built without this proof. The go-live gate keeps it visible; an owner and a pilot client would close it.
 - **Platform:** Rayfin and Fabric Apps are in preview; service principals and a native scheduler are outside our control.
-- **Jobs depend on a CLI sign-in** on one machine; an interactive-login prompt stops notifications, alerts and retention. 1.3 makes that visible, it does not remove it.
+- **Jobs depend on a CLI sign-in** on one machine; an interactive-login prompt stops notifications, alerts and retention. The home page shows it since 1.3; it does not remove it. That sign-in is also a powerful one (F11).
 - **Notifications are unverified** past the Eventstream; Teams channel posts may not work ([e7 design](2026-12-14-e7-notifications-design.md)).
-- **OneLake mirror ignores MDM security**, and published releases keep attributes that field rules hide from some roles. Keep documenting.
+- **OneLake mirror ignores MDM security**, and published releases keep attributes that field rules hide from some roles. Keep documenting. Data already copied out of the Lakehouse cannot be called back.
+- **Fixes without a safety net:** until F7 is done, the tests that protect roles and locks run only when a developer remembers to.
 
 ## 8. Left to each phase spec
 
-The MDS objects the migration reads, rule syntax, how "validate all" stays within the Function time limit, the tree view, what lock and commit blocks, the test workspace for the go-live gate, latency targets, the matching algorithm.
+How the CI database is set up, the exact time limit for rule patterns, the test workspace for the go-live gate, latency targets, the matching algorithm.
 
 ## Sources
 
