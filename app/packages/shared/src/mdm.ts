@@ -82,7 +82,7 @@ export interface AccessGrant {
 }
 export interface FieldRule { attributeCode: string; role: Role; access: FieldAccess; isDefault: boolean }
 export interface SecurityLogEntry {
-  id: number; at: string; byEmail: string; action: 'grant' | 'update' | 'revoke' | 'fieldAccess' | 'owners' | 'retention' | 'jobs' | 'notifications' | 'attribute' | 'businessRule' | 'validate' | 'hierarchy' | 'lock' | 'unlock' | 'commit';
+  id: number; at: string; byEmail: string; action: 'grant' | 'update' | 'revoke' | 'fieldAccess' | 'owners' | 'retention' | 'jobs' | 'notifications' | 'attribute' | 'businessRule' | 'validate' | 'hierarchy' | 'lock' | 'unlock' | 'commit' | 'entity';
   modelCode: string | null; entityCode: string | null; before: unknown; after: unknown;
 }
 export interface GrantInput { userEmail: string; role: Role; modelCode: string | null; entityCode: string | null; scopes: [string | null, string | null, string | null] }

@@ -5,13 +5,20 @@ import { Button, DataTable, EmptyState, ErrorState, formatDateTime, LoadingState
 import { ROLE_LABEL } from '../lifecycle';
 
 const ACTION_LABEL: Record<SecurityLogEntry['action'], string> = {
-  grant: 'Granted', update: 'Changed', revoke: 'Removed', fieldAccess: 'Field access',   owners: 'Owners', retention: 'Retention', jobs: 'Jobs', notifications: 'Notifications', attribute: 'Attribute', businessRule: 'Business rule', validate: 'Validate all', hierarchy: 'Hierarchy', lock: 'Locked', unlock: 'Unlocked', commit: 'Committed',
+  grant: 'Granted', update: 'Changed', revoke: 'Removed', fieldAccess: 'Field access',   owners: 'Owners', retention: 'Retention', jobs: 'Jobs', notifications: 'Notifications', attribute: 'Attribute', businessRule: 'Business rule', validate: 'Validate all', hierarchy: 'Hierarchy', lock: 'Locked', unlock: 'Unlocked', commit: 'Committed', entity: 'Entity settings',
 };
 
 /** What changed, in words where the shape is known. */
 function describe(e: SecurityLogEntry): string {
   const v = (e.after ?? e.before) as Record<string, unknown> | unknown[] | null;
   if (Array.isArray(v)) return v.join(', ') || '(none)';
+  if (e.action === 'entity' && v) {
+    type Settings = { editMode?: string; scopeAttrs?: (string | null)[] };
+    const before = e.before as Settings;
+    const after = e.after as Settings;
+    const scope = (s: Settings) => s.scopeAttrs?.filter(Boolean).join(', ') || 'none';
+    return after.editMode ? `Edit mode: ${before.editMode} → ${after.editMode}` : `Row scope: ${scope(before)} → ${scope(after)}`;
+  }
   if (e.action === 'retention' && v && Array.isArray(v.categories)) {
     return (v.categories as { category: string; count: number }[]).map((c) => `${c.category}: ${c.count} deleted`).join(', ') || 'No policies';
   }
