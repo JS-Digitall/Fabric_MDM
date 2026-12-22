@@ -25,6 +25,58 @@ export const BOOTSTRAP_BACKFILL_BATCH = `INSERT INTO mdm.Bootstrap (doneAt)
 SELECT SYSUTCDATETIME()
 WHERE EXISTS (SELECT 1 FROM mdm.RoleAssignment) OR EXISTS (SELECT 1 FROM mdm.SecurityLog)`;
 
+/**
+ * Clears attributes that are already sensitive from every release, for good, and logs what it cleared; what `blankPublished` does when one is marked.
+ * - Entity tables: the column is dropped and added, because start-up must not depend on the number of releases. A NOT NULL column is a fixed one of the
+ *   release, never an attribute's. Safe to repeat, but then the empty column is replaced and logged again.
+ * - Hierarchy tables: one UPDATE each. The steps are walked as `resolveLevels` does; a definition that doesn't resolve is skipped.
+ * COLLATE DATABASE_DEFAULT: names from sys and JSON may have another collation than the database.
+ */
+export const BLANK_SENSITIVE_BATCH = `DECLARE @step TABLE (h uniqueidentifier, n int, code nvarchar(4000));
+INSERT @step SELECT x.id, TRY_CAST(s.[key] AS int), JSON_VALUE(CASE WHEN s.type = 5 THEN s.value END, '$.attributeCode')
+FROM mdm.Hierarchy x CROSS APPLY OPENJSON(CASE WHEN ISJSON(x.definition) = 1 THEN x.definition END) d
+CROSS APPLY OPENJSON(CASE WHEN d.[key] = 'steps' AND d.type = 4 THEN d.value END) s;
+DECLARE @use TABLE (h uniqueidentifier, a uniqueidentifier);
+WITH w AS (
+  SELECT x.id AS h, 0 AS n, e.id AS entityId, CAST(NULL AS uniqueidentifier) AS a, 0 AS self
+  FROM mdm.Hierarchy x CROSS APPLY (SELECT CASE WHEN ISJSON(x.definition) = 1 THEN x.definition END AS def) d
+  JOIN mdm.Model m ON m.code = JSON_VALUE(d.def, '$.leaf.modelCode') COLLATE DATABASE_DEFAULT
+  JOIN mdm.Entity e ON e.modelId = m.id AND e.code = JSON_VALUE(d.def, '$.leaf.entityCode') COLLATE DATABASE_DEFAULT
+  UNION ALL
+  SELECT w.h, w.n + 1, a.referenceEntityId, a.id, CASE WHEN a.referenceEntityId = w.entityId THEN 1 ELSE 0 END
+  FROM w JOIN @step s ON s.h = w.h AND s.n = w.n
+  JOIN mdm.Attribute a ON a.entityId = w.entityId AND a.code COLLATE Latin1_General_BIN2 = s.code COLLATE Latin1_General_BIN2
+  WHERE w.self = 0 AND w.n < 9 AND a.dataType = 'reference' AND a.referenceEntityId IS NOT NULL AND a.retiredAt IS NULL)
+INSERT @use SELECT w.h, w.a FROM w JOIN mdm.Attribute a ON a.id = w.a AND a.isSensitive = 1
+WHERE (SELECT MAX(x.n) FROM w x WHERE x.h = w.h) = (SELECT COUNT(*) FROM @step s WHERE s.h = w.h);
+DECLARE @s nvarchar(max) = N'DECLARE @cleared TABLE (id uniqueidentifier);'
++ ISNULL((SELECT STRING_AGG(CAST(N'ALTER TABLE ' + t.name + N' DROP COLUMN ' + p.col + N'; ALTER TABLE ' + t.name + N' ADD ' + p.col + N' ' + p.type + N' NULL;
+INSERT @cleared VALUES (''' + CAST(a.id AS nvarchar(36)) + N''');' AS nvarchar(max)), N'')
+  FROM mdm.Attribute a JOIN mdm.Entity e ON e.id = a.entityId JOIN mdm.Model m ON m.id = e.modelId
+  CROSS APPLY (SELECT N'[pub].' + QUOTENAME(m.code + N'_' + e.code) AS name) t
+  CROSS APPLY (SELECT QUOTENAME(c.name) COLLATE DATABASE_DEFAULT AS col, CASE TYPE_NAME(c.system_type_id)
+      WHEN N'nvarchar' THEN N'nvarchar(' + CASE c.max_length WHEN -1 THEN N'max' ELSE CAST(c.max_length / 2 AS nvarchar(10)) END + N')'
+      WHEN N'decimal' THEN N'decimal(' + CAST(c.precision AS nvarchar(10)) + N',' + CAST(c.scale AS nvarchar(10)) + N')'
+      WHEN N'datetime2' THEN N'datetime2(' + CAST(c.scale AS nvarchar(10)) + N')'
+      ELSE TYPE_NAME(c.system_type_id) END COLLATE DATABASE_DEFAULT AS type
+    FROM sys.columns c WHERE c.object_id = OBJECT_ID(t.name) AND c.name = a.code COLLATE DATABASE_DEFAULT AND c.is_nullable = 1) p
+  WHERE a.isSensitive = 1 AND EXISTS (SELECT 1 FROM mdm.Release r WHERE r.modelCode = m.code AND r.entityCode = e.code)), N'')
++ ISNULL((SELECT STRING_AGG(CAST(N'INSERT @cleared SELECT a.id FROM mdm.Attribute a JOIN mdm.Entity e ON e.id = a.entityId JOIN mdm.Model m ON m.id = e.modelId
+WHERE a.id IN (' + u.ids + N') AND EXISTS (SELECT 1 FROM ' + t.name + N' p WHERE p.modelCode = m.code AND p.entityCode = e.code AND p.parentCode IS NOT NULL);
+UPDATE p SET parentLevel = NULL, parentCode = NULL FROM ' + t.name + N' p WHERE p.parentCode IS NOT NULL AND EXISTS (
+  SELECT 1 FROM mdm.Attribute a JOIN mdm.Entity e ON e.id = a.entityId JOIN mdm.Model m ON m.id = e.modelId
+  WHERE a.id IN (' + u.ids + N') AND m.code = p.modelCode AND e.code = p.entityCode);' AS nvarchar(max)), N'')
+  FROM (SELECT h, STRING_AGG(CAST(N'''' + CAST(a AS nvarchar(36)) + N'''' AS nvarchar(max)), N',') AS ids FROM @use GROUP BY h) u
+  JOIN mdm.Hierarchy x ON x.id = u.h JOIN mdm.Model m ON m.id = x.modelId
+  CROSS APPLY (SELECT N'[pub].' + QUOTENAME(m.code + N'_' + x.code) AS name) t
+  WHERE EXISTS (SELECT 1 FROM mdm.HierarchyRelease r WHERE r.modelCode = m.code AND r.hierarchyCode = x.code)
+    AND (SELECT COUNT(*) FROM sys.columns c WHERE c.object_id = OBJECT_ID(t.name) AND c.name IN (N'modelCode', N'entityCode', N'parentLevel', N'parentCode')) = 4), N'')
++ N'INSERT INTO mdm.SecurityLog (byEmail, action, modelCode, entityCode, [before], [after])
+SELECT N''upgrade'', N''fieldAccess'', m.code, e.code, N''{"attributeCode":"'' + STRING_ESCAPE(a.code, ''json'') + N''","isSensitive":true}'',
+  N''{"attributeCode":"'' + STRING_ESCAPE(a.code, ''json'') + N''","isSensitive":true,"releasesBlanked":true}''
+FROM mdm.Attribute a JOIN mdm.Entity e ON e.id = a.entityId JOIN mdm.Model m ON m.id = e.modelId WHERE a.id IN (SELECT c.id FROM @cleared c);';
+EXEC sp_executesql @s;`;
+
 export const MIGRATIONS: Migration[] = [
   {
     version: 1,
@@ -484,9 +536,13 @@ EXEC sp_executesql @s;`,
   {
     version: 19,
     batches: [
+      // In the order a commit takes them (model row, then releases), so a commit still running on an older instance cannot deadlock with the upgrade.
+      'SELECT TOP 1 1 AS x FROM mdm.Model WITH (TABLOCK, HOLDLOCK)',
+      'SELECT TOP 1 1 AS x FROM mdm.Release WITH (TABLOCKX, HOLDLOCK)',
       `ALTER TABLE mdm.SecurityLog DROP CONSTRAINT CK_SecurityLog_action`,
       `ALTER TABLE mdm.SecurityLog ADD CONSTRAINT CK_SecurityLog_action
          CHECK (action IN ('grant','update','revoke','fieldAccess','owners','retention','jobs','notifications','attribute','businessRule','validate','hierarchy','lock','unlock','commit','entity'))`,
+      BLANK_SENSITIVE_BATCH,
     ],
   },
 ];
