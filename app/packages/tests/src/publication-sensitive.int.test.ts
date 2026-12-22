@@ -44,6 +44,9 @@ const publishCats = async (modelCode: string) => value(await admin.functions.pub
 const lock = async (modelCode: string) => value(await admin.functions.lockModel.invoke({ input: { modelCode } }));
 const mark = async (modelCode: string, code: string, isSensitive = true, entityCode = 'Product') =>
   value(await admin.functions.updateAttribute.invoke({ input: { modelCode, entityCode, code, isSensitive } }));
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** The test login may not look at locks: 2 s is ample for a call to read what it needs and wait for the release lock. */
+const reachLock = () => sleep(2000);
 interface Row { releaseNumber: number; code: string; color: string | null; price: number | null }
 const rows = (m: string) => query<Row>(`SELECT releaseNumber, code, color, price FROM [pub].[${m}_Product] ORDER BY releaseNumber, code`);
 const column = (m: string, name: string) => query<{ type: string; max_length: number; precision: number; scale: number }>(
@@ -88,6 +91,39 @@ describe('marking an attribute sensitive', () => {
     expect(await nodes()).toEqual([top, { ...p1, parentLevel: 1, parentCode: 'C1' }, { ...p2, parentLevel: 1, parentCode: 'C1' }]);
     await mark(m, 'category');
     expect(await nodes()).toEqual([top, { ...p1, parentLevel: null, parentCode: null }, { ...p2, parentLevel: null, parentCode: null }]);
+    expect(await lastEntry(m)).toEqual({ attributeCode: 'category', isSensitive: true, releasesBlanked: true });
+  });
+
+  test('a recursive step: only the parents it gave are cleared', async () => {
+    const m = await fixture();
+    value(await admin.functions.addAttribute.invoke({ input: { modelCode: m, entityCode: 'Category',
+      attribute: attr({ code: 'parent', dataType: 'reference', reference: { modelCode: m, entityCode: 'Category' } }) } }));
+    await query(`INSERT INTO [${m}].[Category] (code, name, status) VALUES ('ROOT', 'Food', 'active'); UPDATE [${m}].[Category] SET parent = 'ROOT' WHERE code = 'C1'`);
+    value(await admin.functions.saveHierarchy.invoke({
+      input: { modelCode: m, code: 'Tree', name: 'Tree', leaf: { modelCode: m, entityCode: 'Product' }, steps: [{ attributeCode: 'category' }, { attributeCode: 'parent' }] },
+    }));
+    value(await admin.functions.publishHierarchy.invoke({ input: { modelCode: m, hierarchyCode: 'Tree' } }));
+    const parents = async () => (await query<{ code: string; parentCode: string | null }>(`SELECT code, parentCode FROM [pub].[${m}_Tree] ORDER BY code`)).map((r) => [r.code, r.parentCode]);
+    expect(await parents()).toEqual([['C1', 'ROOT'], ['P1', 'C1'], ['P2', 'C1'], ['ROOT', null]]);
+    await mark(m, 'parent', true, 'Category');
+    expect(await parents()).toEqual([['C1', null], ['P1', 'C1'], ['P2', 'C1'], ['ROOT', null]]);
+  });
+
+  test("another model's hierarchy that uses the attribute is cleared too", async () => {
+    const m = await fixture(), sales = uniqueCode('PSAL');
+    value(await admin.functions.createModel.invoke({ input: { code: sales, name: sales } }));
+    value(await admin.functions.createEntity.invoke({ input: { modelCode: sales, code: 'Item', name: 'Item', isReference: false } }));
+    value(await admin.functions.addAttribute.invoke({ input: { modelCode: sales, entityCode: 'Item',
+      attribute: attr({ code: 'product', dataType: 'reference', reference: { modelCode: m, entityCode: 'Product' } }) } }));
+    await query(`INSERT INTO [${sales}].[Item] (code, name, status, product) VALUES ('I1', 'Item', 'active', 'P1')`);
+    value(await admin.functions.saveHierarchy.invoke({
+      input: { modelCode: sales, code: 'Sold', name: 'Sold', leaf: { modelCode: sales, entityCode: 'Item' }, steps: [{ attributeCode: 'product' }, { attributeCode: 'category' }] },
+    }));
+    value(await admin.functions.publishHierarchy.invoke({ input: { modelCode: sales, hierarchyCode: 'Sold' } }));
+    const parents = async () => (await query<{ code: string; parentCode: string | null }>(`SELECT code, parentCode FROM [pub].[${sales}_Sold] ORDER BY code`)).map((r) => [r.code, r.parentCode]);
+    expect(await parents()).toEqual([['C1', null], ['I1', 'P1'], ['P1', 'C1'], ['P2', 'C1']]);
+    await mark(m, 'category');
+    expect(await parents()).toEqual([['C1', null], ['I1', 'P1'], ['P1', null], ['P2', null]]);
     expect(await lastEntry(m)).toEqual({ attributeCode: 'category', isSensitive: true, releasesBlanked: true });
   });
 
@@ -158,8 +194,7 @@ describe('a publish next to the change', () => {
     value(await inTx(await sqlAdmin(), async (tx) => {
       await lockReleases(tx);
       marking = admin.functions.updateAttribute.invoke({ input: { modelCode: m, entityCode: 'Product', code: 'category', isSensitive: true } });
-      // The test login may not look at locks: 2 s is ample for the change to read the hierarchies and reach the lock.
-      await new Promise((r) => setTimeout(r, 2000));
+      await reachLock();
       value(await admin.functions.saveHierarchy.invoke({
         input: { modelCode: m, code: 'Late', name: 'Late', leaf: { modelCode: m, entityCode: 'Product' }, steps: [{ attributeCode: 'category' }] },
       }));
@@ -168,6 +203,64 @@ describe('a publish next to the change', () => {
     expect(await marking).toMatchObject({ ok: false, errors: [{ field: null, code: 'conflict' }] });
     expect(await query(`SELECT a.isSensitive FROM mdm.Attribute a JOIN mdm.Entity e ON e.id = a.entityId JOIN mdm.Model m ON m.id = e.modelId
       WHERE m.code = '${m}' AND a.code = 'category'`)).toEqual([{ isSensitive: false }]);
+  });
+
+  test('a commit whose hierarchy step turned sensitive after it started writes nothing', async () => {
+    const m = await fixture();
+    await lock(m);
+    const commit = () => admin.functions.commitModel.invoke({ input: { modelCode: m } });
+    let committing!: ReturnType<typeof commit>;
+    value(await inTx(await sqlAdmin(), async (tx) => {
+      await lockReleases(tx);
+      committing = commit();
+      await reachLock();
+      await tx.request().query(`UPDATE a SET isSensitive = 1 FROM mdm.Attribute a JOIN mdm.Entity e ON e.id = a.entityId JOIN mdm.Model m ON m.id = e.modelId
+        WHERE m.code = '${m}' AND e.code = 'Product' AND a.code = 'category'`);
+      return ok(null);
+    }));
+    expect(await committing).toMatchObject({ ok: false, errors: [{ field: 'hierarchyCode', code: 'invalid', params: { entity: 'Product', attribute: 'category' } }] });
+    // The next one sees it in its checks, before it publishes anything.
+    expect(await commit()).toMatchObject({ ok: false, errors: [{ field: 'Cats', code: 'invalid' }] });
+    expect(await query(`SELECT modelCode FROM mdm.Release WHERE modelCode = '${m}' UNION ALL SELECT modelCode FROM mdm.HierarchyRelease WHERE modelCode = '${m}'
+      UNION ALL SELECT modelCode FROM mdm.ModelVersion WHERE modelCode = '${m}'`)).toEqual([]);
+    expect(await query(`SELECT OBJECT_ID('[pub].[${m}_Product]') AS id`)).toEqual([{ id: null }]);
+    expect(await query(`SELECT lockedBy FROM mdm.Model WHERE code = '${m}'`)).toEqual([{ lockedBy: 'admin@example.com' }]);
+  });
+
+  test('a resize waits for the release lock without holding the attribute', async () => {
+    const m = await fixture();
+    await publish(m);
+    let resizing!: Promise<Result<unknown>>;
+    value(await inTx(await sqlAdmin(), async (tx) => {
+      await lockReleases(tx);
+      resizing = admin.functions.updateAttribute.invoke({ input: { modelCode: m, entityCode: 'Product', code: 'color', length: 30 } as never });
+      await reachLock();
+      // As marking it sensitive does next; error 1222 if the resize holds the row.
+      await tx.request().query(`SET LOCK_TIMEOUT 1000; SELECT a.id FROM mdm.Attribute a WITH (UPDLOCK, HOLDLOCK)
+        WHERE a.code = 'color' AND a.entityId = (SELECT e.id FROM mdm.Entity e JOIN mdm.Model m ON m.id = e.modelId WHERE m.code = '${m}' AND e.code = 'Product'); SET LOCK_TIMEOUT -1`);
+      return ok(null);
+    }));
+    value(await resizing);
+    expect(await column(m, 'color')).toMatchObject([{ max_length: 60 }]);
+  });
+
+  test('marking finishes while a commit holds the model row', async () => {
+    const m = await fixture();
+    await publish(m);
+    const db = await sqlAdmin();
+    let marking!: Promise<unknown>;
+    value(await inTx(db, async (committing) => {
+      value(await inTx(db, async (tx) => {
+        await lockReleases(tx);
+        marking = mark(m, 'color');
+        await reachLock();
+        await committing.request().query(`UPDATE mdm.Model SET lockedAt = lockedAt WHERE code = '${m}'`);
+        return ok(null);
+      }));
+      expect(await Promise.race([marking.then(() => 'done'), sleep(5000).then(() => 'still waiting')])).toBe('done');
+      return ok(null);
+    }));
+    await marking;
   });
 
   test('a commit at the same time', async () => {

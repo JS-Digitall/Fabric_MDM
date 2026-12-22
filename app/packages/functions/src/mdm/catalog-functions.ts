@@ -352,12 +352,13 @@ udf.func('updateAttribute', async (input: In<'updateAttribute'>, ctx: SqlContext
   const changed = LOGGED.filter((k) => (next[k] ?? null) !== (current[k] ?? null));
   const resized = changed.some((k) => k === 'length' || k === 'precision' || k === 'scale');
   const turnsSensitive = next.isSensitive && !current.isSensitive;
-  // Read before the transaction: under the release lock this could deadlock with a commit, which holds its model row and waits for that lock.
+  // Both read before the transaction: under the release lock they could deadlock with a commit, which holds its model row and waits for that lock.
   const models = turnsSensitive ? await loadAll(db) : [];
+  const rules = await loadRules(db, meta.modelCode, meta.code);
   return inTx(db, async (tx) => {
-    // Before the attribute row: a publish locks releases first and reads attributes second, so the other order could deadlock.
+    // Before the attribute row: a publish locks releases first and reads attributes second, so the other order could deadlock. A resize reads releases too.
+    if (turnsSensitive || resized) await lockReleases(tx);
     if (turnsSensitive) {
-      await lockReleases(tx);
       // A hierarchy saved and published since `models` was read would keep its parents.
       const saved = (await tx.request().query<{ updatedAt: Date }>('SELECT updatedAt FROM mdm.Hierarchy')).recordset.map((h) => h.updatedAt.toISOString());
       if (saved.sort().join() !== models.flatMap((m) => m.hierarchies.map((h) => h.updatedAt)).sort().join()) {
@@ -402,7 +403,7 @@ udf.func('updateAttribute', async (input: In<'updateAttribute'>, ctx: SqlContext
       const pick = (a: AttributeDto) => ({ attributeCode: current.code, ...Object.fromEntries(changed.map((k) => [k, a[k] ?? null])) });
       await writeLog(tx, { byEmail: caller.email, action: 'attribute', modelCode: meta.modelCode, entityCode: meta.code, before: pick(current), after: pick(next) });
     }
-    return ok(withAccess({ ...meta, attributes: meta.attributes.map((x) => (x === current ? next : x)) }, caller, await loadRules(tx, meta.modelCode, meta.code))
+    return ok(withAccess({ ...meta, attributes: meta.attributes.map((x) => (x === current ? next : x)) }, caller, rules)
       .find((x) => x.code === next.code)!);
   });
 }, []);

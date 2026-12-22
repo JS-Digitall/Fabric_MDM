@@ -136,6 +136,8 @@ Marking an attribute sensitive removes its values from every published release a
 - old files that OneLake keeps for a while after a change;
 - releases of a hierarchy that was deleted or stopped using the attribute before it was marked: its parents stay, because releases don't record the definition they were built from.
 
+In a hierarchy that steps over the same entity more than once, the parents of all that entity's rows are cleared, not only those from the sensitive attribute.
+
 ```powershell
 npm run ops -- retention show                     # the current policies
 npm run ops -- retention set history 730          # keep 2 years (30 to 36500 days)
