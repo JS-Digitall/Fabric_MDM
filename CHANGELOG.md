@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.2.0 (unreleased)
+
+"Safe at scale", part 1: safety. Large models can be published and migrated, a slow rule cannot block the app, and sensitive values leave the releases. See the [design](docs/superpowers/specs/2026-12-22-release-2.2-design.md).
+
+**Read before you upgrade**
+- **Migration v19 deletes data for good.** It removes the values of every attribute that is marked sensitive now from all published releases, committed model versions included. If you still need such values, copy them out first.
+- **Large hierarchy releases take time:** about 30 seconds per million rows on a local SQL Server. If clearing needs more than 230 seconds, the app does not start; prune old releases first. [deploy.md](docs/deploy.md) also says what not to do during the upgrade.
+- **Hierarchy releases hold fewer members from now on:** active ones only, as entity releases already did. Browsing and `readHierarchy` still show every member that is not retired. Earlier releases stay as they are.
+
+**Security**
+- **Marking an attribute sensitive** clears its values from every release at once, and the parents in hierarchy releases that use it. The app asks before it does this; the dry run of `ops config import` says it too. A publish running at the same time cannot bring the values back. Copies already taken out, old OneLake files and some older hierarchy releases are not reached ([operations.md](docs/operations.md)).
+- **The security log** now records changes of the approval mode and the row scope (action `entity`).
+
+**Server**
+- **Long statements** may run 230 seconds instead of the driver's 15, for the app and the migration command.
+- **Rule patterns** get one second per value and about three seconds per call. A pattern that runs out of time is an error of its rule, never "no match", so the save is refused; *Validate all* stores it as an issue.
+- **Marking an attribute sensitive or changing a length or precision** waits for running publishes and holds back new ones until it is done.
+
+**Not checked yet:** on a Fabric dev workspace, how long mirroring takes to empty a cleared column in the Lakehouse, and whether older table versions can still be read there.
+
 ## 2.1.0 (unreleased)
 
 "MDS rules": `mds migrate` now converts MDS business rules too. No database migration and no change to the API or the app; only the ops CLI changes. See [mds-migration.md](docs/mds-migration.md#business-rules) and the [design](docs/superpowers/specs/2026-12-22-e13b-mds-rules-design.md).
