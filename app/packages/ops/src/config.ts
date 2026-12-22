@@ -126,7 +126,7 @@ export function planConfig(pkg: ConfigPackage, target: TargetState): Plan {
       if (ta.displayOrder !== a.displayOrder) change.displayOrder = a.displayOrder;
       if (ta.displayWidth !== a.displayWidth) change.displayWidth = a.displayWidth;
       if (ta.isSensitive !== a.isSensitive) change.isSensitive = a.isSensitive;
-      if (Object.keys(change).length) step('updateAttribute', { ...ref, code: a.code, ...change }, `${where}: ${Object.keys(change).join(', ')} differ`);
+      if (Object.keys(change).length) step('updateAttribute', { ...ref, code: a.code, ...change }, `${where}: ${Object.keys(change).join(', ')} differ${change.isSensitive ? '; its values in published releases are removed for good' : ''}`);
     }
   }
   const importable = referenceToImport(pkg, target);

@@ -13,7 +13,7 @@ import { writeLog } from './security-log.js';
 import { rulesUsing } from './rules.js';
 import { hierarchiesUsing, readableLevels } from './hierarchy.js';
 import { coerce, type Coerced } from './validate.js';
-import { publicationTableName } from './publication.js';
+import { blankPublished, hasPublishedColumn, lockReleases, publicationTableName } from './publication.js';
 import { refuse } from './refuse.js';
 import { fe } from './errors.js';
 
@@ -265,13 +265,8 @@ function sizeErrors(current: AttributeDto, next: AttributeDto, has: (k: string) 
 
 /** A published release table follows a widened column, so the next publish fits the longer values. */
 async function widenPublished(tx: sql.Transaction, meta: EntityMeta, f: FieldDef): Promise<void> {
-  const pub = publicationTableName(meta.modelCode, meta.code);
-  // Another model/entity pair can map to the same table name; only a table this entity published is ours.
-  const r = await tx.request().input('t', sql.NVarChar(300), pub).input('c', sql.NVarChar(64), f.code)
-    .input('m', sql.NVarChar(64), meta.modelCode).input('e', sql.NVarChar(64), meta.code)
-    .query(`SELECT 1 AS x FROM sys.columns WHERE object_id = OBJECT_ID(@t) AND name = @c
-      AND EXISTS (SELECT 1 FROM mdm.Release WHERE modelCode = @m AND entityCode = @e)`);
-  if (r.recordset.length) await tx.request().batch(`ALTER TABLE ${pub} ALTER COLUMN ${ident(f.code)} ${columnType(f)} NULL;`);
+  if (!await hasPublishedColumn(tx, meta, f.code)) return;
+  await tx.request().batch(`ALTER TABLE ${publicationTableName(meta.modelCode, meta.code)} ALTER COLUMN ${ident(f.code)} ${columnType(f)} NULL;`);
 }
 
 /** Every updateAttribute input except the key and `retired`: retiring or restoring takes none of them. */
@@ -296,7 +291,7 @@ async function setRetired(
     const used = rulesUsing(meta.rules, a.code);
     if (used.length) return fail([fe('retired', 'invalid', 'Used by business rules: {rules}. Disable or change them first', { rules: used.join(', ') })]);
     const hierarchies = hierarchiesUsing(await loadAll(db), meta.modelCode, meta.code, a.code);
-    if (hierarchies.length) return fail([fe('retired', 'invalid', 'Used by hierarchies: {hierarchies}. Change or delete them first', { hierarchies: hierarchies.join(', ') })]);
+    if (hierarchies.length) return fail([fe('retired', 'invalid', 'Used by hierarchies: {hierarchies}. Change or delete them first', { hierarchies: hierarchies.map((h) => h.code).join(', ') })]);
     // An open request may propose a value for it, which approval would then refuse as unknown.
     const open = await openRequestCount(db, meta.modelCode, meta.code);
     if (open > 0) return fail([fe('retired', 'invalid', '{open} change requests are still open', { open })]);
@@ -356,7 +351,20 @@ udf.func('updateAttribute', async (input: In<'updateAttribute'>, ctx: SqlContext
   const LOGGED = ['mandatory', 'length', 'precision', 'scale', 'defaultValue'] as const;
   const changed = LOGGED.filter((k) => (next[k] ?? null) !== (current[k] ?? null));
   const resized = changed.some((k) => k === 'length' || k === 'precision' || k === 'scale');
+  const turnsSensitive = next.isSensitive && !current.isSensitive;
+  // Both read before the transaction: under the release lock they could deadlock with a commit, which holds its model row and waits for that lock.
+  const models = turnsSensitive ? await loadAll(db) : [];
+  const rules = await loadRules(db, meta.modelCode, meta.code);
   return inTx(db, async (tx) => {
+    // Before the attribute row: a publish locks releases first and reads attributes second, so the other order could deadlock. A resize reads releases too.
+    if (turnsSensitive || resized) await lockReleases(tx);
+    if (turnsSensitive) {
+      // A hierarchy saved and published since `models` was read would keep its parents.
+      const saved = (await tx.request().query<{ updatedAt: Date }>('SELECT updatedAt FROM mdm.Hierarchy')).recordset.map((h) => h.updatedAt.toISOString());
+      if (saved.sort().join() !== models.flatMap((m) => m.hierarchies.map((h) => h.updatedAt)).sort().join()) {
+        return fail<AttributeDto>([fe(null, 'conflict', 'Someone else changed a hierarchy; try again')]);
+      }
+    }
     // The checks above ran on an unlocked read: lock the row and refuse if someone changed it since.
     const locked = await tx.request().input('eid', sql.UniqueIdentifier, meta.id).input('c', sql.NVarChar(64), current.code)
       .query<{ mandatory: boolean; length: number | null; precision: number | null; scale: number | null; defaultValue: string | null; isSensitive: boolean; retiredAt: Date | null }>(
@@ -387,14 +395,15 @@ udf.func('updateAttribute', async (input: In<'updateAttribute'>, ctx: SqlContext
       .query(`UPDATE mdm.Attribute SET name = @n, description = @d, displayOrder = @o, displayWidth = @w, isSensitive = @sens,
                 mandatory = @mand, length = @len, precision = @p, scale = @s, defaultValue = @def WHERE entityId = @eid AND code = @c`);
     if (next.isSensitive !== current.isSensitive) {
+      const releasesBlanked = turnsSensitive && await blankPublished(tx, meta, field, hierarchiesUsing(models, meta.modelCode, meta.code, current.code));
       await writeLog(tx, { byEmail: caller.email, action: 'fieldAccess', modelCode: meta.modelCode, entityCode: meta.code,
-        before: { attributeCode: current.code, isSensitive: current.isSensitive }, after: { attributeCode: current.code, isSensitive: next.isSensitive } });
+        before: { attributeCode: current.code, isSensitive: current.isSensitive }, after: { attributeCode: current.code, isSensitive: next.isSensitive, ...(releasesBlanked ? { releasesBlanked } : {}) } });
     }
     if (changed.length) {
       const pick = (a: AttributeDto) => ({ attributeCode: current.code, ...Object.fromEntries(changed.map((k) => [k, a[k] ?? null])) });
       await writeLog(tx, { byEmail: caller.email, action: 'attribute', modelCode: meta.modelCode, entityCode: meta.code, before: pick(current), after: pick(next) });
     }
-    return ok(withAccess({ ...meta, attributes: meta.attributes.map((x) => (x === current ? next : x)) }, caller, await loadRules(tx, meta.modelCode, meta.code))
+    return ok(withAccess({ ...meta, attributes: meta.attributes.map((x) => (x === current ? next : x)) }, caller, rules)
       .find((x) => x.code === next.code)!);
   });
 }, []);
