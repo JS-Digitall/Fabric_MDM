@@ -53,6 +53,7 @@ export function FieldAccessTab({ modelCode, entity, onChanged }: { modelCode: st
     setPending((cur) => ({ ...cur, [key]: access ?? '' }));
     void save(key, `${nameOf(attributeCode)}, ${ROLE_LABEL[role]}`, () => mdm('setFieldAccess', { modelCode, entityCode, attributeCode, role, access }));
   };
+  const isSaving = (code: string) => pending[`sensitive|${code}`] !== undefined;
   const setSensitive = (code: string, isSensitive: boolean) => {
     const key = `sensitive|${code}`;
     setPending((cur) => ({ ...cur, [key]: '' }));
@@ -80,10 +81,11 @@ export function FieldAccessTab({ modelCode, entity, onChanged }: { modelCode: st
             </span>
           ),
           sensitive: (
-            <input type="checkbox" className="size-4 accent-[var(--color-primary)]" aria-label={`Sensitive: ${a.name}`}
-              checked={a.isSensitive} disabled={isScope(a.code) || pending[`sensitive|${a.code}`] !== undefined}
-              aria-busy={pending[`sensitive|${a.code}`] !== undefined || undefined} aria-describedby={isScope(a.code) ? reasonId : undefined}
+            <input type="checkbox" className="size-4 accent-[var(--color-primary)] aria-busy:cursor-wait aria-busy:opacity-70" aria-label={`Sensitive: ${a.name}`}
+              checked={a.isSensitive} disabled={isScope(a.code)}
+              aria-busy={isSaving(a.code) || undefined} aria-disabled={isSaving(a.code) || undefined} aria-describedby={isScope(a.code) ? reasonId : undefined}
               onChange={(e) => {
+                if (isSaving(a.code)) return; // not `disabled`: that would drop keyboard focus
                 if (!e.target.checked) return setSensitive(a.code, false);
                 e.target.focus(); // Safari doesn't focus a clicked checkbox, and the dialog returns focus to where it was
                 setMarking(a.code);

@@ -123,7 +123,7 @@ describe('FieldAccessTab', () => {
   it.each([
     ['on', false, { ok: true, value: null }],
     ['off', true, { ok: false, errors: [{ field: null, code: 'invalid', message: 'Not allowed' }] }],
-  ])('turning sensitive %s takes no second click until the save ends', async (_, isSensitive, result) => {
+  ])('turning sensitive %s keeps focus and takes no click until the save ends', async (_, isSensitive, result) => {
     let finish = () => {};
     const saving = new Promise((resolve) => { finish = () => resolve(result); });
     mdmMock.mockImplementation(((name: string) => (name === 'getFieldAccess' ? Promise.resolve(rules) : saving)) as never);
@@ -131,13 +131,24 @@ describe('FieldAccessTab', () => {
     entity.attributes = entity.attributes.map((a) => (a.code === 'revenue' ? { ...a, isSensitive } : a));
     render(<FieldAccessTab modelCode="crm" entity={entity} onChanged={vi.fn()} />);
     const box = await screen.findByRole('checkbox', { name: 'Sensitive: Revenue' });
-    fireEvent.click(box);
-    if (!isSensitive) fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Mark as sensitive' }));
-    expect(box).toBeDisabled();
+    const act = () => {
+      fireEvent.click(box);
+      if (!isSensitive) fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Mark as sensitive' }));
+    };
+    box.focus();
+    act();
+    expect(box).toHaveFocus();
+    expect(box).toBeEnabled();
+    expect(box).toHaveAttribute('aria-disabled', 'true');
     expect(box).toHaveAttribute('aria-busy', 'true');
+    fireEvent.click(box);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(updates()).toHaveLength(1);
     finish();
-    await waitFor(() => expect(box).toBeEnabled());
-    expect(box).not.toHaveAttribute('aria-busy');
+    await waitFor(() => expect(box).not.toHaveAttribute('aria-busy'));
+    expect(box).not.toHaveAttribute('aria-disabled');
+    act();
+    expect(updates()).toHaveLength(2);
   });
 
   it('shows scope attributes with their fixed role defaults, and no access for a field without rules', async () => {
