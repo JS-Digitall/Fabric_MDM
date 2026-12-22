@@ -453,3 +453,28 @@ describe('ownership follows the user id', () => {
     await expect(other.functions.withdrawChangeRequest.invoke({ input: { id, expectedRevision: 1 } })).rejects.toThrow(/forbidden/i);
   });
 });
+
+describe('slow rule pattern', () => {
+  test('bulk approve shares one time limit across its items', async () => {
+    const ref = { modelCode: m, entityCode: 'Slow' };
+    expect((await admin.functions.createEntity.invoke({ input: { modelCode: m, code: 'Slow', name: 'Slow', isReference: false } })).ok).toBe(true);
+    expect((await admin.functions.addAttribute.invoke({ input: { ...ref, attribute: attr({ code: 'title', dataType: 'text', length: 100 }) } })).ok).toBe(true);
+    expect((await admin.functions.setEditMode.invoke({ input: { ...ref, editMode: 'approval' } })).ok).toBe(true);
+    await grant('approver.slow@example.com', 'approver', { model: m });
+    const approver = await signInAs('approver.slow@example.com');
+    const items: { id: string; expectedRevision: number }[] = [];
+    for (let i = 1; i <= 6; i++) {
+      const r = await admin.functions.submitChangeRequest.invoke({ input: { ...ref, code: `S${i}`, kind: 'create', values: { title: 'a'.repeat(40) + '!' } } });
+      items.push({ id: idOf(r), expectedRevision: 1 });
+    }
+    const saved = await admin.functions.saveBusinessRule.invoke({ input: { ...ref, name: 'Slow', enabled: true, priority: 1,
+      definition: { when: null, then: [{ kind: 'pattern', field: 'title', pattern: '^(a+)+$' }], else: [], severity: 'error' } } });
+    expect(errorsOf(saved)).toEqual([]);
+    const t = performance.now();
+    const r = await approver.functions.decideChangeRequests.invoke({ input: { decision: 'approve', items } });
+    const ms = performance.now() - t;
+    if (!r.ok) throw new Error(errorsOf(r).join());
+    expect(r.value.map((x) => (x.ok ? 'ok' : x.errors.map((e) => e.code).join()))).toEqual(Array(6).fill('rule'));
+    expect(ms).toBeLessThan(4000);
+  }, 30_000);
+});

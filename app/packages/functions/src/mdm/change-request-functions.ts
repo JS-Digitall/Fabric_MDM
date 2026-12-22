@@ -18,6 +18,7 @@ import {
   assertOpen, checkCreate, checkUpdate, context, editMember, fail, fe, inTx, insertMember, loadSnapshot, maskMember, ok, readRow, Refusal, scopeOf, statusChange,
   toMember, writeUpdate, type Channel, type Checked, type Ctx, type Open,
 } from './member-core.js';
+import { patternMatcher, type Matcher } from './pattern.js';
 import { refuse } from './refuse.js';
 
 type In<K extends keyof MdmFunctionsSchema> = MdmFunctionsSchema[K]['input']['input'];
@@ -212,7 +213,7 @@ async function apply(tx: sql.Transaction, open: Open, c: Ctx, row: RequestRow): 
 
 /** One decision in its own transaction. Anything the caller may not decide gets the answer of a missing id. */
 async function decideOne(
-  ctx: SqlContext, id: unknown, expectedRevision: unknown, decision: unknown, comment: unknown, actionId: string,
+  ctx: SqlContext, id: unknown, expectedRevision: unknown, decision: unknown, comment: unknown, actionId: string, matches?: Matcher,
 ): Promise<Result<ChangeRequestSummary>> {
   if (decision !== 'approve' && decision !== 'reject') return fail([fe('decision', 'invalid', 'Use approve or reject')]);
   const note = comment === undefined || comment === null || (decision === 'approve' && typeof comment === 'string' && !comment.trim())
@@ -221,7 +222,7 @@ async function decideOne(
   if (note !== null && typeof note !== 'string') return fail([note]);
   const v = await visibleRequest(ctx, id);
   if (!v || !canDecide(v.caller, v.meta, requestScope(v.row))) throw forbidden(id);
-  const c = await context(ctx, v.meta.modelCode, v.meta.code, 'approve');
+  const c: Ctx = { ...(await context(ctx, v.meta.modelCode, v.meta.code, 'approve')), matches };
   const key = String(v.row.id);
   return inTx(c.db, async (tx) => {
     // Only approving writes member data; a reject stays allowed while the model is locked.
@@ -246,9 +247,10 @@ udf.func('decideChangeRequests', async (input: In<'decideChangeRequests'>, ctx: 
   if (!items.every((x) => x !== null && typeof x === 'object' && typeof x.id === 'string')) return fail([fe('items', 'invalid', 'Every item needs an id')]);
   const results: BatchDecideResult[] = [];
   const actionId = randomUUID();
+  const matches = patternMatcher(); // each item loads its entity anew; the time limit is per call
   for (const { id, expectedRevision } of items) {
     try {
-      const r = await decideOne(ctx, id, expectedRevision, input.decision, input.comment, actionId);
+      const r = await decideOne(ctx, id, expectedRevision, input.decision, input.comment, actionId, matches);
       results.push(r.ok ? { id, ok: true, request: r.value } : { id, ok: false, errors: r.errors });
     } catch (e) {
       if (e instanceof Error && e.message.startsWith('Forbidden:')) {

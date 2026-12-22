@@ -3,6 +3,7 @@
 import type { AttributeDto, BusinessRuleDto, Condition, FieldError, Operand, RuleAction, ValidationIssue, ValidationStatus } from '@rayfin-app/shared';
 import type { FieldDef } from '../query.js';
 import { toField } from './catalog.js';
+import { compilePattern, patternMatcher, type Matcher } from './pattern.js';
 import { coerce } from './validate.js';
 
 export type RuleRow = { code: string; name: string | null; values: Record<string, unknown> };
@@ -20,8 +21,11 @@ const fieldsOf = (attrs: AttributeDto[]) => {
 };
 const isText = (f: FieldDef) => f.type === 'text' || f.type === 'reference';
 const blank = (v: unknown) => v === null || v === undefined || v === '';
-// shortcut: admin-authored regexes are trusted, not checked for catastrophic backtracking; upgrade to a linear-time engine if non-admins ever author rules
-const regex = (p: string) => new RegExp(p, 'i');
+// One matcher (and its time limit) per rules array, i.e. per loaded entity; a Function that loads it more than once
+// in a call (bulk approve) passes its own matcher instead.
+const matchers = new WeakMap<BusinessRuleDto[], Matcher>();
+const matcherFor = (rules: BusinessRuleDto[]) => matchers.get(rules) ?? matchers.set(rules, patternMatcher()).get(rules)!;
+class PatternTimeout { constructor(readonly field: string) {} }
 
 /** -1/0/1 comparing two coerced values of `f`'s type; null when they can't be compared. */
 function cmp(f: FieldDef, a: unknown, b: unknown): number | null {
@@ -35,7 +39,12 @@ function cmp(f: FieldDef, a: unknown, b: unknown): number | null {
 }
 
 /** The value an operand denotes, typed as `f` (text is not length-checked when only compared); undefined when it does not fit. */
-type Ctx = { get: (code: string) => unknown; field: (code: string) => FieldDef | undefined };
+type Ctx = { get: (code: string) => unknown; field: (code: string) => FieldDef | undefined; matches: Matcher };
+function matchField(ctx: Ctx, f: FieldDef, pattern: string, v: unknown): boolean {
+  const hit = ctx.matches(pattern, String(v));
+  if (hit === null) throw new PatternTimeout(f.code);
+  return hit;
+}
 function operand(ctx: Ctx, f: FieldDef, o: Operand): unknown {
   const raw = 'field' in o ? ctx.get(o.field) : o.value;
   if (blank(raw)) return null;
@@ -52,7 +61,7 @@ function test(ctx: Ctx, c: Condition): boolean {
   if (c.op === 'blank') return blank(v);
   if (c.op === 'notBlank') return !blank(v);
   if (!f) return false;
-  if (c.op === 'matches') return !blank(v) && regex(c.pattern).test(String(v));
+  if (c.op === 'matches') return !blank(v) && matchField(ctx, f, c.pattern, v);
   const cur = blank(v) ? null : coerce({ ...f, length: null }, v);
   const x = cur && cur.ok ? cur.value : null;
   if (c.op === 'between') {
@@ -77,12 +86,12 @@ function test(ctx: Ctx, c: Condition): boolean {
 
 const OP_TEXT: Record<string, string> = { eq: 'equal to', ne: 'different from', gt: 'greater than', ge: 'at least', lt: 'less than', le: 'at most' };
 
-export function evaluateRules(rules: BusinessRuleDto[], row: RuleRow, attrs: AttributeDto[], mode: 'save' | 'audit'): { row: RuleRow; errors: ValidationIssue[]; warnings: ValidationIssue[] } {
+export function evaluateRules(rules: BusinessRuleDto[], row: RuleRow, attrs: AttributeDto[], mode: 'save' | 'audit', matches: Matcher = matcherFor(rules)): { row: RuleRow; errors: ValidationIssue[]; warnings: ValidationIssue[] } {
   const field = fieldsOf(attrs);
   const work: RuleRow = { code: row.code, name: row.name, values: { ...row.values } };
   const get = (c: string) => { const k = c.toLowerCase(); return k === 'code' ? work.code : k === 'name' ? work.name : work.values[field(c)?.code ?? c]; };
   const set = (f: FieldDef, v: unknown) => { if (f.code === 'name') work.name = v as string | null; else work.values[f.code] = v; };
-  const ctx: Ctx = { get, field };
+  const ctx: Ctx = { get, field, matches };
   const errors: ValidationIssue[] = [], warnings: ValidationIssue[] = [];
 
   const ordered = rules.filter((r) => r.enabled).sort((a, b) => a.priority - b.priority || a.name.localeCompare(b.name));
@@ -94,46 +103,51 @@ export function evaluateRules(rules: BusinessRuleDto[], row: RuleRow, attrs: Att
       (forceError || d.severity === 'error' ? errors : warnings).push(i);
     };
     const fail = (a: RuleAction, template: string) => issue(field(a.field)?.code ?? a.field, template);
-    const hit = d.when === null || test(ctx, d.when);
-    for (const a of hit ? d.then : d.else) {
-      const f = field(a.field);
-      if (!f) continue;
-      const v = get(a.field);
-      switch (a.kind) {
-        case 'required': if (blank(v)) fail(a, '{field} is required'); break;
-        case 'invalid': fail(a, '{field} is not valid'); break;
-        case 'compare': {
-          // a blank value passes: `required` is the action for that
-          if (blank(v)) break;
-          const synthetic: Condition = { field: a.field, op: a.op, to: a.to };
-          if (!test(ctx, synthetic)) fail(a, `{field} must be ${OP_TEXT[a.op]} the required value`);
-          break;
-        }
-        case 'length': {
-          if (blank(v)) break;
-          const n = String(v).length;
-          if (a.min !== undefined && n < a.min) fail(a, '{field} is too short');
-          else if (a.max !== undefined && n > a.max) fail(a, '{field} is too long');
-          break;
-        }
-        case 'pattern': if (!blank(v) && !regex(a.pattern).test(String(v))) fail(a, '{field} has the wrong format'); break;
-        case 'default': case 'derive': {
-          if (a.kind === 'default' && !blank(v)) break;
-          const raw = a.kind === 'default' ? ('field' in a.to ? get(a.to.field) : a.to.value)
-            : a.parts.length === 1 ? ('field' in a.parts[0] ? get(a.parts[0].field) : a.parts[0].value)
-            : a.parts.map((p) => { const x = 'field' in p ? get(p.field) : p.value; return x === null || x === undefined ? '' : String(x); }).join('');
-          const c = blank(raw) ? { ok: true as const, value: null } : coerce(f, raw);
-          if (!c.ok) { issue(f.code, "The rule {rule} could not set {field}: the value doesn't fit", {}, true); break; }
-          if (c.value === null && f.mandatory) { issue(f.code, 'The rule {rule} could not set {field}: the value is empty', {}, true); break; }
-          const cur = blank(v) ? null : v;
-          if (mode === 'audit') {
-            const same = c.value === null || cur === null ? c.value === cur : f.type === 'int' || f.type === 'decimal' ? Number(c.value) === Number(cur) : c.value === cur;
-            if (!same) issue(f.code, "{field} would change to the rule's value");
+    try {
+      const hit = d.when === null || test(ctx, d.when);
+      for (const a of hit ? d.then : d.else) {
+        const f = field(a.field);
+        if (!f) continue;
+        const v = get(a.field);
+        switch (a.kind) {
+          case 'required': if (blank(v)) fail(a, '{field} is required'); break;
+          case 'invalid': fail(a, '{field} is not valid'); break;
+          case 'compare': {
+            // a blank value passes: `required` is the action for that
+            if (blank(v)) break;
+            const synthetic: Condition = { field: a.field, op: a.op, to: a.to };
+            if (!test(ctx, synthetic)) fail(a, `{field} must be ${OP_TEXT[a.op]} the required value`);
+            break;
           }
-          set(f, c.value);
-          break;
+          case 'length': {
+            if (blank(v)) break;
+            const n = String(v).length;
+            if (a.min !== undefined && n < a.min) fail(a, '{field} is too short');
+            else if (a.max !== undefined && n > a.max) fail(a, '{field} is too long');
+            break;
+          }
+          case 'pattern': if (!blank(v) && !matchField(ctx, f, a.pattern, v)) fail(a, '{field} has the wrong format'); break;
+          case 'default': case 'derive': {
+            if (a.kind === 'default' && !blank(v)) break;
+            const raw = a.kind === 'default' ? ('field' in a.to ? get(a.to.field) : a.to.value)
+              : a.parts.length === 1 ? ('field' in a.parts[0] ? get(a.parts[0].field) : a.parts[0].value)
+              : a.parts.map((p) => { const x = 'field' in p ? get(p.field) : p.value; return x === null || x === undefined ? '' : String(x); }).join('');
+            const c = blank(raw) ? { ok: true as const, value: null } : coerce(f, raw);
+            if (!c.ok) { issue(f.code, "The rule {rule} could not set {field}: the value doesn't fit", {}, true); break; }
+            if (c.value === null && f.mandatory) { issue(f.code, 'The rule {rule} could not set {field}: the value is empty', {}, true); break; }
+            const cur = blank(v) ? null : v;
+            if (mode === 'audit') {
+              const same = c.value === null || cur === null ? c.value === cur : f.type === 'int' || f.type === 'decimal' ? Number(c.value) === Number(cur) : c.value === cur;
+              if (!same) issue(f.code, "{field} would change to the rule's value");
+            }
+            set(f, c.value);
+            break;
+          }
         }
       }
+    } catch (e) {
+      if (!(e instanceof PatternTimeout)) throw e;
+      issue(e.field, 'The rule {rule} took too long to check {field}; ask an administrator to simplify its pattern', {}, true);
     }
   }
   return { row: mode === 'save' ? work : row, errors, warnings };
@@ -154,7 +168,7 @@ export function checkDefinition(def: unknown, attrs: AttributeDto[]): FieldError
   };
   const pattern = (p: unknown, f: FieldDef | null): void => {
     if (typeof p !== 'string' || p.length === 0 || p.length > MAX_REGEX) return void errors.push(bad(f?.code ?? null, `A pattern needs 1 to ${MAX_REGEX} characters`));
-    try { regex(p); } catch { errors.push(bad(f?.code ?? null, 'The pattern is not a valid regular expression')); }
+    try { compilePattern(p); } catch { errors.push(bad(f?.code ?? null, 'The pattern is not a valid regular expression')); }
     if (f && !isText(f)) errors.push(bad(f.code, 'Patterns apply to text fields'));
   };
   // A literal or field operand that fits the type of `f`.
