@@ -19,16 +19,16 @@ describe('patternMatcher', () => {
     for (const p of ['^(a+)+$', '^(a+)+b$', '^(a+)+c$']) expect(m(p, text)).toBeNull();
     expect(m('^b$', 'b')).toBeNull();
   });
-  test('checks that stay just under the limit use it up too', () => {
-    // grow the text until one check takes 150 ms or more on this machine (each character doubles the time)
+  test.each([[150, 2000], [25, 500]])('checks of about %i ms, under the limit, use it up too', (atLeast, limit) => {
+    // grow the text until one check takes that long on this machine (each character doubles the time)
     const probe = patternMatcher(10_000);
     const time = (v: string) => { const t = performance.now(); probe(slow, v); return performance.now() - t; };
-    let near = 'a'.repeat(16) + '!';
-    while (Math.min(time(near), time(near)) < 150) near = 'a' + near;
-    const m = patternMatcher(2000, 1), t = performance.now();
+    let near = 'a'.repeat(12) + '!';
+    while (Math.min(time(near), time(near)) < atLeast) near = 'a' + near;
+    const m = patternMatcher(limit, 1), t = performance.now();
     const results = [m(slow, near)];
     while (results.at(-1) !== null && results.length < 40) results.push(m(slow, near));
     expect([results[0], results.at(-1), m('^b$', 'b')]).toEqual([false, null, null]);
-    expect(performance.now() - t).toBeLessThan(4500);
+    expect(performance.now() - t).toBeLessThan(limit * 2 + 500);
   }, 30_000);
 });

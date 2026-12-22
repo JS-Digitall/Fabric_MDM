@@ -13,7 +13,7 @@ export function patternMatcher(limitMs = 1000, maxTimeouts = 3): Matcher {
   // shortcut: one guarded call per value (about 0.2 ms); check in batches if the load test shows Validate all is too slow
   const script = new vm.Script('re.test(v)');
   const compiled = new Map<string, RegExp | null>(); // null = timed out
-  let lost = 0; // ms spent on slow checks; checks under 100 ms add nothing, so long harmless runs are not stopped
+  let lost = 0; // ms spent on slow checks; checks under 10 ms add nothing, so long harmless runs are not stopped
   return (pattern, value) => {
     if (lost >= maxTimeouts * limitMs) return null;
     let re = compiled.get(pattern);
@@ -25,7 +25,7 @@ export function patternMatcher(limitMs = 1000, maxTimeouts = 3): Matcher {
     try {
       const hit = script.runInContext(context, { timeout: limitMs }) as boolean;
       const ms = performance.now() - start;
-      if (ms >= 100) lost += ms;
+      if (ms >= 10) lost += ms;
       return hit;
     } catch (e) {
       // not an `instanceof Error` here: it comes from the other realm
