@@ -6,8 +6,10 @@ import { prepareDatabase } from './bootstrap.js';
 
 export type SqlContext = RayfinContext<Record<string, never>, AudienceType.Sql>;
 
+/** The driver's default of 15 s is too short for publishing and migrating large entities. */
+export const REQUEST_TIMEOUT_MS = 230_000;
 /** A pool replaced by a token refresh stays open this long for requests still running on it. */
-const RETIRE_AFTER_MS = 60_000;
+export const RETIRE_AFTER_MS = 240_000;
 
 let localPool: Promise<sql.ConnectionPool> | undefined;
 let tokenPool: { pool: Promise<sql.ConnectionPool>; expiresAt: number | null } | undefined;
@@ -33,7 +35,7 @@ export function setting(ctx: SqlContext, name: string): string | undefined {
 export function getPool(ctx: SqlContext): Promise<sql.ConnectionPool> {
   const local = setting(ctx, 'MDM_SQL_CONNECTION');
   if (local) {
-    localPool ??= new sql.ConnectionPool(local).connect().catch((e) => {
+    localPool ??= new sql.ConnectionPool(localConfig(local)).connect().catch((e) => {
       localPool = undefined;
       throw e;
     });
@@ -69,12 +71,21 @@ async function connectWithToken(ctx: SqlContext, token: string): Promise<sql.Con
   const server = setting(ctx, 'MDM_SQL_SERVER');
   const database = setting(ctx, 'MDM_SQL_DATABASE');
   if (!server || !database) throw new Error('MDM_SQL_SERVER and MDM_SQL_DATABASE must be set (rayfin secret set)');
-  return new sql.ConnectionPool({
+  return new sql.ConnectionPool(tokenConfig(server, database, token)).connect();
+}
+
+export function localConfig(connectionString: string): sql.config {
+  return { ...sql.ConnectionPool.parseConnectionString(connectionString), requestTimeout: REQUEST_TIMEOUT_MS };
+}
+
+export function tokenConfig(server: string, database: string, token: string): sql.config {
+  return {
     server,
     database,
+    requestTimeout: REQUEST_TIMEOUT_MS,
     options: { encrypt: true },
     authentication: { type: 'azure-active-directory-access-token', options: { token } },
-  }).connect();
+  };
 }
 
 export type { Role };
