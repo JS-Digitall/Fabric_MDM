@@ -16,7 +16,11 @@ function describe(e: SecurityLogEntry): string {
     type Settings = { editMode?: string; scopeAttrs?: (string | null)[] };
     const before = e.before as Settings;
     const after = e.after as Settings;
-    const scope = (s: Settings) => s.scopeAttrs?.filter(Boolean).join(', ') || 'none';
+    // Slot positions matter (grant scope values are positional): only trailing empty slots are dropped.
+    const scope = (s: Settings) => {
+      const slots = s.scopeAttrs ?? [];
+      return slots.some(Boolean) ? slots.map((c) => c ?? '–').join(', ').replace(/(, –)+$/, '') : 'none';
+    };
     return after.editMode ? `Edit mode: ${before.editMode} → ${after.editMode}` : `Row scope: ${scope(before)} → ${scope(after)}`;
   }
   if (e.action === 'retention' && v && Array.isArray(v.categories)) {

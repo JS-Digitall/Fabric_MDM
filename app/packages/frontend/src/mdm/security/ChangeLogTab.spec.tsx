@@ -57,6 +57,14 @@ describe('ChangeLogTab', () => {
     expect(screen.getAllByText('Entity settings')).toHaveLength(2);
   });
 
+  it('keeps row scope positions when a slot moves', async () => {
+    mdmMock.mockResolvedValue({ entries: [
+      entry(1, { action: 'entity', before: { scopeAttrs: ['region', null, null] }, after: { scopeAttrs: [null, 'region', null] } }),
+    ], next: null } as never);
+    render(<ChangeLogTab modelCode="crm" />);
+    expect(await screen.findByText('Row scope: region → –, region')).toBeVisible();
+  });
+
   it('describes lock, unlock and commit in words', async () => {
     const lock = { by: 'boss@example.com', at: '2026-12-16T09:00:00.000Z', note: 'Month-end close' };
     mdmMock.mockResolvedValue({ entries: [
