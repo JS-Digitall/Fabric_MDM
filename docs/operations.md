@@ -134,7 +134,7 @@ Marking an attribute sensitive removes its values from every published release a
 
 - copies already taken out of the Lakehouse;
 - old files that OneLake keeps for a while after a change;
-- releases of a hierarchy that was deleted or stopped using the attribute before it was marked: its parents stay, because releases don't record the definition they were built from.
+- releases of a hierarchy that was deleted or stopped using the attribute before it was marked: its parents stay, because releases don't record the definition they were built from. The same holds for the upgrade to 2.2, which clears attributes that are already sensitive: releases of hierarchies deleted before it keep their parents too.
 
 In a hierarchy that steps over the same entity more than once, the parents of all that entity's rows are cleared, not only those from the sensitive attribute.
 

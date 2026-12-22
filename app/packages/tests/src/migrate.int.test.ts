@@ -113,12 +113,14 @@ test('v14 keys bulk notification marks by model and entity', async () => {
   expect(c.recordset[0].m).not.toBeNull();
 });
 
-test('v19 clears sensitive values after the new constraint', () => {
-  expect(MIGRATIONS.find((x) => x.version === 19)!.batches.at(-1)).toBe(BLANK_SENSITIVE_BATCH);
+test('v19 locks models before releases, then clears sensitive values after the new constraint', () => {
+  const { batches } = MIGRATIONS.find((x) => x.version === 19)!;
+  expect(batches.slice(0, 2)).toEqual(['SELECT TOP 1 1 AS x FROM mdm.Model WITH (TABLOCK, HOLDLOCK)', 'SELECT TOP 1 1 AS x FROM mdm.Release WITH (TABLOCKX, HOLDLOCK)']);
+  expect(batches.at(-1)).toBe(BLANK_SENSITIVE_BATCH);
 });
 
 // 60 s: the first calls may meet a backend that is still warming up.
-/** Category and Product (color, price, note, category) with two members, hierarchy Cats = Product by category; nothing published. */
+/** Category and Product (color, price, note, since, stock, listed, category) with two members, hierarchy Cats = Product by category; nothing published. */
 async function sensitiveFixture() {
   await grant('admin@example.com', 'administrator');
   const { functions: f } = await signInAs('admin@example.com');
@@ -133,11 +135,14 @@ async function sensitiveFixture() {
   await add({ code: 'color', dataType: 'text', length: 20 });
   await add({ code: 'price', dataType: 'decimal', precision: 18, scale: 3 });
   await add({ code: 'note', dataType: 'text' });
+  await add({ code: 'since', dataType: 'date' });
+  await add({ code: 'stock', dataType: 'int' });
+  await add({ code: 'listed', dataType: 'bool' });
   await add({ code: 'category', dataType: 'reference', reference: { modelCode: m, entityCode: 'Category' } });
   const db = await sqlAdmin();
   await db.request().batch(`INSERT INTO [${m}].[Category] (code, name, status) VALUES ('C1', 'Fruit', 'active');
-    INSERT INTO [${m}].[Product] (code, name, status, color, price, note, category) VALUES
-      ('P1', 'Apple', 'active', 'red', 1.5, 'n1', 'C1'), ('P2', 'Pear', 'active', 'green', 2.125, 'n2', 'C1')`);
+    INSERT INTO [${m}].[Product] (code, name, status, color, price, note, since, stock, listed, category) VALUES
+      ('P1', 'Apple', 'active', 'red', 1.5, 'n1', '2026-01-02', 7, 1, 'C1'), ('P2', 'Pear', 'active', 'green', 2.125, 'n2', '2026-01-03', 8, 0, 'C1')`);
   await must(f.saveHierarchy.invoke({
     input: { modelCode: m, code: 'Cats', name: 'Cats', leaf: { modelCode: m, entityCode: 'Product' }, steps: [{ attributeCode: 'category' }] },
   }));
@@ -161,23 +166,25 @@ test('v19 clears what was published before an attribute became sensitive', async
   await publish();
   await db.request().batch(markAll);
   const types = (await db.request().query(columns)).recordset;
-  const rows = async () => (await db.request().query(`SELECT releaseNumber, code, name, color, price, note, category FROM [pub].[${m}_Product] ORDER BY releaseNumber, code`)).recordset;
+  const rows = async () => (await db.request().query(`SELECT releaseNumber, code, name, color, price, note, since, stock, listed, category FROM [pub].[${m}_Product] ORDER BY releaseNumber, code`)).recordset;
   const before = await rows();
-  expect(before[0]).toMatchObject({ color: 'red', price: 1.5, note: 'n1', category: 'C1' });
+  const blank = { color: null, price: null, note: null, since: null, stock: null, listed: null, category: null };
+  expect(before[0]).toMatchObject({ color: 'red', price: 1.5, note: 'n1', since: new Date('2026-01-02'), stock: 7, listed: true, category: 'C1' });
 
   await db.request().batch(BLANK_SENSITIVE_BATCH);
 
-  expect(await rows()).toEqual(before.map((r) => ({ ...r, color: null, price: null, note: null, category: null })));
+  expect(await rows()).toEqual(before.map((r) => ({ ...r, ...blank })));
   expect((await db.request().query(columns)).recordset).toEqual(types);
   expect((await db.request().query(`SELECT DISTINCT code, name, parentLevel, parentCode FROM [pub].[${m}_Cats] ORDER BY code`)).recordset).toEqual(
     [['C1', 'Fruit'], ['P1', 'Apple'], ['P2', 'Pear']].map(([code, name]) => ({ code, name, parentLevel: null, parentCode: null })));
   const entries = (await db.request().query(log)).recordset;
   expect(entries.map((e) => ({ ...e, before: JSON.parse(e.before), after: JSON.parse(e.after) })).sort((a, b) => a.after.attributeCode.localeCompare(b.after.attributeCode)))
-    .toEqual(['category', 'color', 'note', 'price'].map((attributeCode) => ({ byEmail: 'upgrade', action: 'fieldAccess', entityCode: 'Product',
+    .toEqual(['category', 'color', 'listed', 'note', 'price', 'since', 'stock'].map((attributeCode) => ({ byEmail: 'upgrade', action: 'fieldAccess', entityCode: 'Product',
       before: { attributeCode, isSensitive: true }, after: { attributeCode, isSensitive: true, releasesBlanked: true } })));
 
-  await db.request().batch(BLANK_SENSITIVE_BATCH); // harmless
-  expect(await rows()).toEqual(before.map((r) => ({ ...r, color: null, price: null, note: null, category: null })));
+  await db.request().batch(BLANK_SENSITIVE_BATCH); // harmless, but the columns are replaced and logged again
+  expect((await db.request().query(log)).recordset.length).toBe(2 * entries.length);
+  expect(await rows()).toEqual(before.map((r) => ({ ...r, ...blank })));
   expect((await db.request().query(columns)).recordset).toEqual(types);
 }, 60_000);
 
@@ -196,17 +203,20 @@ test('v19 skips what it cannot match and still clears the rest', async () => {
   const tx = db.transaction();
   await tx.begin();
   try {
-    const definitions = ['not json', '', '5', '[]', '{}', '{"steps":null}', '{"steps":"category"}', '{"steps":["category",null,1]}', '{"steps":[["category"]]}',
-      '{"steps":[{"attributeCode":5},{"attributeCode":{"a":1}},{}]}', `{"steps":[{"attributeCode":"${'x'.repeat(9000)}"}]}`];
+    const leaf = `"leaf":{"modelCode":"${m}","entityCode":"Product"}`, step = '{"attributeCode":"category"}';
+    const definitions = ['not json', '', '5', '[]', '{}', `{${leaf}}`, `{"steps":[${step}]}`, `{"leaf":"Product","steps":[${step}]}`,
+      `{"leaf":{"modelCode":"${m}","entityCode":"Nope"},"steps":[${step}]}`,
+      ...['null', '[]', '"category"', `{"a":${step}}`, '["category",null,1]', `[[${step}]]`, '[{"attributeCode":5},{"attributeCode":{"a":1}},{}]', '[{"attributeCode":"CATEGORY"}]',
+        `[{"attributeCode":"${'x'.repeat(9000)}"}]`, `[${step},{"attributeCode":"nope"}]`, `[${step},{}]`, `[${Array(200).fill(step).join()}]`].map((x) => `{${leaf},"steps":${x}}`)];
     for (const [i, d] of definitions.entries()) {
       await tx.request().input('d', d).batch(`INSERT INTO mdm.Hierarchy (modelId, code, name, definition, updatedBy) SELECT id, 'Bad${i}', 'Bad', @d, 'x' FROM mdm.Model WHERE code = '${m}';
         INSERT INTO mdm.HierarchyRelease (modelCode, hierarchyCode, number, publishedBy, nodeCount) VALUES ('${m}', 'Bad${i}', 1, 'x', 3);
         SELECT * INTO [pub].[${m}_Bad${i}] FROM [pub].[${m}_Cats]`);
     }
     // Gone: a hierarchy release without its table. Foreign: a table of that name, but not published by this hierarchy. Category: a release without its table.
-    // Product and the step in other letter case. publishedAt: an attribute code that is a fixed column of the release.
+    // Product and Upper in other letter case. publishedAt: an attribute code that is a fixed column of the release.
     await tx.request().batch(`INSERT INTO mdm.Hierarchy (modelId, code, name, definition, updatedBy)
-        SELECT m.id, c.code, 'x', '{"steps":[{"attributeCode":"CATEGORY"}]}', 'x' FROM mdm.Model m CROSS JOIN (VALUES ('Gone'), ('Foreign'), ('Upper')) c(code) WHERE m.code = '${m}';
+        SELECT m.id, c.code, 'x', '{"leaf":{"modelCode":"${m}","entityCode":"PRODUCT"},"steps":[${step}]}', 'x' FROM mdm.Model m CROSS JOIN (VALUES ('Gone'), ('Foreign'), ('Upper')) c(code) WHERE m.code = '${m}';
       INSERT INTO mdm.HierarchyRelease (modelCode, hierarchyCode, number, publishedBy, nodeCount) VALUES ('${m}', 'Gone', 1, 'x', 3), ('${m}', 'UPPER', 1, 'x', 3);
       SELECT * INTO [pub].[${m}_Foreign] FROM [pub].[${m}_Cats];
       SELECT * INTO [pub].[${m}_Upper] FROM [pub].[${m}_Cats];
@@ -224,13 +234,61 @@ test('v19 skips what it cannot match and still clears the rest', async () => {
     await tx.request().batch(BLANK_SENSITIVE_BATCH);
 
     const cleared = (await tx.request().query(log)).recordset.map((e) => JSON.parse(e.after).attributeCode);
-    expect(cleared.sort()).toEqual(['category', 'color', 'note', 'price']);
+    expect(cleared.sort()).toEqual(['category', 'color', 'listed', 'note', 'price', 'since', 'stock']);
     const parents = async (h: string) => (await tx.request().query(`SELECT COUNT(parentCode) AS n FROM [pub].[${m}_${h}]`)).recordset[0].n;
     for (const h of ['Cats', 'Upper']) expect(await parents(h)).toBe(0);
     for (const h of ['Foreign', ...definitions.map((_, i) => `Bad${i}`)]) expect(await parents(h)).toBe(2);
     expect((await tx.request().query(`SELECT color FROM [pub].[${m}_Pro_duct] ORDER BY code`)).recordset).toEqual([{ color: 'red' }, { color: 'green' }]);
     expect((await tx.request().query(`SELECT code, color FROM [pub].[${m}_Product] WHERE releaseNumber = 1 AND publishedAt IS NOT NULL ORDER BY code`)).recordset)
       .toEqual([{ code: 'P1', color: null }, { code: 'P2', color: null }]);
+  } finally {
+    await tx.rollback().catch(() => undefined);
+  }
+}, 60_000);
+
+test('v19 clears only the parents a sensitive step produced', async () => {
+  const m = uniqueCode('V19G');
+  const tx = (await sqlAdmin()).transaction();
+  await tx.begin();
+  try {
+    const attribute = (entity: string, code: string, target: string | null) => tx.request().batch(`INSERT INTO mdm.Attribute (entityId, code, name, dataType, referenceEntityId)
+      SELECT e.id, '${code}', 'x', '${target ? 'reference' : 'text'}', (SELECT id FROM mdm.Entity WHERE modelId = m.id AND code = '${target}')
+      FROM mdm.Entity e JOIN mdm.Model m ON m.id = e.modelId WHERE m.code = '${m}' AND e.code = '${entity}'`);
+    const hierarchy = (code: string, entityCode: string, ...steps: string[]) => tx.request().input('d', JSON.stringify({ leaf: { modelCode: m, entityCode }, steps: steps.map((attributeCode) => ({ attributeCode })) }))
+      .batch(`INSERT INTO mdm.Hierarchy (modelId, code, name, definition, updatedBy) SELECT id, '${code}', 'x', @d, 'x' FROM mdm.Model WHERE code = '${m}';
+        INSERT INTO mdm.HierarchyRelease (modelCode, hierarchyCode, number, publishedBy, nodeCount) VALUES ('${m}', '${code}', 1, 'x', 4);
+        SELECT * INTO [pub].[${m}_${code}] FROM (VALUES (1, 0, N'${m}', N'Store', N'S1', 1, N'C1'), (1, 1, N'${m}', N'City', N'C1', 2, N'R1'),
+          (1, 2, N'${m}', N'Region', N'R1', 2, N'R0'), (1, 2, N'${m}', N'Region', N'R0', NULL, NULL)) v(releaseNumber, level, modelCode, entityCode, code, parentLevel, parentCode)`);
+    await tx.request().batch(`INSERT INTO mdm.Model (code, name) VALUES ('${m}', 'x');
+      INSERT INTO mdm.Entity (modelId, code, name) SELECT m.id, c.code, 'x' FROM mdm.Model m CROSS JOIN (VALUES ('Store'), ('City'), ('Region')) c(code) WHERE m.code = '${m}'`);
+    await attribute('Region', 'parent', 'Region');
+    await attribute('City', 'region', 'Region');
+    await attribute('Store', 'city', 'City');
+    await attribute('Store', 'region', null); // sensitive too, but no step of Geo
+    await hierarchy('Geo', 'Store', 'city', 'region', 'parent');
+    await hierarchy('Cities', 'City', 'region');
+    await hierarchy('Broken', 'City', 'region', 'parent', 'parent'); // a recursive step must be the last
+    const all = [['C1', 'R1'], ['R0', null], ['R1', 'R0'], ['S1', 'C1']];
+    const parents = async (h: string) => (await tx.request().query(`SELECT code, parentLevel, parentCode FROM [pub].[${m}_${h}] ORDER BY code`)).recordset
+      .map((r) => { expect(r.parentLevel === null).toBe(r.parentCode === null); return [r.code, r.parentCode]; });
+    const log = async () => (await tx.request().query(`SELECT entityCode, [after] FROM mdm.SecurityLog WHERE modelCode = '${m}' ORDER BY id`)).recordset
+      .map((r) => `${r.entityCode}.${JSON.parse(r.after).attributeCode}`);
+    const markAndRun = (entity: string, code: string) => tx.request().batch(`UPDATE a SET isSensitive = 1 FROM mdm.Attribute a JOIN mdm.Entity e ON e.id = a.entityId JOIN mdm.Model m ON m.id = e.modelId
+      WHERE m.code = '${m}' AND e.code = '${entity}' AND a.code = '${code}'`).then(() => tx.request().batch(BLANK_SENSITIVE_BATCH));
+
+    await markAndRun('Store', 'region');
+    expect(await parents('Geo')).toEqual(all);
+    expect(await log()).toEqual([]);
+
+    await markAndRun('City', 'region');
+    expect(await parents('Geo')).toEqual([['C1', null], ['R0', null], ['R1', 'R0'], ['S1', 'C1']]);
+    expect(await parents('Cities')).toEqual([['C1', null], ['R0', null], ['R1', 'R0'], ['S1', 'C1']]);
+    expect(await log()).toEqual(['City.region']);
+
+    await markAndRun('Region', 'parent');
+    expect(await parents('Geo')).toEqual([['C1', null], ['R0', null], ['R1', null], ['S1', 'C1']]);
+    expect(await parents('Broken')).toEqual(all);
+    expect(await log()).toEqual(['City.region', 'Region.parent']);
   } finally {
     await tx.rollback().catch(() => undefined);
   }

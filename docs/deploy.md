@@ -83,6 +83,11 @@ All commands run from `app/`.
 
 To update an environment later, repeat step 2. Migrations run on the next call. Migration v9 builds indexes on every existing entity table at the first cold start after the upgrade, which can take a while on large tables.
 
+Migration v19 (release 2.2) removes the values of attributes that are already sensitive from every published release, for good:
+- **Time:** entity releases take about as long for one release as for fifty (1,000,000 rows: 0.5 s). Hierarchy releases take longer the more rows they have: 1,000,000 rows of one hierarchy took 29 s. Both were measured on a local SQL Server, not on Fabric. The upgrade fails, and the app does not start, if clearing needs more than 230 s; with many millions of hierarchy rows, prune old releases before upgrading ([operations.md](operations.md)).
+- **During the upgrade, do not publish and do not change the *Sensitive* setting on an instance that still runs the older version:** it does not clear releases. If it happened, untick and tick *Sensitive* again on the new version.
+- **An index, statistic, constraint or schema-bound view that someone added to a column of a release table stops the upgrade,** and the app does not start. Drop it, then call again.
+
 ## Verify a deployment
 
 ```powershell
