@@ -10,7 +10,7 @@ import { codeError, nameError } from './catalog-functions.js';
 import { buildTree, lookupIn, pageOf, readableLevels, resolveLevels, type Level, type LevelRow, type Tree } from './hierarchy.js';
 import { fail, fe, inTx, ok, scopeOf, table } from './member-core.js';
 import { emit } from './outbox.js';
-import { publicationTableName, tableHolder } from './publication.js';
+import { publicationTableName, sensitiveNow, tableHolder } from './publication.js';
 import { refuse } from './refuse.js';
 import { writeLog } from './security-log.js';
 
@@ -173,11 +173,6 @@ udf.func('publishHierarchy', async (input: In<'publishHierarchy'>, ctx: SqlConte
   if ('errors' in r) return fail(r.errors);
   // As save: the publisher must read every level's entity, or a hierarchy crossing models would publish members they cannot read.
   if (!readableLevels(caller, h, models)) throw refuse(`Forbidden: read on every level of ${h.code}`);
-  const sensitive = sensitiveStep(r.levels, lookup);
-  if (sensitive) {
-    return fail([fe('hierarchyCode', 'invalid', 'Attribute {entity}.{attribute} is sensitive, so hierarchy {hierarchyCode} cannot be published',
-      { ...sensitive, hierarchyCode: h.code })]);
-  }
   return inTx(db, (tx) => publishHierarchyTx(tx, { modelCode: model.code, code: h.code, levels: r.levels }, caller.email, note, null));
 });
 
@@ -206,6 +201,14 @@ export async function publishHierarchyTx(
   const head = await rq().query<{ n: number; at: Date }>(`SELECT ISNULL(MAX(number), 0) + 1 AS n, CAST(SYSUTCDATETIME() AS datetime2(3)) AS at
     FROM mdm.HierarchyRelease WITH (UPDLOCK, HOLDLOCK) WHERE modelCode = @m AND hierarchyCode = @h`);
   const { n: number, at } = head.recordset[0];
+  for (const l of h.levels) {
+    const sensitive = await sensitiveNow(tx, l.modelCode, l.entityCode);
+    const attribute = [l.up, l.self].find((a) => a !== null && sensitive.has(a.toLowerCase()));
+    if (attribute) {
+      return fail<HierarchyReleaseDto>([fe('hierarchyCode', 'invalid', 'Attribute {entity}.{attribute} is sensitive, so hierarchy {hierarchyCode} cannot be published',
+        { entity: l.entityCode, attribute, hierarchyCode: h.code })]);
+    }
+  }
   const nodes = (await loadTree(tx, h.levels, null)).rows();
   await tx.request().input('t', sql.NVarChar(300), target).query(`IF OBJECT_ID(@t) IS NULL CREATE TABLE ${target} (
     [releaseNumber] int NOT NULL, [publishedAt] datetime2(3) NOT NULL, [level] int NOT NULL, [modelCode] nvarchar(64) NOT NULL,

@@ -102,6 +102,16 @@ describe('planConfig (B-31)', () => {
     ]);
   });
 
+  test('marking an attribute sensitive says that published values are removed; unmarking does not', () => {
+    const warning = /isSensitive differ; its values in published releases are removed for good$/;
+    const on = targetOf(pkg());
+    on.catalog.models[1].entities[0].attributes[1].isSensitive = false; // creditLimit is sensitive in the package
+    expect(planConfig(pkg(), on).steps.map((s) => s.why)).toEqual([expect.stringMatching(warning)]);
+    const off = targetOf(pkg());
+    off.catalog.models[0].entities[0].attributes[0].isSensitive = true;
+    expect(planConfig(pkg(), off).steps.map((s) => s.why)).toEqual(['GEO.Country.iso2: isSensitive differ']);
+  });
+
   test('a target field rule missing from the package goes back to the default', () => {
     const t = targetOf(pkg());
     t.rules['GEO.Country'].push({ attributeCode: 'iso2', role: 'steward', access: 'read', isDefault: false });

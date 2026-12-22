@@ -8,7 +8,7 @@ import type { EntityMeta } from './catalog.js';
 import { ident } from '../query.js';
 import { context, fail, fe, inTx, ok, table } from './member-core.js';
 import { emit } from './outbox.js';
-import { publicationColumns, publicationTableName, tableHolder } from './publication.js';
+import { publicationColumns, publicationTableName, sensitiveNow, tableHolder } from './publication.js';
 
 type In<K extends keyof MdmFunctionsSchema> = MdmFunctionsSchema[K]['input']['input'];
 
@@ -34,7 +34,6 @@ udf.func('publishEntity', async (input: In<'publishEntity'>, ctx: SqlContext): P
 export async function publishEntityTx(tx: sql.Transaction, meta: EntityMeta, by: string, note: string | null, modelVersion: number | null): Promise<Result<ReleaseDto>> {
   const { modelCode: model, code: entity } = meta;
   const target = publicationTableName(model, entity);
-  const cols = publicationColumns(meta.attributes);
   const rq = () => tx.request().input('m', sql.NVarChar(64), model).input('e', sql.NVarChar(64), entity);
   // Serialises publishes of one entity: the range lock covers "no release yet" too.
   const head = await rq().query<{ n: number; at: Date }>(`SELECT ISNULL(MAX(number), 0) + 1 AS n, CAST(SYSUTCDATETIME() AS datetime2(3)) AS at
@@ -42,6 +41,8 @@ export async function publishEntityTx(tx: sql.Transaction, meta: EntityMeta, by:
   const holder = await tableHolder(tx, model, entity, 'entity');
   if (holder) return fail<ReleaseDto>([fe('entityCode', 'conflict', 'Table pub.{model}_{entity} already holds releases of {holder}', { model, entity, holder })]);
   const { n: number, at } = head.recordset[0];
+  const sensitive = await sensitiveNow(tx, model, entity);
+  const cols = publicationColumns(meta.attributes.filter((a) => !sensitive.has(a.code.toLowerCase())));
   const exists = await tx.request().input('t', sql.NVarChar(300), target).query<{ name: string }>('SELECT name FROM sys.columns WHERE object_id = OBJECT_ID(@t)');
   if (!exists.recordset.length) {
     await tx.request().query(`CREATE TABLE ${target} (
