@@ -124,9 +124,9 @@ describe('order, splitting, else, status', () => {
   });
 
   test('a rule with several kinds of action is split and reported', () => {
-    const { rules, report } = convert({ when: one(RED), then: [INVALID, CHANGE, DEFAULT] });
+    const { rules, report } = convert({ when: one({ ...RED, attr: 'Class' }), then: [INVALID, CHANGE, DEFAULT] });
     expect(rules.map((r) => r.name)).toEqual(['R (defaults)', 'R (changes)', 'R (checks)']);
-    expect(rules.every((r) => JSON.stringify(r.definition.when) === JSON.stringify(red))).toBe(true);
+    expect(rules.every((r) => JSON.stringify(r.definition.when) === JSON.stringify({ ...red, field: 'Class' }))).toBe(true);
     expect(report).toEqual([expect.objectContaining({ kind: 'changed', object: 'business rule E.R', detail: expect.stringContaining('split into 3') })]);
   });
 
@@ -167,6 +167,50 @@ describe('order, splitting, else, status', () => {
   });
 });
 
+// Each part of a split rule tests the condition again, on the row as the parts before it left it.
+describe('a split rule whose earlier part changes what its condition reads is skipped', () => {
+  const blank = one({ op: 'IsEqual', attr: 'Color', args: ['blank'] });
+  const color: Item = { op: 'DefaultsToValue', attr: 'Color', args: [{ value: 'Red' }] };
+  const joined = (attr: string): Item => ({ op: 'DefaultsToConcatenatedValue', attr, args: [{ attr: 'Class' }, { value: 'x' }] });
+  test.each<[string, Partial<Rule>]>([
+    ['same kind of action', { when: blank, then: [color, joined('Name')] }],
+    ['then and else', { when: blank, then: [joined('Color')], else: [joined('Name')] }],
+    ['a default, then a change', { when: blank, then: [color], else: [{ op: 'EqualsValue', attr: 'Class', args: [{ value: 'X' }] }] }],
+    ['a default, then a check', { when: blank, then: [color, INVALID] }],
+  ])('%s', (_, rule) => {
+    const { rules, report } = convert(rule);
+    expect(rules).toEqual([]);
+    expect(report).toEqual([expect.objectContaining({ kind: 'notMigrated', detail: expect.stringMatching(/changes Color/) })]);
+  });
+
+  test('it still converts when only the last part writes the field, or nothing is split', () => {
+    expect(convert({ when: blank, then: [color] }).rules).toHaveLength(1);
+    expect(convert({ when: blank, then: [{ op: 'DefaultsToValue', attr: 'Class', args: [{ value: 'H' }] }, { op: 'EqualsValue', attr: 'Color', args: [{ value: 'Red' }] }] }).rules).toHaveLength(2);
+  });
+});
+
+describe('patterns', () => {
+  const pat = (value: string) => convert({ when: one({ op: 'ContainsPattern', attr: 'Color', args: [{ value }] }) });
+  test.each(['^[A-Z]{2}-[0-9]{4}$', '^(?:a|b)+$', '^(?=x)(?<y>x)$', '[\\]\\-[]', '^\\d+$', '[a\\-[]'])('%s converts, enabled', (p) => {
+    const { rules, report } = pat(p);
+    expect(rules.map((r) => r.enabled)).toEqual([true]);
+    expect(report).toEqual([]);
+  });
+  test.each(['[]a]', '^[^]a]+$', '(?i:abc)', '(?-i:abc)', '(a)|b\\1', '[a-z-[aeiou]]'])('%s is skipped: .NET reads it differently', (p) => {
+    const { rules, report } = pat(p);
+    expect(rules).toEqual([]);
+    expect(report).toEqual([expect.objectContaining({ kind: 'notMigrated', detail: expect.stringMatching(/pattern/) })]);
+  });
+  test.each(['^\\w+$', '\\bRed', '[\\W]', '\\B'])('%s arrives disabled: letters outside A to Z count differently', (p) => {
+    const { rules, report } = pat(p);
+    expect(rules.map((r) => r.enabled)).toEqual([false]);
+    expect(report).toEqual([expect.objectContaining({ kind: 'changed', detail: expect.stringMatching(/A to Z/) })]);
+  });
+  test('an action pattern is treated the same', () => {
+    expect(convert({ then: [{ op: 'MustContainPattern', attr: 'Color', args: [{ value: '^\\w+$' }] }] }).rules.map((r) => r.enabled)).toEqual([false]);
+  });
+});
+
 describe('skipped whole and reported', () => {
   const when = (op: string, attr: Item['attr'], ...args: NonNullable<Item['args']>) => ({ when: one({ op, attr, args }) });
   const then = (op: string, attr: Item['attr'], ...args: NonNullable<Item['args']>) => ({ then: [INVALID, { op, attr, args }] });
@@ -182,6 +226,7 @@ describe('skipped whole and reported', () => {
     ['text comparison against Blank', when('Contains', 'Color', 'blank'), /blank/i],
     ['a check ordering against Blank', then('MustBeLessThan', 'Amount', 'blank'), /blank/i],
     ['a number with too many decimals', then('EqualsValue', 'Amount', { value: '7.5' }), /7\.5/],
+    ['a number with too many digits', when('IsEqual', 'Amount', { value: '9'.repeat(39) }), /does not fit/],
     ['a number that is not one', when('IsEqual', 'Amount', { value: 'many' }), /many/],
     ['a date with a time', when('IsEqual', 'Day', { value: '2020-01-31T10:00:00' }), /2020-01-31T10/],
     ['a date in another format', when('IsEqual', 'Day', { value: '1/31/2020' }), /1\/31\/2020/],
@@ -212,6 +257,12 @@ describe('skipped whole and reported', () => {
     let n: Node = one(RED);
     for (let i = 0; i < 6; i++) n = { op: 'Or', children: [n, { op: 'And', children: [n, one(INVALID_COND)] }] };
     expect(convert({ when: n }).report).toEqual([expect.objectContaining({ kind: 'notMigrated', detail: expect.stringMatching(/nested/) })]);
+  });
+
+  test('a condition in the MDS text that is missing from the package', () => {
+    const { rules, report } = convert({ when: { op: 'NotSpecified' } });
+    expect(rules).toEqual([]);
+    expect(report).toEqual([expect.objectContaining({ kind: 'notMigrated', detail: expect.stringMatching(/condition is missing/) })]);
   });
 
   test('a rule on consolidated members', () => {

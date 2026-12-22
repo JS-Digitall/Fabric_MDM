@@ -57,7 +57,7 @@ export function br(r: Rule): string {
   const arg = (x: Arg) => x === 'blank' ? '<a:anyType i:type="a:BRBlankArgument"><a:PropertyName>Value</a:PropertyName></a:anyType>'
     : 'attr' in x ? attrArg(x.attr, 'Value', 'anyType')
     : 'memberCode' in x ? `<a:anyType i:type="a:BRAttributeValueArgument"><a:PropertyName>Value</a:PropertyName><a:AttributeCode>${x.memberCode}</a:AttributeCode></a:anyType>`
-    : `<a:anyType i:type="a:BRFreeformArgument"><a:PropertyName>${x.as ?? 'Value'}</a:PropertyName><a:Value>${x.value}</a:Value></a:anyType>`;
+    : `<a:anyType i:type="a:BRFreeformArgument"><a:PropertyName>${x.as ?? 'Value'}</a:PropertyName><a:Value>${x.value.replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</a:Value></a:anyType>`;
   const items = (tag: string, xs: Item[]) => xs.map((x, i) => `<a:${tag}><a:IsCorrupted>${!!x.corrupted}</a:IsCorrupted><a:Operator>${x.op}</a:Operator>`
     + `<a:PostfixArguments>${(x.args ?? []).map(arg).join('')}</a:PostfixArguments><a:Sequence>${i + 1}</a:Sequence>${attrArg(x.attr, 'Anchor', 'PrefixArgument')}</a:${tag}>`).join('');
   const node = (tag: string, n: Node): string => `<a:${tag}><a:BRConditions>${items('BRCondition', n.conditions ?? [])}</a:BRConditions>`

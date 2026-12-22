@@ -9,7 +9,7 @@ export type ConfigRule = NonNullable<ConfigEntity['businessRules']>[number];
 /** Keyed by MDS names: entity, then attribute. */
 export type RuleEntities = Map<string, { code: string; attributes: Map<string, ConfigAttribute> }>;
 
-type Field = Pick<ConfigAttribute, 'code' | 'dataType' | 'length' | 'scale' | 'reference'>;
+type Field = Pick<ConfigAttribute, 'code' | 'dataType' | 'length' | 'precision' | 'scale' | 'reference'>;
 type Cmp = Extract<RuleAction, { kind: 'compare' }>['op'];
 /** MDS runs all defaults, then all changes, then all checks. `extra` narrows the condition for this action only, so it needs a rule of its own. */
 interface Converted { phase: 0 | 1 | 2; actions: RuleAction[]; extra?: Condition[] }
@@ -35,8 +35,8 @@ const no = (why: string): never => { throw new Unsupported(why); };
 function literal(f: Field, raw: string): Operand {
   if (raw === '') return BLANK;
   if (f.dataType === 'decimal') {
-    const m = /^-?\d+(?:\.(\d+))?$/.exec(raw.trim());
-    return m && (m[1]?.length ?? 0) <= (f.scale ?? 0) ? { value: raw.trim() } : no(`the value ${raw} does not fit ${f.code}`);
+    const m = /^-?0*(\d*)(?:\.(\d+))?$/.exec(raw.trim());
+    return m && /\d/.test(raw) && (m[2]?.length ?? 0) <= (f.scale ?? 0) && m[1].length <= (f.precision ?? 38) - (f.scale ?? 0) ? { value: raw.trim() } : no(`the value ${raw} does not fit ${f.code}`);
   }
   if (f.dataType === 'date') {
     const d = MIDNIGHT.exec(raw)?.[1] ?? raw;
@@ -46,10 +46,29 @@ function literal(f: Field, raw: string): Operand {
   return { value: raw };
 }
 
+/** How JavaScript reads a .NET pattern: 'other' = with another meaning, 'ascii' = \w and \b know only A to Z, digits and _. */
+function dialect(raw: string): 'same' | 'ascii' | 'other' {
+  let inClass = false, ascii = false;
+  for (let i = 0; i < raw.length; i++) {
+    const rest = raw.slice(i);
+    if (raw[i] === '\\') {
+      if (/^\\[AZzGaepPk1-9]/.test(rest)) return 'other';
+      if (/^\\[wW]/.test(rest) || (!inClass && /^\\[bB]/.test(rest))) ascii = true;
+      i++;
+    } else if (inClass) {
+      if (rest.startsWith('-[')) return 'other'; // class subtraction
+      if (raw[i] === ']') inClass = false;
+    } else if (raw[i] === '[') {
+      if (/^\[\^?\]/.test(rest)) return 'other'; // .NET takes this ] as a character
+      inClass = true;
+    } else if (/^\(\?[a-z-]/i.test(rest)) return 'other'; // inline options; not every Node version knows them
+  }
+  return ascii ? 'ascii' : 'same';
+}
+
 function pattern(raw: string): string {
   if (!raw || raw.length > MAX_PATTERN) no(`a pattern of ${raw.length} characters; 1 to ${MAX_PATTERN} migrate`);
-  // JavaScript accepts these and reads them differently from .NET.
-  if (/\\[AZzGaepP]|-\[/.test(raw.replaceAll('\\\\', ''))) no(`the pattern ${raw} uses .NET syntax`);
+  if (dialect(raw) === 'other') no(`the pattern ${raw} uses .NET syntax`);
   try { new RegExp(raw, 'i'); } catch { no(`the pattern ${raw} is not valid here`); }
   return raw;
 }
@@ -65,8 +84,8 @@ function converter(entity: string, attributes: Map<string, ConfigAttribute>) {
     const child = arg?.ChildArgument;
     // A reference stores the member code, so <domain attribute>.Code is the attribute itself.
     if (child && (text(child.AttributeId?.Name) !== 'Code' || child.ChildArgument)) no(`it looks up ${name}.${text(child.AttributeId?.Name)} on another entity`);
-    if (name === 'Code') return { code: 'code', dataType: 'text', length: 100, scale: null, reference: null };
-    if (name === 'Name') return { code: 'name', dataType: 'text', length: 200, scale: null, reference: null };
+    if (name === 'Code') return { code: 'code', dataType: 'text', length: 100, precision: null, scale: null, reference: null };
+    if (name === 'Name') return { code: 'name', dataType: 'text', length: 200, precision: null, scale: null, reference: null };
     return attributes.get(name) ?? no(`attribute ${entity}.${name} did not migrate`);
   };
   const operand = (f: Field, arg: X): Operand => {
@@ -90,7 +109,13 @@ function converter(entity: string, attributes: Map<string, ConfigAttribute>) {
     return [at('RangeLow', 0), at('RangeHigh', 1)];
   };
   const textField = (f: Field, item: X) => { if (!isText(f)) no(`${text(item.Operator)} on ${f.code}, which is not text`); };
-  const patternOf = (f: Field, item: X) => { textField(f, item); return pattern(text(argsOf(item)[0]?.Value)); };
+  let asciiPattern: string | null = null;
+  const patternOf = (f: Field, item: X) => {
+    textField(f, item);
+    const p = pattern(text(argsOf(item)[0]?.Value));
+    if (dialect(p) === 'ascii') asciiPattern = p;
+    return p;
+  };
   /** A value a rule writes: MDS truncates one that is too long, here it would refuse the save. */
   const fits = (f: Field, parts: Operand[]): Operand[] => {
     const n = parts.reduce((s, p) => s + ('value' in p && typeof p.value === 'string' ? p.value.length : 0), 0);
@@ -169,7 +194,7 @@ function converter(entity: string, attributes: Map<string, ConfigAttribute>) {
       }
     }
   };
-  return { tree, action };
+  return { tree, action, asciiPattern: () => asciiPattern };
 }
 
 /** Every field a definition names. */
@@ -197,8 +222,9 @@ export function convertRules(rules: X[], entities: RuleEntities, report: MdsRepo
     if (!entity) { report.push({ kind: 'notMigrated', object, detail: `the entity is not in the package. ${mdsText}` }); continue; }
 
     try {
-      const { tree, action } = converter(ename, entity.attributes);
+      const { tree, action, asciiPattern } = converter(ename, entity.attributes);
       const cond = tree(r.BRConditionTree);
+      if (cond === null && ifText) no('its condition is missing from the package');
       const thens = bySequence(r.BRActions).map(action);
       const dropped = cond === null && bySequence(r.BRElseActions).length > 0;
       const elses = dropped ? [] : bySequence(r.BRElseActions).map(action);
@@ -222,6 +248,14 @@ export function convertRules(rules: X[], entities: RuleEntities, report: MdsRepo
         }
       }
 
+      // Each part tests the condition again, on the row as the parts before it left it; MDS decides then or else once per rule.
+      const reads = new Set(fieldsOf(cond));
+      for (const d of out.slice(0, -1)) {
+        const { then, else: otherwise } = d.rule.definition;
+        const written = [...then, ...otherwise].find((a) => (a.kind === 'default' || a.kind === 'derive') && reads.has(a.field));
+        if (written) no(`it changes ${written.field}, which its own condition reads, and then does more`);
+      }
+
       const changed = (detail: string) => report.push({ kind: 'changed', object, detail });
       if (out.length > 1) {
         for (const d of out) d.split = PHASES[d.phase];
@@ -229,6 +263,10 @@ export function convertRules(rules: X[], entities: RuleEntities, report: MdsRepo
       }
       if (dropped) changed(`the else part is left out: without a condition it never runs. ${mdsText}`);
       if (text(r.Status) !== 'Active') changed(`disabled: its status in MDS is ${text(r.Status) || 'unknown'}`);
+      if (asciiPattern() !== null) {
+        for (const d of out) d.rule.enabled = false;
+        changed(`disabled: in the pattern ${asciiPattern()}, \\w and \\b know only the letters A to Z here; check it before enabling`);
+      }
       // Members load first without their self-references, so a rule that writes a value from one would act on an empty value.
       const selfRefs = new Set([...entity.attributes.values()].filter((a) => a.reference?.entityCode === entity.code).map((a) => a.code));
       for (const d of out) {

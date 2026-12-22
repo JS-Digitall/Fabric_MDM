@@ -54,9 +54,11 @@ Severity: migrated validations are **warnings** (PO). The member saves and is fl
 
 **Description.** The MDS text: `MDS: If … then … else …`, at most 1000 characters.
 
-**Skipped whole, reported with the reason:** any other operator (Unique, DefaultsToGeneratedValue, HasChanged, NotChanged, ContainsSubset, NotContainsSubset, StartSiteWorkflow, UserDefinedScript); a lookup of another entity's attribute other than Code; an attribute that did not migrate; a rule on consolidated members; `IsCorrupted`; setting `Code`; ordering or text comparison against Blank; a literal that does not fit; a text operator on a non-text attribute; a pattern over 200 characters, not a valid JavaScript expression, or using .NET syntax that JavaScript reads differently (`\A \Z \z \G \a \e \p \P`, `[a-z-[aeiou]]`).
+**Skipped whole, reported with the reason:** any other operator (Unique, DefaultsToGeneratedValue, HasChanged, NotChanged, ContainsSubset, NotContainsSubset, StartSiteWorkflow, UserDefinedScript); a lookup of another entity's attribute other than Code; an attribute that did not migrate; a rule on consolidated members; `IsCorrupted`; setting `Code`; ordering or text comparison against Blank; a literal that does not fit; a text operator on a non-text attribute; a pattern over 200 characters, not a valid JavaScript expression, or using .NET syntax that JavaScript reads differently (`\A \Z \z \G \a \e \p \P`, back-references, `[a-z-[aeiou]]`, `[]a]`, inline options); a split rule whose earlier part changes an attribute its condition reads; a condition named in the MDS text but missing from the package; an allowed-values list stored as one text with separators.
 
 **Rules that set a value from a self-reference** (such as Manager) arrive disabled and reported: members load first without that attribute, so the rule would act on an empty value.
+
+**Patterns with `\w`, `\W`, `\b` or `\B`** arrive disabled and reported: JavaScript knows only A to Z there.
 
 **Report.** New kind `changed` for split, disabled and else-dropped rules. `notMigrated` for skipped ones, with epic E10b for consolidated rules.
 

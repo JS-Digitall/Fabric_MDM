@@ -27,7 +27,7 @@ npm run ops -- mds migrate --pkg <file> [--apply] [--model-code <code>] [--repor
 
 ## 3. Re-running
 
-Running the same package again changes nothing: the configuration plan is empty and every member is unchanged. A member changed in Fabric MDM since the first run is overwritten by the package value, like any import. If a run stops (an invalid member, for example), entities already imported stay. The preview of an entity runs first, so an invalid member stops it before anything is written; but if a commit fails in a later 500-row part, the earlier parts of that entity may already be written. Re-running is safe: fix the cause and run again.
+Running the same package again changes nothing: the configuration plan is empty and every member is unchanged (a member that its own rules rewrite on import may be written again). A member changed in Fabric MDM since the first run is overwritten by the package value, like any import. If a run stops (an invalid member, for example), entities already imported stay. The preview of an entity runs first, so an invalid member stops it before anything is written; but if a commit fails in a later 500-row part, the earlier parts of that entity may already be written. Re-running is safe: fix the cause and run again.
 
 ## What becomes what
 
@@ -87,23 +87,30 @@ A rule converts whole or not at all.
 - **And, Or, Not and Else** convert, nested too. A domain attribute's `Code` becomes the domain attribute itself.
 - **Order:** MDS runs all defaults, then all changes, then all checks. The rules get new priorities (10, 20, 30…) that keep this order, and a rule that mixes them is split into `<name> (defaults)`, `(changes)` and `(checks)`.
 - **Description:** the MDS text of the rule.
-- **Disabled on arrival:** a rule that is not *Active* in MDS, and a rule that sets a value using an attribute that points at its own entity (such as Manager), because members load first without that attribute. Check these in the Designer, enable them, and run *Validate all*.
+- **Disabled on arrival:** check these in the Designer, enable them, and run *Validate all*.
+  - A rule that is not *Active* in MDS.
+  - A rule that sets a value using an attribute that points at its own entity (such as Manager), because members load first without that attribute.
+  - A rule whose pattern uses `\w`, `\W`, `\b` or `\B`: here they know only the letters A to Z, so `^\w+$` would flag *Müller*. Replace `\w` with a list such as `[A-Za-z0-9_À-ÿ]`.
 - **Re-running** sets migrated rules back to the package: a severity you raised or a rule you enabled is reset. After re-running a model that was migrated with 2.0, run *Validate all* on each entity: its members were already there, so the new rules have not checked them.
+- **Rules you re-created by hand after a 2.0 migration:** a rule with the same name as an MDS rule (ignoring case) is **replaced** by the migrated one, including its severity; one with another name stays, so the check exists twice. Look at the dry run first ("business rule … differs" means it will be replaced), and rename the rules you want to keep or delete the duplicates.
 
-The report lists every rule that was split, disabled or skipped, with its MDS text.
+The report lists every rule that was split, disabled or skipped, with the reason; a skipped rule comes with its MDS text.
 
 **Skipped, to be re-created in the Designer where possible:**
 - the operators *must be unique*, *defaults to a generated value*, *has changed*, *has not changed*, *contains the subset*, *start workflow* and user-defined scripts;
 - a condition on another entity's attribute other than `Code`, or on an attribute that did not migrate;
 - a rule on consolidated members, a rule MDS marks as corrupted, or one that sets `Code`;
 - a value that does not fit its attribute, such as a number with too many decimals or a date with a time;
-- a pattern over 200 characters, or one with .NET syntax that works differently here (`\A`, `\Z`, `\p{Lu}`, `[a-z-[aeiou]]`);
+- a pattern over 200 characters, or one with .NET syntax that works differently here (`\A`, `\Z`, `\p{Lu}`, `[a-z-[aeiou]]`, `[]a]`, `(?i:…)`, back-references);
+- a rule with several actions that changes an attribute its own condition reads and then does more: the later actions would see the changed value;
 - *must have one of the following values* when the list is stored as one text with separators.
 
 **Differences from MDS:**
-- A comparison, length or pattern check passes a blank value. Add a *required* rule where blanks are wrong.
+- A comparison, length or pattern check passes when the checked attribute is blank. Add a *required* rule where blanks are wrong. When the attribute it is compared *with* is blank, the check fails.
+- The opposite conditions (*is not between*, *does not contain* and so on) are true for a blank value.
+- Patterns and text comparisons ignore case.
 - MDS cuts off a set value that is longer than its attribute; here it refuses the save. During the migration that stops the run and names the member.
-- If a member in the package does not match its own default or change rules, the import applies them.
+- If a member in the package does not match its own default or change rules, the import applies them. Joined numbers and dates use this app's format (`5.50`, `2020-01-31`), so a joined value can differ from the one MDS built.
 
 ## Not migrated
 

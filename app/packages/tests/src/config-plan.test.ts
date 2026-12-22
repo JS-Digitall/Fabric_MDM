@@ -216,6 +216,13 @@ describe('validatePackage', () => {
       expect(plan.notes).toEqual([expect.stringContaining('Local')]);
     });
 
+    test('rule names match ignoring case, as the database compares them', () => {
+      const p = withRule();
+      const plan = planConfig(p, tgt(p, [{ name: 'credit needs COUNTRY' }]));
+      expect(plan.steps).toEqual([{ fn: 'saveBusinessRule', input: { modelCode: 'CRM', entityCode: 'Customer', id: 'br-0', ...rule() }, why: expect.any(String) }]);
+      expect(plan.notes).toEqual([]);
+    });
+
     test('a rule naming an attribute retired in the target is a conflict', () => {
       const p = withRule();
       const t = tgt(p);

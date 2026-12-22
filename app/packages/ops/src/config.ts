@@ -39,6 +39,7 @@ const n = <T>(v: T | undefined): T | null => (v === undefined ? null : v);
 /** Every attribute a rule names: any `field` key, in conditions, actions and operands. */
 const fieldsOf = (x: unknown): string[] => Array.isArray(x) ? x.flatMap(fieldsOf)
   : x && typeof x === 'object' ? Object.entries(x).flatMap(([k, v]) => (k === 'field' && typeof v === 'string' ? [v] : fieldsOf(v))) : [];
+const sameName = (a: { name: string }, b: { name: string }) => a.name.toLowerCase() === b.name.toLowerCase();
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 const hierarchyOf = (h: ConfigHierarchy): ConfigHierarchy => ({ code: h.code, name: h.name, description: h.description, leaf: h.leaf, steps: h.steps });
@@ -162,13 +163,13 @@ export function planConfig(pkg: ConfigPackage, target: TargetState): Plan {
     const tBr = target.businessRules?.[where] ?? [];
     for (const r of e.businessRules ?? []) {
       if (fieldsOf(r.definition).some(gone)) { plan.conflicts.push(`${where}: business rule "${r.name}" uses an attribute retired in the target (not saved)`); continue; }
-      const tr = tBr.find((x) => x.name === r.name);
+      const tr = tBr.find((x) => sameName(x, r)); // the database compares names ignoring case
       if (!tr) step('saveBusinessRule', { ...ref, ...r }, `${where}: business rule "${r.name}" is missing`);
       else if (!same({ ...r, description: n(r.description) }, { name: tr.name, description: tr.description, enabled: tr.enabled, priority: tr.priority, definition: tr.definition })) {
         step('saveBusinessRule', { ...ref, id: tr.id, ...r }, `${where}: business rule "${r.name}" differs`);
       }
     }
-    for (const r of tBr) if (!e.businessRules?.some((x) => x.name === r.name)) plan.notes.push(`${where}: business rule "${r.name}" is only in the target (kept)`);
+    for (const r of tBr) if (!e.businessRules?.some((x) => sameName(x, r))) plan.notes.push(`${where}: business rule "${r.name}" is only in the target (kept)`);
     if (e.isReference && e.members?.length && !importable.some((x) => x.e === e)) {
       plan.conflicts.push(`${where}: reference rows carry an attribute retired in the target (not imported)`);
     }
