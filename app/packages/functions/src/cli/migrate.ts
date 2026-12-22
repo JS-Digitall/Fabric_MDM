@@ -4,6 +4,7 @@
 // --app-user applies the least-privilege grants to the app login's database user.
 import sql from 'mssql';
 import { applyAppGrants } from '../app-grants.js';
+import { localConfig } from '../db.js';
 import { migrate } from '../migrate.js';
 
 const ROLES = new Set(['administrator', 'steward', 'requestor', 'approver', 'readonly']);
@@ -23,7 +24,7 @@ async function main(): Promise<void> {
   if (appUser && !process.env.MDM_SQL_ADMIN_CONNECTION) {
     throw new Error('--app-user needs MDM_SQL_ADMIN_CONNECTION (an owner login); see docs/dev-setup.md');
   }
-  const db = await new sql.ConnectionPool(conn).connect();
+  const db = await new sql.ConnectionPool(localConfig(conn)).connect();
   try {
     const applied = await migrate(db);
     console.log(applied.length ? `Applied migrations: ${applied.join(', ')}` : 'Schema up to date');
