@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, test } from 'vitest';
 import { convertPackage, type MdsConversion } from '../../ops/src/mds.js';
-import { migrateMds } from '../../ops/src/runner.js';
+import { importConfig, migrateMds } from '../../ops/src/runner.js';
 import { signInAs, type TestClient } from './client.js';
 import { grant, uniqueCode } from './db.js';
-import { dh, pkg } from './mds-pkg.js';
+import { br, dh, pkg } from './mds-pkg.js';
 
 const ADMIN = 'mds-admin@example.com';
 const quiet = () => {};
@@ -37,18 +37,46 @@ describe('mds migrate', () => {
     expect(history).toHaveLength(1);
   });
 
-  test.each(['CustomerNW', 'EmployeeNW', 'Holidays'])('%s migrates with every member active; a second run writes nothing', async (name) => {
-    const conv = convert(name);
-    const m = conv.config.models[0].code;
-    expect(conv.errors).toEqual([]);
-    const want = Object.values(conv.members).reduce((n, ms) => n + ms.length, 0);
-    expect((await run(conv)).members).toBe(want);
-    for (const e of conv.order) {
-      const rows = await all(m, e);
-      expect(rows).toHaveLength(conv.members[e].length);
-      expect(rows.every((r) => r.status === 'active')).toBe(true);
-    }
-    expect((await run(conv)).members).toBe(0);
+  test.each([['ProductNW', 2], ['CustomerNW', 1], ['EmployeeNW', 2], ['Holidays', 3]] as const)(
+    '%s migrates with its rules, every member active, valid and unchanged; a second run writes nothing', async (name, count) => {
+      const conv = convert(name);
+      const m = conv.config.models[0].code;
+      expect(conv.errors).toEqual([]);
+      expect((await run(conv)).members).toBe(Object.values(conv.members).reduce((n, ms) => n + ms.length, 0));
+      let rules = 0;
+      for (const e of conv.config.models[0].entities) {
+        const r = await admin.functions.listBusinessRules.invoke({ input: { modelCode: m, entityCode: e.code } });
+        if (!r.ok) throw new Error(JSON.stringify(r.errors));
+        expect(r.value.map((x) => [x.name, x.enabled, x.priority, x.definition])).toEqual((e.businessRules ?? []).map((x) => [x.name, x.enabled, x.priority, x.definition]));
+        rules += r.value.length;
+        const rows = new Map((await all(m, e.code)).map((x) => [x.code, x]));
+        const numeric = new Set(e.attributes.filter((a) => a.dataType === 'decimal').map((a) => a.code));
+        const plain = (values: Record<string, unknown>) => Object.fromEntries(Object.entries(values).filter(([, v]) => v !== null).map(([k, v]) => [k, numeric.has(k) ? Number(v) : v]));
+        expect(rows.size).toBe(conv.members[e.code].length);
+        for (const x of conv.members[e.code]) {
+          const row = rows.get(x.code)!;
+          expect([x.code, row.status, row.validationStatus, row.name, plain(row.values)]).toEqual([x.code, 'active', 'valid', x.name, plain(x.values)]);
+        }
+      }
+      expect(rules).toBe(count);
+      const again = await importConfig(admin.functions, conv.config, { apply: false, allowConflicts: false, withReferenceData: false, log: quiet });
+      expect([again.plan.steps, again.plan.conflicts]).toEqual([[], []]);
+      expect((await run(conv)).members).toBe(0);
+    });
+
+  test('a member that breaks a migrated check is saved with a warning; the run succeeds', async () => {
+    const conv = convertPackage(pkg('Shop', [{ name: 'Item', attrs: [{ name: 'Color' }], members: [{ code: 'A', values: { Color: 'Red' } }, { code: 'B' }] }], '',
+      br({ name: 'Color needed', entity: 'Item', when: { op: 'And', conditions: [{ op: 'IsEqual', attr: 'Color', args: ['blank'] }] }, then: [{ op: 'Invalid', attr: 'Color' }] })), { modelCode: uniqueCode('shop') });
+    expect((await run(conv)).members).toBe(2);
+    expect((await all(conv.config.models[0].code, 'Item')).map((r) => [r.code, r.validationStatus])).toEqual([['A', 'valid'], ['B', 'warnings']]);
+  });
+
+  test('a rule that sets a value from a self-reference does not touch members while they load', async () => {
+    const conv = convertPackage(pkg('Org', [{ name: 'Employee', attrs: [{ name: 'Manager', domain: 'Employee' }, { name: 'Color' }],
+      members: [{ code: 'E1', values: { Manager: { code: 'E9' } } }, { code: 'E9', values: { Color: 'Red' } }] }], '',
+    br({ name: 'Top', entity: 'Employee', when: { op: 'And', conditions: [{ op: 'IsEqual', attr: 'Manager', args: ['blank'] }] }, then: [{ op: 'DefaultsToValue', attr: 'Color', args: [{ value: 'Gold' }] }] })), { modelCode: uniqueCode('org') });
+    await run(conv);
+    expect((await all(conv.config.models[0].code, 'Employee')).map((r) => [r.code, r.values.Manager, r.values.Color])).toEqual([['E1', 'E9', null], ['E9', null, 'Red']]);
   });
 
   test('without apply nothing is written', async () => {
