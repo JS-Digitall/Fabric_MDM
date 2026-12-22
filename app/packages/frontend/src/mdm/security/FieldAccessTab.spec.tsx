@@ -120,6 +120,26 @@ describe('FieldAccessTab', () => {
     await waitFor(() => expect(mdmMock.mock.calls.filter(([n]) => n === 'getFieldAccess')).toHaveLength(2));
   });
 
+  it.each([
+    ['on', false, { ok: true, value: null }],
+    ['off', true, { ok: false, errors: [{ field: null, code: 'invalid', message: 'Not allowed' }] }],
+  ])('turning sensitive %s takes no second click until the save ends', async (_, isSensitive, result) => {
+    let finish = () => {};
+    const saving = new Promise((resolve) => { finish = () => resolve(result); });
+    mdmMock.mockImplementation(((name: string) => (name === 'getFieldAccess' ? Promise.resolve(rules) : saving)) as never);
+    const entity = customer();
+    entity.attributes = entity.attributes.map((a) => (a.code === 'revenue' ? { ...a, isSensitive } : a));
+    render(<FieldAccessTab modelCode="crm" entity={entity} onChanged={vi.fn()} />);
+    const box = await screen.findByRole('checkbox', { name: 'Sensitive: Revenue' });
+    fireEvent.click(box);
+    if (!isSensitive) fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Mark as sensitive' }));
+    expect(box).toBeDisabled();
+    expect(box).toHaveAttribute('aria-busy', 'true');
+    finish();
+    await waitFor(() => expect(box).toBeEnabled());
+    expect(box).not.toHaveAttribute('aria-busy');
+  });
+
   it('shows scope attributes with their fixed role defaults, and no access for a field without rules', async () => {
     mdmMock.mockImplementation((async (name: string) => (name === 'getFieldAccess' ? rules.filter((r) => r.attributeCode !== 'founded') : null)) as never);
     render(<FieldAccessTab modelCode="crm" entity={customer()} onChanged={vi.fn()} />);
