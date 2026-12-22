@@ -415,11 +415,19 @@ udf.func('setScopeAttrs', async (input: In<'setScopeAttrs'>, ctx: SqlContext): P
   if (open > 0) return fail([fe('scopeAttrs', 'invalid', '{open} change requests are still open', { open })]);
   const table = `${schemaIdent(meta.modelCode)}.${ident(meta.code)}`;
   await inTx(db, async (tx) => {
-    await tx.request().input('id', sql.UniqueIdentifier, meta.id)
+    // OUTPUT deleted: "before" stays right when two administrators act at once.
+    const old = await tx.request().input('id', sql.UniqueIdentifier, meta.id)
       .input('s1', sql.NVarChar(64), codes[0]).input('s2', sql.NVarChar(64), codes[1]).input('s3', sql.NVarChar(64), codes[2])
-      .query('UPDATE mdm.Entity SET scopeAttr1 = @s1, scopeAttr2 = @s2, scopeAttr3 = @s3 WHERE id = @id');
+      .query<{ s1: string | null; s2: string | null; s3: string | null }>(`UPDATE mdm.Entity SET scopeAttr1 = @s1, scopeAttr2 = @s2, scopeAttr3 = @s3
+        OUTPUT deleted.scopeAttr1 AS s1, deleted.scopeAttr2 AS s2, deleted.scopeAttr3 AS s3 WHERE id = @id`);
     const set = codes.map((c, i) => `[scope${i + 1}] = ${c === null ? 'NULL' : ident(c)}`).join(', ');
     await tx.request().query(`UPDATE ${table} SET ${set}`);
+    const row = old.recordset[0];
+    const before = [row.s1, row.s2, row.s3];
+    if (before.some((c, i) => c !== codes[i])) {
+      await writeLog(tx, { byEmail: caller.email, action: 'entity', modelCode: meta.modelCode, entityCode: meta.code,
+        before: { scopeAttrs: before }, after: { scopeAttrs: codes } });
+    }
   });
   return ok(await entityDto(db, (await loadEntity(db, meta.modelCode, meta.code))!, caller));
 }, []);
@@ -434,8 +442,15 @@ udf.func('setEditMode', async (input: In<'setEditMode'>, ctx: SqlContext): Promi
     const open = await openRequestCount(db, meta.modelCode, meta.code);
     if (open > 0) return fail([fe('editMode', 'invalid', '{open} change requests are still open', { open })]);
   }
-  await db.request().input('id', sql.UniqueIdentifier, meta.id).input('v', sql.NVarChar(10), input.editMode)
-    .query('UPDATE mdm.Entity SET editMode = @v WHERE id = @id');
+  await inTx(db, async (tx) => {
+    const old = await tx.request().input('id', sql.UniqueIdentifier, meta.id).input('v', sql.NVarChar(10), input.editMode)
+      .query<{ editMode: string }>('UPDATE mdm.Entity SET editMode = @v OUTPUT deleted.editMode WHERE id = @id');
+    const before = old.recordset[0].editMode;
+    if (before !== input.editMode) {
+      await writeLog(tx, { byEmail: caller.email, action: 'entity', modelCode: meta.modelCode, entityCode: meta.code,
+        before: { editMode: before }, after: { editMode: input.editMode } });
+    }
+  });
   return ok(await entityDto(db, (await loadEntity(db, meta.modelCode, meta.code))!, caller));
 }, []);
 

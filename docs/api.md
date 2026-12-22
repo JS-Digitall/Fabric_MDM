@@ -240,8 +240,8 @@ readHierarchy({ modelCode, hierarchyCode, pageSize, after? })
 | `createEntity` | Administrator (*app administration*) | Create an entity |
 | `addAttribute` | Administrator (*app administration*) | Add an attribute |
 | `updateAttribute` | Administrator (*app administration*) | Rename, reorder, describe or mark an attribute sensitive; make it mandatory or optional, widen its length or precision, change its default; `retired: true` hides it, `retired: false` restores it |
-| `setScopeAttrs` | Administrator (*app administration*) | Choose the row-scope attributes |
-| `setEditMode` | Administrator (*app administration*) | Switch between direct and approval |
+| `setScopeAttrs` | Administrator (*app administration*) | Choose the row-scope attributes; a change is logged as `entity` |
+| `setEditMode` | Administrator (*app administration*) | Switch between direct and approval; a change is logged as `entity` |
 
 ### Members
 
