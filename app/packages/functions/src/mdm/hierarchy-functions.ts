@@ -98,9 +98,9 @@ udf.func('deleteHierarchy', async (input: In<'deleteHierarchy'>, ctx: SqlContext
 const NOT_FOUND = 'Hierarchy not found';
 
 /**
- * Each level's non-retired members as tree rows. With a caller: only rows in their read scope, and a reference they may not
+ * Each level's members as tree rows. With a caller (browsing): non-retired rows in their read scope, and a reference they may not
  * read on that row (judged by the row's own scope, as queryMembers masks) counts as empty; a hidden recursive one is flagged
- * `selfHidden`, so the member goes under (none) rather than on top. `null` = publication: everything.
+ * `selfHidden`, so the member goes under (none) rather than on top. `null` = publication: every active row.
  */
 // shortcut: the whole tree is built in memory per read; move children to SQL-side paging if the go-live load test says hierarchy reads are too slow
 export async function loadTree(db: sql.ConnectionPool | sql.Transaction, levels: Level[], caller: CallerRoles | null): Promise<Tree> {
@@ -109,7 +109,7 @@ export async function loadTree(db: sql.ConnectionPool | sql.Transaction, levels:
     const meta = await loadEntity(db, l.modelCode, l.entityCode);
     if (!meta) throw refuse(NOT_FOUND);
     const bag = new ParamBag();
-    const where = ["[status] <> 'retired'"];
+    const where = [caller ? "[status] <> 'retired'" : "[status] = 'active'"];
     let readable: ((r: Record<string, unknown>) => Set<string>) | null = null;
     if (caller) {
       const sp = scopePredicate(requireScope(caller, meta.modelCode, meta.code, 'read', meta.scopeAttrs), bag);
