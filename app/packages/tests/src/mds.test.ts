@@ -25,7 +25,9 @@ describe('Northwind packages', () => {
     expect(c.members.Category.some((m) => m.code === '-1')).toBe(true);
     expect(c.members.Product.some((m) => m.code === '-1')).toBe(true);
     expect(c.members.Product.find((m) => m.code === '1')).toEqual({ code: '1', name: 'Chai', values: { Category: '1' } });
-    expect(c.report).toContainEqual(expect.objectContaining({ kind: 'notMigrated', object: 'business rules', count: 2, epic: 'E13b' }));
+    expect(entity(c, 'Product').businessRules).toHaveLength(2);
+    expect(entity(c, 'Category').businessRules).toBeUndefined();
+    expect(c.report.some((r) => /business rule/.test(r.object))).toBe(false);
     const byCategories = { code: 'by_Categories', name: 'by Categories', description: null,
       leaf: { modelCode: 'ProductNW', entityCode: 'Product' }, steps: [{ attributeCode: 'Category' }] };
     expect(c.hierarchies).toEqual([byCategories]);

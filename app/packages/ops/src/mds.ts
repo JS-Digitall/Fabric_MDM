@@ -1,11 +1,12 @@
-// E13a: converts an MDS model deployment package (.pkg XML) into a configuration package plus leaf members.
+// E13: converts an MDS model deployment package (.pkg XML) into a configuration package plus leaf members.
 // Pure: no I/O. The runner applies the result with the ordinary config import and member import.
-import { XMLParser } from 'fast-xml-parser';
 import { RESERVED_ATTRIBUTE_CODES, RESERVED_SCHEMAS, type MemberValue } from '@rayfin-app/shared';
 import { FORMAT, VERSION, type ConfigAttribute, type ConfigEntity, type ConfigHierarchy, type ConfigMember, type ConfigPackage } from './config.js';
+import { int, list, MIDNIGHT, parser, text, type X } from './mds-xml.js';
+import { convertRules } from './mds-rules.js';
 
 export interface MdsIssue { entity?: string; member?: string; message: string }
-export interface MdsReportItem { kind: 'notMigrated' | 'renamed'; object: string; detail: string; count?: number; epic?: string }
+export interface MdsReportItem { kind: 'notMigrated' | 'renamed' | 'changed'; object: string; detail: string; count?: number; epic?: string }
 export interface MdsConversion {
   config: ConfigPackage;                       // exactly one model
   members: Record<string, ConfigMember[]>;     // by entity code; values without empties
@@ -16,19 +17,7 @@ export interface MdsConversion {
   versionName: string | null;
 }
 
-const REPEATING = new Set(['Model', 'Entity', 'EntityMemberType', 'MetadataAttribute', 'AttributeGroup', 'EntityMembers', 'Member', 'Attribute',
-  'BusinessRule', 'DerivedHierarchy', 'DerivedHierarchyLevel', 'ExplicitHierarchy', 'ExportView', 'Version']);
-// trimValues off: member codes must reach the code check exactly as MDS stored them.
-const parser = new XMLParser({ removeNSPrefix: true, ignoreAttributes: false, parseTagValue: false, trimValues: false, isArray: (n) => REPEATING.has(n) });
-
-// The parsed DataContract XML is untyped; every read goes through list/text/int.
-type X = any;
-const list = (v: X): X[] => (Array.isArray(v) ? v : []);
-const text = (v: X): string => (typeof v === 'string' ? v : typeof v?.['#text'] === 'string' ? v['#text'] : '');
-const int = (v: X): number | null => (/^\d+$/.test(text(v).trim()) ? Number(text(v)) : null);
-
 const MEMBER_CODE = /^\S(?:[^\p{Cc}]{0,98}\S)?$/u; // same rule as memberCodeError in functions (plus length and Cf checks at the call)
-const MIDNIGHT = /^(\d{4}-\d{2}-\d{2})T00:00:00(?:\.0*)?$/;
 
 /** `[A-Za-z0-9_]`, starting with a letter, at most 64; `taken` holds lower-case codes in use and gets the result. */
 function deriveCode(name: string, taken: Set<string>): string {
@@ -211,7 +200,9 @@ export function convertPackage(xml: string, o: { modelCode?: string; now?: Date 
     hierarchies.push({ code, name, description: null, leaf: { modelCode, entityCode: entityCode.get(leaf!)! }, steps });
   }
 
-  notMigrated('business rules', list(pkg.businessRuleSet?.BusinessRules?.BusinessRule).length, 'E13b');
+  const rules = convertRules(list(pkg.businessRuleSet?.BusinessRules?.BusinessRule),
+    new Map(entities.map((e) => [e.name, { code: e.code, attributes: attrCode.get(e.name)! }])), report);
+  for (const e of config) if (rules.has(e.code)) e.businessRules = rules.get(e.code);
   // Listed on the model and again on their entity: count each once.
   notMigrated('explicit hierarchies', new Set([model, ...list(model.Entities?.Entity)]
     .flatMap((x) => list(x.ExplicitHierarchies?.ExplicitHierarchy).map((h) => text(h.Identifier?.Id) || text(h.Identifier?.Name)))).size, 'E10b');

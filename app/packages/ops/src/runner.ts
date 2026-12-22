@@ -116,7 +116,7 @@ export async function importConfig(fns: Fns, raw: unknown, o: ImportOptions): Pr
 export async function migrateMds(fns: Fns, conv: MdsConversion, o: { apply: boolean; log: Log }): Promise<{ members: number }> {
   const { log } = o;
   log(`MDS version: ${conv.versionName ?? '(none)'}`);
-  for (const r of conv.report) log(`  ${r.kind === 'renamed' ? 'renamed' : 'not migrated'}: ${r.object}${r.count ? ` (${r.count})` : ''} - ${r.detail}`);
+  for (const r of conv.report) log(`  ${r.kind === 'notMigrated' ? 'not migrated' : r.kind}: ${r.object}${r.count ? ` (${r.count})` : ''} - ${r.detail}`);
   for (const e of conv.errors) log(`  error: ${[e.entity, e.member].filter(Boolean).join('/')}${e.entity || e.member ? ': ' : ''}${e.message}`);
   if (conv.errors.length && o.apply) throw new Error('Conversion has errors');
   await importConfig(fns, conv.config, { apply: o.apply, allowConflicts: false, withReferenceData: false, log });
