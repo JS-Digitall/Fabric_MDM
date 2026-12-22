@@ -267,9 +267,9 @@ describe('patterns out of time', () => {
     }
   });
   test('rows checked against the same rules share the limit', () => {
-    const rules = [rule('r', def([{ kind: 'pattern', field: 'title', pattern: '^(a+)+$' }]))];
+    const rules = ['$', 'b$', 'c$', 'd$'].map((end) => rule(`r${end}`, def([{ kind: 'pattern', field: 'title', pattern: `^(a+)+${end}` }])));
     const t = performance.now();
-    for (let i = 0; i < 500; i++) expect(evaluateRules(rules, row({ title: 'a'.repeat(40) + '!' }), attrs, 'save').errors).toHaveLength(1);
+    for (let i = 0; i < 500; i++) expect(evaluateRules(rules, row({ title: 'a'.repeat(40) + '!' }), attrs, 'save').errors).toHaveLength(4);
     expect(performance.now() - t).toBeLessThan(4000);
   }, 10_000);
 });

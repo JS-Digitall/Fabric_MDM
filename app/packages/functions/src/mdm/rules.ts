@@ -21,7 +21,8 @@ const fieldsOf = (attrs: AttributeDto[]) => {
 };
 const isText = (f: FieldDef) => f.type === 'text' || f.type === 'reference';
 const blank = (v: unknown) => v === null || v === undefined || v === '';
-// loadEntity builds a new rules array per Function call, so one matcher (and its time limit) serves all rows of a call
+// One matcher (and its time limit) per rules array, i.e. per loaded entity; a Function that loads it more than once
+// in a call (bulk approve) passes its own matcher instead.
 const matchers = new WeakMap<BusinessRuleDto[], Matcher>();
 const matcherFor = (rules: BusinessRuleDto[]) => matchers.get(rules) ?? matchers.set(rules, patternMatcher()).get(rules)!;
 class PatternTimeout { constructor(readonly field: string) {} }
