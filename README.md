@@ -148,7 +148,7 @@ For period end, a model administrator locks a whole model, with an optional note
 - Background jobs send the notifications and apply retention; global administrators see on the home page when each job last ran.
 
 ### Migration from MDS
-`npm run ops -- mds migrate --pkg <file> [--apply]` moves an MDS model deployment package (model design, leaf members, derived hierarchies) into Fabric MDM through the normal Functions, and reports what it did not migrate. MDS business rules follow in 2.1; until then, re-create them in the designer. See [mds-migration.md](docs/mds-migration.md).
+`npm run ops -- mds migrate --pkg <file> [--apply]` moves an MDS model deployment package (model design, business rules, leaf members, derived hierarchies) into Fabric MDM through the normal Functions, and reports what it did not migrate. MDS checks arrive as warnings, so old data that breaks a rule is flagged instead of stopping the migration. See [mds-migration.md](docs/mds-migration.md).
 
 ### Publication to the Lakehouse
 An administrator presses **Publish** on an entity to create a numbered, read-only release of its active members. Sensitive attributes are left out.

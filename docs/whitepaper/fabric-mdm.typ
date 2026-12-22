@@ -83,7 +83,7 @@
     v(14pt)
     text(fill: white, size: 13pt, [Open-source master data management as a Microsoft Fabric App: the successor to SQL Server Master Data Services, running in your own tenant, with the models, entities, members and history MDS teams already know.])
     v(22pt)
-    text(fill: light, size: 9.5pt, weight: "bold", tracking: 0.14em, "WHITEPAPER · VERSION 2.0.1 · DECEMBER 2026")
+    text(fill: light, size: 9.5pt, weight: "bold", tracking: 0.14em, "WHITEPAPER · VERSION 2.1.0 · DECEMBER 2026")
   }))
 ]
 
@@ -95,7 +95,7 @@
   } },
   footer: context { if counter(page).get().first() > 1 {
     set text(size: 8pt, fill: muted)
-    grid(columns: (1fr, auto), [Fabric MDM 2.0.1 · open source (MIT)], counter(page).display())
+    grid(columns: (1fr, auto), [Fabric MDM 2.1.0 · open source (MIT)], counter(page).display())
   } })
 #counter(page).update(1)
 
@@ -130,7 +130,7 @@ Many organisations keep their customers, suppliers, products and reference lists
     [*What it needs*], [A Fabric capacity larger than F2, one workspace and one owner account (ideally a service account) per environment, and a workstation with Node.js 22.13+, PowerShell 7 and git to deploy.],
     [*What it costs*], [No licence fee. Running costs are the Fabric capacity and licences the organisation already has.],
     [*Where the data lives*], [In the organisation's own Fabric workspace: a SQL database and a Lakehouse. No hosted service, no third party.],
-    [*How mature it is*], [Releases 1.0 to 1.3 are deployed and verified on a Fabric dev workspace. 2.0 (MDS parity) is built and tested locally; its end-to-end check on dev is the last step. The 100,000-member load test and the restore rehearsal still wait for a production-like workspace. Rayfin and Fabric Apps are in preview.],
+    [*How mature it is*], [Releases 1.0 to 1.3 are deployed and verified on a Fabric dev workspace. 2.0 (MDS parity) and 2.1 (MDS rules) are built and tested locally; their end-to-end check on dev is the last step. The 100,000-member load test and the restore rehearsal still wait for a production-like workspace. Rayfin and Fabric Apps are in preview.],
   )
 ])
 
@@ -245,7 +245,7 @@ For period end, a model administrator locks the whole model with an optional not
 *Commit* checks that no member has warnings and that every entity with rules is fully validated since its last rule change. It then publishes every entity and hierarchy as one numbered *model version* with an optional label, and unlocks. A refused commit lists every reason at once and writes nothing. Releases that belong to a version are never pruned, so a period's figures stay reproducible.
 
 == Migration from MDS
-`npm run ops -- mds migrate --pkg <file>` reads an MDS model deployment package (`MDSModelDeploy createpackage … -includedata`) and converts the model, its entities, attributes, domain attributes, derived hierarchies and leaf members. Without `--apply` it only shows the plan and a report of what it cannot migrate; with `--apply` it loads everything through the normal Functions, so every member gets the usual checks, history and audit. Re-running the same package changes nothing. Business rules are re-created in the Designer until their migration ships in 2.1.
+`npm run ops -- mds migrate --pkg <file>` reads an MDS model deployment package (`MDSModelDeploy createpackage … -includedata`) and converts the model, its entities, attributes, domain attributes, business rules, derived hierarchies and leaf members. Without `--apply` it only shows the plan and a report of what it cannot migrate; with `--apply` it loads everything through the normal Functions, so every member gets the usual checks, history and audit. Re-running the same package changes nothing. Migrated checks arrive as warnings, so old data that breaks a rule is flagged instead of stopping the run; a rule Fabric MDM cannot express is reported with its MDS text and the reason.
 
 == Publication to the Lakehouse
 #flow(chip[Publish or commit], chip[Release in `pub` schema], chip[OneLake mirroring], last[Lakehouse table])
@@ -423,7 +423,7 @@ Master data never goes straight from the browser to the database.
 - One approval step per request, and rollback per member only.
 - Business rules cover one entity's own values: no formula language, no lookups through references and no MDS "external actions" (workflows, mail).
 - Derived hierarchies only: no MDS explicit hierarchies, collections or consolidated members.
-- The MDS migration reads deployment packages (model, leaf members, derived hierarchies). Business rules follow in 2.1; file attributes, subscription views and security are not migrated.
+- The MDS migration reads deployment packages (model, business rules, leaf members, derived hierarchies). Rules for uniqueness, generated values, changed values, workflows and scripts, file attributes, subscription views and security are not migrated.
 - Lock is per whole model; versions are the published releases, not editable copies of the data.
 - The UI is in English.
 
@@ -438,7 +438,7 @@ The plan is in `docs/superpowers/specs/2026-12-14-roadmap-design.md`. The order 
   [1.2 Never miss a change], [Outbox and job runner, email and Teams notifications, alerts, attachments, indexed search, message codes. Service principals are blocked by the platform.], [Released],
   [1.3 Prove it], [Retire, restore and change attributes; job visibility; deployed and verified on dev.], [Released],
   [2.0 MDS parity], [Migration from MDS (model, members, hierarchies), business rules with *Validate all*, derived hierarchies, lock and commit with model versions.], [Built; dev check open],
-  [2.1 MDS rules], [The MDS migration converts business rules too.], [Planned],
+  [2.1 MDS rules], [The MDS migration converts business rules too.], [Built; dev check open],
   [Go-live gate], [Load test at 100,000 members, restore rehearsal, notifications end to end, service account and an always-on host, on a production-like workspace.], [Waits for a workspace],
   [3.0 Golden record], [Matching, merging and survivorship across source systems, with match-pair review for stewards; heavy matching in a Fabric notebook.], [Planned],
 )

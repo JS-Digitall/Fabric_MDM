@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.1.0 (unreleased)
+
+"MDS rules": `mds migrate` now converts MDS business rules too. No database migration and no change to the API or the app; only the ops CLI changes. See [mds-migration.md](docs/mds-migration.md#business-rules) and the [design](docs/superpowers/specs/2026-12-22-e13b-mds-rules-design.md).
+
+- **Rules migrate:** conditions with And, Or and Not, Else, defaults, set and joined values, required, not valid, comparisons, ranges, lengths, patterns and lists of allowed values. They arrive before the members, so every member is validated as it loads.
+- **Checks arrive as warnings:** a member that breaks one is saved and flagged, and the flag blocks a commit, as in MDS.
+- **Nothing is dropped silently:** a rule that cannot be expressed is skipped whole and reported with its MDS text and the reason; split and disabled rules are reported too.
+- **Re-running** a migration on a model migrated with 2.0 adds its rules; run *Validate all* on each entity afterwards.
+
+**Not in this release:** *must be unique*, generated values, *has changed*, workflows, scripts, rules on consolidated members, and conditions on another entity's attributes other than the code.
+
 ## 2.0.1 (2026-12-21)
 
 "Clean slate": the small findings collected since 1.0, a design review, and a README that covers 1.2 to 2.0. No migration and no change a client must react to. See the [design](docs/superpowers/specs/2026-12-21-release-2.0.1-design.md) and the [design review](docs/superpowers/specs/2026-12-21-design-review-2.0.1.md).
