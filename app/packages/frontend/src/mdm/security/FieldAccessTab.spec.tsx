@@ -21,6 +21,8 @@ function serve() {
   mdmMock.mockImplementation((async (name: string) => (name === 'getFieldAccess' ? rules : { ok: true, value: null })) as never);
 }
 
+const updates = () => mdmMock.mock.calls.filter(([n]) => n === 'updateAttribute').map(([, input]) => input);
+
 describe('FieldAccessTab', () => {
   beforeEach(() => mdmMock.mockReset());
 
@@ -75,10 +77,47 @@ describe('FieldAccessTab', () => {
     const region = await screen.findByRole('checkbox', { name: 'Sensitive: region' });
     expect(region).toBeDisabled();
     expect(region).toHaveAccessibleDescription('Scope attributes cannot be sensitive.');
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Sensitive: Revenue' }));
-    expect(mdmMock).toHaveBeenCalledWith('updateAttribute', { modelCode: 'crm', entityCode: 'Customer', code: 'revenue', isSensitive: true });
+    const box = screen.getByRole('checkbox', { name: 'Sensitive: Revenue' });
+    fireEvent.click(box);
+    const dialog = screen.getByRole('dialog', { name: 'Mark Revenue as sensitive?' });
+    expect(dialog).toHaveTextContent("Its values are removed from every published release, including committed model versions. This can't be undone.");
+    // The browser focuses the first control of a modal dialog.
+    expect(within(dialog).getAllByRole('button').map((b) => b.textContent)).toEqual(['Cancel', 'Mark as sensitive']);
+    expect(box).not.toBeChecked();
+    expect(updates()).toEqual([]);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Mark as sensitive' }));
+    expect(updates()).toEqual([{ modelCode: 'crm', entityCode: 'Customer', code: 'revenue', isSensitive: true }]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(box).not.toBeChecked(); // until the saved entity arrives
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
     expect(mdmMock.mock.calls.filter(([n]) => n === 'getFieldAccess')).toHaveLength(2);
+    expect(updates()).toHaveLength(1);
+  });
+
+  it.each([
+    ['Cancel', (d: HTMLElement) => fireEvent.click(within(d).getByRole('button', { name: 'Cancel' }))],
+    ['Escape', (d: HTMLElement) => fireEvent(d, new Event('cancel', { cancelable: true }))],
+  ])('%s leaves the field as it is and returns to its checkbox', async (_, dismiss) => {
+    serve();
+    render(<FieldAccessTab modelCode="crm" entity={customer()} onChanged={vi.fn()} />);
+    const box = await screen.findByRole('checkbox', { name: 'Sensitive: Revenue' });
+    fireEvent.click(box);
+    dismiss(screen.getByRole('dialog'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(updates()).toEqual([]);
+    expect(box).not.toBeChecked();
+    expect(box).toHaveFocus();
+  });
+
+  it('turning sensitive off saves without asking', async () => {
+    serve();
+    const entity = customer();
+    entity.attributes = entity.attributes.map((a) => (a.code === 'revenue' ? { ...a, isSensitive: true } : a));
+    render(<FieldAccessTab modelCode="crm" entity={entity} onChanged={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Sensitive: Revenue' }));
+    expect(updates()).toEqual([{ modelCode: 'crm', entityCode: 'Customer', code: 'revenue', isSensitive: false }]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(mdmMock.mock.calls.filter(([n]) => n === 'getFieldAccess')).toHaveLength(2));
   });
 
   it('shows scope attributes with their fixed role defaults, and no access for a field without rules', async () => {
