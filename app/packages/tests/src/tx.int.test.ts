@@ -39,7 +39,9 @@ test('a designer action that loses a deadlock is refused, not reported as saved'
     call = admin.functions.setEditMode.invoke({ input: { modelCode: m, entityCode: 'E', editMode: 'approval' } });
     call.catch(() => undefined); // checked below
     // Uncommitted 'approval' means that the Function holds the entity row and goes for the log next.
-    while (await mode() !== 'approval') await new Promise((r) => setTimeout(r, 50));
+    for (const end = Date.now() + 10_000; await mode() !== 'approval'; await new Promise((r) => setTimeout(r, 50))) {
+      if (Date.now() > end) throw new Error('setEditMode never reached the entity row');
+    }
     await tx.request().input('id', sql.UniqueIdentifier, id).query('UPDATE mdm.Entity SET editMode = editMode WHERE id = @id');
   } finally {
     await tx.request().batch('SET DEADLOCK_PRIORITY NORMAL').catch(() => undefined);
