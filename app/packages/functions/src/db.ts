@@ -4,10 +4,20 @@ import type { Role } from '@rayfin-app/shared';
 import { needsRefresh, tokenExpiresAt } from './sql-token.js';
 import { prepareDatabase } from './bootstrap.js';
 
+// tedious 20 calls this; it is missing in Node 20, and Fabric does not document which version it runs.
+const P = Promise as unknown as { withResolvers?: () => object };
+P.withResolvers ??= () => {
+  let resolve, reject;
+  const promise = new Promise((a, b) => { resolve = a; reject = b; });
+  return { promise, resolve, reject };
+};
+
 export type SqlContext = RayfinContext<Record<string, never>, AudienceType.Sql>;
 
 /** The driver's default of 15 s is too short for publishing and migrating large entities. */
 export const REQUEST_TIMEOUT_MS = 230_000;
+/** The driver's default of 10 is used up by ten saves waiting for a lock, and then nobody can read either. */
+export const POOL_MAX = 50;
 /** A pool replaced by a token refresh stays open this long for requests still running on it. */
 export const RETIRE_AFTER_MS = 240_000;
 
@@ -75,7 +85,7 @@ async function connectWithToken(ctx: SqlContext, token: string): Promise<sql.Con
 }
 
 export function localConfig(connectionString: string): sql.config {
-  return { ...sql.ConnectionPool.parseConnectionString(connectionString), requestTimeout: REQUEST_TIMEOUT_MS };
+  return { ...sql.ConnectionPool.parseConnectionString(connectionString), requestTimeout: REQUEST_TIMEOUT_MS, pool: { max: POOL_MAX } };
 }
 
 export function tokenConfig(server: string, database: string, token: string): sql.config {
@@ -83,6 +93,7 @@ export function tokenConfig(server: string, database: string, token: string): sq
     server,
     database,
     requestTimeout: REQUEST_TIMEOUT_MS,
+    pool: { max: POOL_MAX },
     options: { encrypt: true },
     authentication: { type: 'azure-active-directory-access-token', options: { token } },
   };

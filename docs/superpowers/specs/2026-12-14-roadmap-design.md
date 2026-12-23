@@ -1,6 +1,6 @@
 # Fabric MDM roadmap after 2.1 (design)
 
-Date: 2026-12-14, revised 2026-12-22 on `release/2.1`. Inputs to this revision: Solution Architect, Product Owner, over-engineering ("ponytail") and security reviews of the code and documents (findings in section 6). Decisions marked **(PO)** were made by the human product owner; everything else is a proposal the next phase specs may refine.
+Date: 2026-12-14, revised 2026-12-22 on `release/2.1`; 2.2 marked as built on 2026-12-23. Inputs to this revision: Solution Architect, Product Owner, over-engineering ("ponytail") and security reviews of the code and documents (findings in section 6). Decisions marked **(PO)** were made by the human product owner; everything else is a proposal the next phase specs may refine.
 
 ## 1. Intent
 
@@ -96,19 +96,13 @@ Two 1.2 items are closed without building them:
 - **Exit:** a reference MDS model with rules and a derived hierarchy migrates and runs end to end on dev without workarounds. **Still open.**
 - **Tag it** (F14): from 2.1 on, every release gets a git tag, so an environment can be rebuilt at the version it runs.
 
-### 2.2 "Safe at scale" (next)
+### 2.2 "Safe at scale" (built, not released)
 
-Fixes what the 2026-12-22 reviews found. No new user features. Design: [release 2.2](2026-12-22-release-2.2-design.md). Numbers refer to section 6. In this order:
+Fixes what the 2026-12-22 reviews found: F1 to F10, F12 and F14 to F17. No new user features. Design: [release 2.2](2026-12-22-release-2.2-design.md); what changed: [changelog](../../../CHANGELOG.md).
 
-1. **Long SQL statements finish (F1):** set the SQL request timeout just under the Function limit on both connection pools. One line each, and it comes first because publishing, commits, migrations and the load test all depend on it.
-2. **Security promises hold (F2 to F5):** blank newly sensitive values in existing releases; log approval mode and row-scope changes; put a time limit on rule patterns; publish only active members in hierarchies.
-3. **The safety net runs by itself (F7 to F9):** the integration suite in CI, starting with the security, privilege and lock tests; the intended 30-second test limit applied; vulnerable packages updated and `npm audit` in CI. Spike first: does rayfin-local run on a CI machine next to SQL Server? If not, run the suite before each release and record the result in the changelog.
-4. **The load test measures the risky paths (F6):** add publish, commit, validate all, a hierarchy expand and a full hierarchy export. Without them the go-live gate can pass while these fail.
-5. **Less to maintain (F10, F15 to F17):** one transaction helper instead of three; template tests, the starter `Item` entity and the unused animation package removed.
-6. **Readers and documents (F12, F14):** a documented query for "the latest release" and "model version n" in the Lakehouse; README, PRODUCT and changelog match what shipped.
-
-- **Exit:** a test proves a statement longer than 15 seconds succeeds; each of F2 to F5 has a test that fails without its fix; the integration suite is green in CI or recorded for the release; the extended load test runs at a small size on rayfin-local.
-- **Not in 2.2:** faster hierarchy reads (the numbers from item 4 decide), new screens, new rule types.
+- **Differs from the design:** the starter `Item` entity is closed for writing, not removed (F16). `rayfin up` skips the database step for an app without entities, so existing environments would have kept the old permissions.
+- **Still open:** the checks on dev that rayfin-local cannot do (listed in the changelog), and the release tags.
+- **Not in 2.2:** faster hierarchy reads (the numbers of the load test decide), new screens, new rule types.
 
 ### Go-live gate (not a release)
 
@@ -146,14 +140,12 @@ Dropped: chunked publication and batched scope updates. Each is already one set-
 
 | ID | Gap | Closed in |
 |---|---|---|
-| B-16 | Approval mode and row-scope changes are not recorded | 2.2 (F3) |
-| B-22 | Values published before an attribute was marked sensitive stay in the Lakehouse | 2.2 (F2) |
-| B-26 | Hierarchy releases contain draft, inactive and blocked members | 2.2 (F5) |
+| B-22 | Values published before an attribute was marked sensitive: cleared in 2.2 (F2), not yet checked in the Lakehouse | dev check |
 | B-24, B-25, B-32 | Delegated accounts only, no service principal | platform |
 | B-27 | Restore not rehearsed | go-live gate |
 | B-28 | Alerts not tested end to end | go-live gate |
 
-B-10, B-12 and the hierarchy part of B-24 closed in 2.0.
+B-10, B-12 and the hierarchy part of B-24 closed in 2.0; B-16 and B-26 in 2.2.
 
 ### Review findings, 2026-12-22
 
@@ -161,23 +153,23 @@ Lens: A architect, P product owner, L lean, S security. Paths are under `app/pac
 
 | # | Lens | Rating | Finding | Where | Planned |
 |---|---|---|---|---|---|
-| F1 | A | must | No SQL request timeout is set, so the driver stops every statement after 15 s. The Function limit is 240 s, and start-up asks SQL Server to wait up to 120 s for its lock | `functions/src/db.ts`, `functions/src/bootstrap.ts` | 2.2 |
-| F2 | S | must | Marking an attribute sensitive leaves its values in existing releases. Retention never prunes a committed version, so there they stay for good | `functions/src/mdm/catalog-functions.ts`, `retention.ts` | 2.2 |
-| F3 | S | must | Turning approval off and on, and changing row-scope attributes, writes no security-log entry | `catalog-functions.ts` (`setEditMode`, `setScopeAttrs`) | 2.2 |
-| F4 | S | must | A slow pattern in a business rule blocks the whole Function process: `^(a+)+$` took 1.9 s on 28 characters and grows exponentially. Delegated entity administrators can write rules, and 2.1 imports patterns | `rules.ts` | 2.2 |
-| F5 | S, A | must | Hierarchy releases take every member that is not retired; entity releases take active ones only | `hierarchy-functions.ts` (`loadTree`), `publication-functions.ts` | 2.2 |
-| F6 | A | should | The load test measures queries and import preview only. Hierarchy reads rebuild the whole tree for every page and wait for a load-test result that is never taken | `tests/src/fabric/load.fabric.test.ts`, `hierarchy-functions.ts` | 2.2, go-live gate |
-| F7 | A, S | should | CI never runs the integration tests, which hold the role, privilege and lock checks | `.github/workflows/ci.yml` | 2.2 |
-| F8 | A | should | The 30 s limit does not reach the unit tests, which use 5 s; two failed on a busy machine and passed alone | `tests/vitest.config.ts` | 2.2 |
-| F9 | S | should | `npm audit` reports 1 high (`tedious`) and 5 moderate in shipped packages; CI does not check | `app/package-lock.json` | 2.2 |
-| F10 | L, A | should | Three copies of the transaction helper; the catalog copy turns a deadlock into a server error instead of "try again" | `catalog-functions.ts`, `security-functions.ts`, `member-core.ts` | 2.2 |
+| F1 | A | must | No SQL request timeout is set, so the driver stops every statement after 15 s. The Function limit is 240 s, and start-up asks SQL Server to wait up to 120 s for its lock | `functions/src/db.ts`, `functions/src/bootstrap.ts` | done in 2.2 |
+| F2 | S | must | Marking an attribute sensitive leaves its values in existing releases. Retention never prunes a committed version, so there they stay for good | `functions/src/mdm/catalog-functions.ts`, `retention.ts` | done in 2.2 |
+| F3 | S | must | Turning approval off and on, and changing row-scope attributes, writes no security-log entry | `catalog-functions.ts` (`setEditMode`, `setScopeAttrs`) | done in 2.2 |
+| F4 | S | must | A slow pattern in a business rule blocks the whole Function process: `^(a+)+$` took 1.9 s on 28 characters and grows exponentially. Delegated entity administrators can write rules, and 2.1 imports patterns | `rules.ts` | done in 2.2 |
+| F5 | S, A | must | Hierarchy releases take every member that is not retired; entity releases take active ones only | `hierarchy-functions.ts` (`loadTree`), `publication-functions.ts` | done in 2.2 |
+| F6 | A | should | The load test measures queries and import preview only. Hierarchy reads rebuild the whole tree for every page and wait for a load-test result that is never taken | `tests/src/fabric/load.fabric.test.ts`, `hierarchy-functions.ts` | test done in 2.2, numbers at the go-live gate |
+| F7 | A, S | should | CI never runs the integration tests, which hold the role, privilege and lock checks | `.github/workflows/ci.yml` | done in 2.2 |
+| F8 | A | should | The 30 s limit does not reach the unit tests, which use 5 s; two failed on a busy machine and passed alone | `tests/vitest.config.ts` | done in 2.2 |
+| F9 | S | should | `npm audit` reports 1 high (`tedious`) and 5 moderate in shipped packages; CI does not check | `app/package-lock.json` | done in 2.2 |
+| F10 | L, A | should | Three copies of the transaction helper; the catalog copy turns a deadlock into a server error instead of "try again" | `catalog-functions.ts`, `security-functions.ts`, `member-core.ts` | done in 2.2 |
 | F11 | S | should | The scheduled jobs need a global administrator's sign-in on a host, which can also read and change all master data | `jobs-functions.ts`, `alerts-functions.ts` | go-live gate |
-| F12 | P | should | Release tables keep every release; nothing tells a reader how to pick the current one, which MDS subscription views did | `docs/api.md` | 2.2 |
+| F12 | P | should | Release tables keep every release; nothing tells a reader how to pick the current one, which MDS subscription views did | `docs/api.md` | done in 2.2 |
 | F13 | P | should | MDS "must be unique" rules do not migrate and cannot be re-created | `docs/mds-migration.md` | E13c, unscheduled |
-| F14 | P | should | No git tag for any release; README and changelog lag behind (import status, ops CLI scope, 1.1.0 "unreleased") | repository, `README.md`, `CHANGELOG.md` | 2.1 tag, 2.2 |
-| F15 | L | nice | About 11,000 lines test the Microsoft starter template, not this app | `app/scripts` | 2.2 |
-| F16 | L, S | nice | The template's `Item` entity is still deployed: any signed-in user can store rows in it | `data/src/Item.ts` | 2.2 |
-| F17 | L | nice | `framer-motion` is installed and never imported | `frontend/package.json` | 2.2 |
+| F14 | P | should | No git tag for any release; README and changelog lag behind (import status, ops CLI scope, 1.1.0 "unreleased") | repository, `README.md`, `CHANGELOG.md` | documents done in 2.2; tags open |
+| F15 | L | nice | About 11,000 lines test the Microsoft starter template, not this app | `app/scripts` | done in 2.2 |
+| F16 | L, S | nice | The template's `Item` entity is still deployed: any signed-in user can store rows in it | `data/src/Item.ts` | 2.2: closed for writing, not removed |
+| F17 | L | nice | `framer-motion` is installed and never imported | `frontend/package.json` | done in 2.2 |
 
 Reviewed and left as they are, because the documents already decide them: administrators' row scopes do not limit their administration; a lock does not stop design changes; adding a mandatory attribute fills existing members without a history version.
 
@@ -188,7 +180,6 @@ Reviewed and left as they are, because the documents already decide them: admini
 - **Jobs depend on a CLI sign-in** on one machine; an interactive-login prompt stops notifications, alerts and retention. The home page shows it since 1.3; it does not remove it. That sign-in is also a powerful one (F11).
 - **Notifications are unverified** past the Eventstream; Teams channel posts may not work ([e7 design](2026-12-14-e7-notifications-design.md)).
 - **OneLake mirror ignores MDM security**, and published releases keep attributes that field rules hide from some roles. Keep documenting. Data already copied out of the Lakehouse cannot be called back.
-- **Fixes without a safety net:** until F7 is done, the tests that protect roles and locks run only when a developer remembers to.
 
 ## 8. Left to each phase spec
 

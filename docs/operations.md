@@ -68,7 +68,18 @@ This does not include history, change requests, roles or the security log.
 
 ## Load test
 
-`app/packages/tests/src/fabric/load.fabric.test.ts` measures `queryMembers` at scale against a deployed app: 20 runs each of the first page, a prefix search and a match-anywhere search (`*4711`), a status filter and (optionally) a scoped caller's first page, plus `previewImport` of 500 rows against the seeded entity (printed only). It asserts p95 ≤ 2,000 ms for the queries and prints a table with p50, p95, member count and capacity.
+`app/packages/tests/src/fabric/load.fabric.test.ts` measures the app at scale against a deployment and prints a table with p50, p95, count, members and capacity:
+
+| Steps | Runs | Must be |
+|---|---|---|
+| First page, prefix search, match-anywhere search (`*4711`), status filter, optionally a scoped caller's first page | 20 each | p95 at most 2,000 ms |
+| `previewImport` of 500 rows, with one and with two duplicate rules | 20 each | printed only |
+| *Validate all* with a pattern rule, over all members | 1 | printed only |
+| Expand a hierarchy node | 20 | printed only |
+| Full hierarchy export (`readHierarchy`, 500 rows per page) | 1 | printed only |
+| Publish the entity; commit the model | 1 each | under 240,000 ms, the Function limit |
+
+The steps are in `app/packages/tests/src/load.ts`. The integration tests run the same steps with 600 members, so the load test cannot break unnoticed.
 
 ```powershell
 $env:MDM_LOAD_MEMBERS = '100000'   # without it the test is skipped
@@ -76,15 +87,15 @@ $env:MDM_CAPACITY = 'F64'          # printed as given; record the real capacity 
 npm run test:fabric -- load
 ```
 
-- Run it on a production-like test environment only, never on prod. It creates the model `load_<yyyymmdd>` and **leaves it behind**, like the verify suite does; delete it in the app when you are done. Seeding 100,000 members takes a while (500 rows per call).
+- Run it on a production-like test environment only, never on prod. It creates the model `load_<yyyymmdd>` and **leaves it behind**, like the verify suite does; delete it in the app when you are done. Seeding 100,000 members takes a while (500 rows per call), and so does the full export: about 200 calls, each of which builds the whole tree.
 - The scoped-caller row needs a second identity: set `MDM_SCOPED_EMAIL` and `MDM_SCOPED_ENTRA_TOKEN` for an account that is not an administrator. The test grants it read-only on region `R1` and signs in as it. Without both, that row is left out.
 - If a p95 is over 2,000 ms, record the numbers below and stop; tuning is a separate task.
 
 Results (not yet run). A dev-workspace run on a Trial capacity for 1.3 was interrupted on 2026-12-15 while seeding and then skipped; it may have left a partly seeded model `load_20261215` on dev. Results from a dev workspace would be indicative only: the production proof is the go-live gate of [the roadmap](superpowers/specs/2026-12-14-roadmap-design.md).
 
-| Date | Capacity | Members | First page p50 / p95 | Search p50 / p95 | Status filter p50 / p95 | Scoped first page p50 / p95 | previewImport 500 rows p50 / p95 |
-|---|---|---|---|---|---|---|---|
-| not yet run | | | | | | | |
+| Date | Capacity | Members | Step | p50 | p95 | Count |
+|---|---|---|---|---|---|---|
+| not yet run | | | | | | |
 
 ## Observability (B-28)
 

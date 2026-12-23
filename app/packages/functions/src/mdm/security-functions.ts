@@ -13,7 +13,7 @@ import { loadEntity, loadRules, type EntityMeta } from './catalog.js';
 import { writeLog } from './security-log.js';
 import { refuse } from './refuse.js';
 import { fe } from './errors.js';
-import { isDeadlock, RETRY, rollbackQuietly } from './member-core.js';
+import { fail, inTx, ok, Refusal } from './member-core.js';
 
 type In<K extends keyof MdmFunctionsSchema> = MdmFunctionsSchema[K]['input']['input'];
 
@@ -24,29 +24,6 @@ const ROLES: Role[] = ['administrator', 'steward', 'requestor', 'approver', 'rea
 const ACCESS = new Set<FieldAccess>(['none', 'read', 'write']);
 const LOG_PAGE = 50;
 const MAX_SCOPE_VALUES = 1000;
-
-const ok = <T>(value: T): Result<T> => ({ ok: true, value });
-const fail = <T>(errors: FieldError[]): Result<T> => ({ ok: false, errors });
-
-/** Thrown inside a transaction to roll back and return field errors. */
-class Refusal extends Error {
-  constructor(readonly errors: FieldError[]) { super('refused'); }
-}
-
-async function inTx<T>(db: sql.ConnectionPool, fn: (tx: sql.Transaction) => Promise<Result<T>>): Promise<Result<T>> {
-  const tx = new sql.Transaction(db);
-  await tx.begin();
-  try {
-    const r = await fn(tx);
-    await tx.commit();
-    return r;
-  } catch (e) {
-    await rollbackQuietly(tx);
-    if (e instanceof Refusal) return fail(e.errors);
-    if (isDeadlock(e)) return fail(RETRY());
-    throw e;
-  }
-}
 
 const codeOrNull = (x: unknown): string | null => (x === null || x === undefined ? null : String(x));
 

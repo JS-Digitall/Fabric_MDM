@@ -20,7 +20,7 @@ npm run -w @rayfin-app/tests test -- --project unit
 npm run test:int                                # needs rayfin-local serve and SQL Server; wipes mdm_dev
 ```
 
-CI (`.github/workflows/ci.yml`) runs the typecheck, lint, the frontend tests and the unit project of the tests package, with no database or Fabric access. Integration tests stay local: run `npm run test:int` before a release.
+CI (`.github/workflows/ci.yml`) runs the typecheck, lint, the frontend tests, the unit tests, and the integration tests against a SQL Server and a rayfin-local of its own. It has no Fabric access.
 
 If you touched Fabric-specific behaviour and have a dev workspace, also run `npm run test:fabric` ([deploy.md](docs/deploy.md#verify-a-deployment)).
 

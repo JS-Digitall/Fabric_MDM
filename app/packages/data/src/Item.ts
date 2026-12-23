@@ -15,26 +15,13 @@ import {
 } from '@microsoft/rayfin-core';
 
 /**
- * A starter entity — rename it, change the fields, keep the shape.
+ * The template's starter entity. The app does not use it: master data lives in the MDM database behind the Functions.
  *
- * The two parts worth keeping are the `@role` policy and `owner_id`. Together
- * they mean a signed-in user only ever sees their own rows, enforced server
- * side rather than by a filter in the UI. Drop them and every user reads every
- * row.
- *
- * `owner_id` is not filled in for you: set it to the signed-in user's id when
- * you create a record. The policy refuses any value that is not the caller's
- * own, so it cannot be forged. If a record should instead be readable by the
- * whole team, widen the policy here rather than removing it — an entity with no
- * access control is refused at validation time.
- *
- * Every `@text` carries an explicit `max`. Without one MSSQL gets
- * `NVARCHAR(MAX)`, and the metadata provider can then fail to build a GraphQL
- * schema — an "Internal server error" at runtime after a deploy that reported
- * success. Keep a bound on any string field you add.
+ * It stays because `rayfin up` skips the database step for an app without entities, so an environment that already
+ * has this one would keep serving it with its old permissions. Nobody may write: `read` only, and only the caller's own rows.
  */
 @entity()
-@role('authenticated', '*', {
+@role('authenticated', 'read', {
   policy: (claims, item) => claims.sub.eq(item.owner_id),
 })
 export class Item {
