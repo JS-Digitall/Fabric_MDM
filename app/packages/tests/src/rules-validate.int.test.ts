@@ -1,3 +1,4 @@
+import sql from 'mssql';
 import { beforeAll, describe, expect, test } from 'vitest';
 import type { FieldError, Result, RuleDefinition } from '@rayfin-app/shared';
 import { signInAs, type TestClient } from './client.js';
@@ -122,4 +123,32 @@ describe('validate all', () => {
     const s = await steward.functions.getCatalog.invoke({ input: {} });
     expect(s.models.find((x) => x.code === m)!.entities[0]).not.toHaveProperty('rulesChangedAt');
   });
+});
+
+test('a batch that loses a deadlock is refused, and the entity does not count as validated', async () => {
+  value(await admin.functions.createEntity.invoke({ input: { modelCode: m, code: 'Dead', name: 'Dead', isReference: false } }));
+  value(await admin.functions.createMember.invoke({ input: { ...ref('Dead'), code: 'D1', name: 'D1', values: {} } }));
+  // The trigger fixes the order of the locks: the batch holds the member, then waits for the gate.
+  await q(`CREATE TABLE [${m}].[Gate] (x int); INSERT INTO [${m}].[Gate] VALUES (0)`);
+  await (await sqlAdmin()).request().batch(`CREATE TRIGGER [${m}].[DeadGate] ON [${m}].[Dead] AFTER UPDATE AS UPDATE [${m}].[Gate] SET x = 1`);
+  const tx = new sql.Transaction(await sqlAdmin());
+  await tx.begin();
+  let call: ReturnType<typeof validate>;
+  try {
+    await tx.request().batch('SET DEADLOCK_PRIORITY HIGH');
+    await tx.request().query(`UPDATE [${m}].[Gate] SET x = 2`);
+    call = validate('Dead');
+    call.catch(() => undefined); // checked below
+    // An uncommitted status means that the batch holds the member.
+    const status = `SELECT validationStatus AS s FROM [${m}].[Dead] WITH (NOLOCK)`;
+    for (const end = Date.now() + 10_000; (await q(status))[0].s === 'notValidated'; await new Promise((r) => setTimeout(r, 50))) {
+      if (Date.now() > end) throw new Error('validateMembers never reached the member');
+    }
+    await tx.request().query(`UPDATE [${m}].[Dead] SET name = name`);
+  } finally {
+    await tx.request().batch('SET DEADLOCK_PRIORITY NORMAL').catch(() => undefined);
+    await tx.rollback();
+  }
+  expect(await call).toMatchObject({ ok: false, errors: [{ field: null, code: 'invalid', message: 'Could not be saved, try again' }] });
+  expect((await entityTimes('Dead')).v).toBeNull();
 });

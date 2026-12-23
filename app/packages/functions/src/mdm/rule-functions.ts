@@ -101,10 +101,11 @@ udf.func('validateMembers', async (input: In<'validateMembers'>, ctx: SqlContext
   let startedAt: Date;
   if (after === null) {
     startedAt = now;
-    await inTx(db, async (tx) => {
+    const logged = await inTx(db, async (tx) => {
       await writeLog(tx, { byEmail: c.caller.email, action: 'validate', modelCode: meta.modelCode, entityCode: meta.code, before: null, after: { startedAt: startedAt.toISOString() } });
       return ok(null);
     });
+    if (!logged.ok) return logged;
   } else {
     startedAt = new Date(String(input.startedAt));
     if (Number.isNaN(startedAt.getTime()) || startedAt > now) return fail([fe('startedAt', 'invalid', 'Continue with the startedAt of the first call')]);
@@ -123,13 +124,14 @@ udf.func('validateMembers', async (input: In<'validateMembers'>, ctx: SqlContext
       return { c: m.code, v: m.version, s: statusOf(all), i: issuesJson(all) };
     });
     if (upd.length) {
-      await inTx(db, async (tx) => {
+      const stored = await inTx(db, async (tx) => {
         // The version guard leaves a member saved meanwhile alone: its own save stored a fresher outcome.
         await tx.request().input('j', sql.NVarChar(sql.MAX), JSON.stringify(upd)).query(`UPDATE t SET validationStatus = j.s, validationIssues = j.i
           FROM ${table(meta)} t JOIN OPENJSON(@j) WITH (c nvarchar(100) '$.c', v int '$.v', s nvarchar(20) '$.s', i nvarchar(4000) '$.i') j
           ON t.[code] = j.c AND t.[version] = j.v`);
         return ok(null);
       });
+      if (!stored.ok) return stored; // these members are not validated, so the run must not count as finished
       after = upd[upd.length - 1].c;
       out.checked += upd.length;
     }
