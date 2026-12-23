@@ -18,7 +18,8 @@
 - **Long statements** may run 230 seconds instead of the driver's 15, for the app and the migration command.
 - **Rule patterns** get one second per value and about three seconds per call. A pattern that runs out of time is an error of its rule, never "no match", so the save is refused; *Validate all* stores it as an issue.
 - **Marking an attribute sensitive or changing a length or precision** waits for running publishes and holds back new ones until it is done.
-- **Saves waiting for a lock** no longer stop everyone else: the app opens up to 50 database connections instead of 10.
+- **Saves waiting for a lock** hold up everyone else much later: the app opens up to 50 database connections instead of 10.
+- ***Validate all*** answers *Could not be saved, try again* when a batch loses a deadlock. Before, its members counted as checked, so a commit could rely on old results.
 - **Designer actions** that lose a deadlock answer *Could not be saved, try again* instead of an internal error.
 - **Starter table:** the template's unused `Item` table is closed for writing; until now any signed-in user could store rows in it. Rows already there stay. It is not removed, because a deployment of an app without data entities would leave the old permissions in place.
 - **Database driver:** updated to a version without the known endless loop (`tedious` 20.6).
@@ -30,7 +31,7 @@
 
 **Docs:** how to read the latest release or one model version in the Lakehouse ([api.md](docs/api.md#publication)).
 
-**Not checked yet:** on a Fabric dev workspace, how long mirroring takes to empty a cleared column in the Lakehouse, and whether older table versions can still be read there; that the starter table refuses writes after a deployment; the updated database driver.
+**Not checked yet:** on a Fabric dev workspace, how long mirroring takes to empty a cleared column in the Lakehouse, and whether older table versions can still be read there; that the starter table refuses writes after a deployment; the updated database driver, which is made for Node 22 while the Node version on Fabric is not documented (a fallback for Node 20 is built in).
 
 ## 2.1.0 (unreleased)
 

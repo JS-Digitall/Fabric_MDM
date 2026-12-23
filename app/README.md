@@ -19,7 +19,7 @@ The application is an npm workspace with one control root and three base package
 │   ├── frontend/                # React, Vite, UI, and static output
 │   ├── data/                    # Entity registration and data schema exports
 │   └── shared/                  # Isomorphic contracts shared across runtimes
-└── scripts/                     # Capability-pack tooling and template checks
+└── scripts/                     # Capability-pack tooling
 ```
 
 The packages have stable internal names: `@rayfin-app/frontend`, `@rayfin-app/data`, and `@rayfin-app/shared`.

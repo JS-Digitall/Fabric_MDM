@@ -346,7 +346,7 @@ JOIN mdm_pub.ModelVersion v ON v.releaseNumber = p.releaseNumber
 WHERE v.modelCode = 'Sales' AND v.versionNumber = 3 AND v.kind = 'entity' AND v.code = 'Product';
 ```
 
-For a hierarchy, use its table, `v.kind = 'hierarchy'` and its code. **A release without active members has no rows:** the first query then returns the release before it. The second returns nothing, which is right. `listReleases` and the *Releases* list show the true latest number.
+For a hierarchy, use its table, `v.kind = 'hierarchy'` and its code. **A release without active members has no rows:** the first query then returns the release before it. The second returns nothing, which is right. `listReleases` (for hierarchies `listHierarchyReleases`) shows the true latest number.
 
 ### Lock
 

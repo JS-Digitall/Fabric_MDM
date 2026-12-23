@@ -111,7 +111,7 @@ Every save writes a new version. The *Revisions* list shows who changed what, wh
 **Import** on the entity toolbar loads members from Excel (`.xlsx`, first sheet) or CSV.
 
 - Columns are mapped to attributes by code or name; you can change the mapping. A preview is checked by the server with the same rules as a normal save.
-- Failed rows are skipped. Download them as a CSV with an *Error* column, fix them and import again. Blank cells never clear a value. The wizard does not import status; through the API, `importMembers` can create members as `draft` or `active`.
+- Failed rows are skipped. Download them as a CSV with an *Error* column, fix them and import again. Blank cells never clear a value. The wizard does not import status; through the API, `importMembers` can create members as `draft` or `active` on entities without approval.
 - On an approval entity every row becomes a change request, all in one inbox batch, at most 500 rows per file. Direct entities take up to 10,000 rows.
 - **Export** writes the current filter and sort to CSV or Excel, with a *Version* column. On import, a row edited since the export fails with a conflict instead of overwriting.
 - CSV must be UTF-8 (in Excel: *CSV UTF-8*) and use a dot for decimals. Imports show in history under the channel `import`.
