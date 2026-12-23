@@ -16,6 +16,8 @@ import type { UniversalAppSchema } from '@rayfin-app/shared';
  * below: a class registered in `schema` but missing from the shared type is
  * reachable at runtime and invisible to the compiler.
  *
+ * `Item` is the template's unused starter entity, closed for writing; see `Item.ts` for why it stays.
+ *
  * To add an entity: declare it as a decorated class next to `Item.ts`, export it
  * here, add its record contract to `@rayfin-app/shared`, and register it in the
  * array. Every entity needs explicit access control — anonymous access is
