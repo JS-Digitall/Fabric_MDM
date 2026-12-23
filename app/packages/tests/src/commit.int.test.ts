@@ -135,6 +135,20 @@ describe('commitModel', () => {
   });
 });
 
+test('the two queries in docs/api.md: a release without active members has no rows', async () => {
+  const p = `[pub].[${m}_Product]`;
+  const latest = `SELECT DISTINCT releaseNumber AS n FROM ${p} WHERE releaseNumber = (SELECT MAX(releaseNumber) FROM ${p})`;
+  const ofVersion = (v: number) => `SELECT DISTINCT p.releaseNumber AS n FROM ${p} p JOIN pub.ModelVersion v ON v.releaseNumber = p.releaseNumber
+    WHERE v.modelCode = @m AND v.versionNumber = ${v} AND v.kind = 'entity' AND v.code = 'Product'`;
+  await q(`UPDATE [${m}].[Product] SET status = 'inactive'`);
+  await lock();
+  expect(value(await commit(modelAdmin)).number).toBe(3);
+  await q(`UPDATE [${m}].[Product] SET status = 'active'`);
+  expect(await q(latest)).toEqual([{ n: 2 }]);
+  expect(await q(ofVersion(3))).toEqual([]);
+  expect(await q(ofVersion(1))).toEqual([{ n: 1 }]);
+});
+
 describe('release retention after commits (Review Focus 5)', () => {
   afterAll(async () => { value(await admin.functions.setRetention.invoke({ input: { category: 'releases', keepDays: null } })); });
 
@@ -144,8 +158,8 @@ describe('release retention after commits (Review Focus 5)', () => {
     value(await admin.functions.setRetention.invoke({ input: { category: 'releases', keepDays: 30 } }));
     value(await admin.functions.applyRetention.invoke({ input: { dryRun: false } }));
     expect((await releaseRows()).map((r) => `${r.code}:${r.number}:${r.modelVersion}`)).toEqual([
-      'Category:1:1', 'Category:2:2', 'Category:4:null', 'Product:1:1', 'Product:2:2', 'Tree:1:1', 'Tree:2:2',
+      'Category:1:1', 'Category:2:2', 'Category:3:3', 'Category:5:null', 'Product:1:1', 'Product:2:2', 'Product:3:3', 'Tree:1:1', 'Tree:2:2', 'Tree:3:3',
     ]);
-    expect((await q<{ n: number }>(`SELECT DISTINCT releaseNumber AS n FROM [pub].[${m}_Category] ORDER BY n`)).map((r) => r.n)).toEqual([1, 2, 4]);
+    expect((await q<{ n: number }>(`SELECT DISTINCT releaseNumber AS n FROM [pub].[${m}_Category] ORDER BY n`)).map((r) => r.n)).toEqual([1, 2, 3, 5]);
   });
 });
