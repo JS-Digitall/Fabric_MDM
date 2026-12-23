@@ -7,7 +7,7 @@ import type {
 import { getPool, loadCaller, type CallerRoles, type SqlContext } from '../db.js';
 import { addColumn, alterColumn, columnType, createEntityTable, ident, type FieldDef, RESERVED_ATTRIBUTE_CODES, RESERVED_SCHEMAS, schemaIdent } from '../query.js';
 import { adminReach, bestAccess, canCreateModels, canManage, callerIdentity, fieldPolicy, requireScope, scopeFor, type AttributeRule } from './authz.js';
-import { openRequestCount, rollbackQuietly } from './member-core.js';
+import { fail, inTx, ok, openRequestCount } from './member-core.js';
 import { loadAll, loadEntity, loadRules, loadRulesByEntity, parseOwners, toField, type EntityMeta } from './catalog.js';
 import { writeLog } from './security-log.js';
 import { rulesUsing } from './rules.js';
@@ -26,25 +26,9 @@ const DATA_TYPES = new Set<DataType>(['text', 'int', 'decimal', 'date', 'bool', 
 const EMAIL = /^[^@\s]+@[^@\s]+$/;
 const MAX_OWNERS = 20;
 
-const ok = <T>(value: T): Result<T> => ({ ok: true, value });
-const fail = <T>(errors: FieldError[]): Result<T> => ({ ok: false, errors });
-
 async function begin(ctx: SqlContext): Promise<{ db: sql.ConnectionPool; caller: CallerRoles }> {
   const db = await getPool(ctx);
   return { db, caller: await loadCaller(db, callerIdentity(ctx)) };
-}
-
-async function inTx<T>(db: sql.ConnectionPool, fn: (tx: sql.Transaction) => Promise<T>): Promise<T> {
-  const tx = new sql.Transaction(db);
-  await tx.begin();
-  try {
-    const r = await fn(tx);
-    await tx.commit();
-    return r;
-  } catch (e) {
-    await rollbackQuietly(tx);
-    throw e;
-  }
 }
 
 export function codeError(code: unknown, reserved: (c: string) => boolean): FieldError | null {
@@ -140,13 +124,15 @@ udf.func('createEntity', async (input: In<'createEntity'>, ctx: SqlContext): Pro
   const h = await db.request().input('mid', sql.UniqueIdentifier, modelId).input('c', sql.NVarChar(64), input.code)
     .query('SELECT 1 AS x FROM mdm.Hierarchy WHERE modelId = @mid AND code = @c');
   if (h.recordset.length) return fail([fe('code', 'duplicate', 'Hierarchy {code} already exists', { code: input.code })]);
-  await inTx(db, async (tx) => {
+  const saved = await inTx(db, async (tx) => {
     await tx.request().input('mid', sql.UniqueIdentifier, modelId).input('c', sql.NVarChar(64), input.code)
       .input('n', sql.NVarChar(200), input.name.trim()).input('d', sql.NVarChar(2000), input.description ?? null)
       .input('r', sql.Bit, !!input.isReference).input('by', sql.NVarChar(254), caller.email)
       .query('INSERT INTO mdm.Entity (modelId, code, name, description, isReference, createdBy) VALUES (@mid, @c, @n, @d, @r, @by)');
     await createEntityTable(tx, modelCode, input.code);
+    return ok(null);
   });
+  if (!saved.ok) return saved;
   return ok(await entityDto(db, (await loadEntity(db, modelCode, input.code))!, caller));
 }, []);
 
@@ -222,7 +208,7 @@ udf.func('addAttribute', async (input: In<'addAttribute'>, ctx: SqlContext): Pro
   if (attr.mandatory && populated && backfill === undefined) {
     return fail([fe('defaultValue', 'required', 'Existing members need a value: give a default for this mandatory attribute')]);
   }
-  await inTx(db, async (tx) => {
+  const saved = await inTx(db, async (tx) => {
     await tx.request().input('eid', sql.UniqueIdentifier, meta.id).input('c', sql.NVarChar(64), attr.code)
       .input('n', sql.NVarChar(200), attr.name).input('d', sql.NVarChar(2000), attr.description)
       .input('t', sql.NVarChar(10), attr.dataType).input('len', sql.Int, attr.length)
@@ -238,7 +224,9 @@ udf.func('addAttribute', async (input: In<'addAttribute'>, ctx: SqlContext): Pro
       await writeLog(tx, { byEmail: caller.email, action: 'fieldAccess', modelCode: meta.modelCode, entityCode: meta.code,
         before: { attributeCode: attr.code, isSensitive: false }, after: { attributeCode: attr.code, isSensitive: true } });
     }
+    return ok(null);
   });
+  if (!saved.ok) return saved;
   return ok(withAccess({ ...meta, attributes: [...meta.attributes, attr] }, caller, await loadRules(db, meta.modelCode, meta.code)).find((x) => x.code === attr.code)!);
 }, []);
 
@@ -296,14 +284,16 @@ async function setRetired(
     const open = await openRequestCount(db, meta.modelCode, meta.code);
     if (open > 0) return fail([fe('retired', 'invalid', '{open} change requests are still open', { open })]);
   }
-  await inTx(db, async (tx) => {
+  const saved = await inTx(db, async (tx) => {
     await tx.request().input('eid', sql.UniqueIdentifier, meta.id).input('c', sql.NVarChar(64), a.code).input('r', sql.Bit, input.retired)
       .query('UPDATE mdm.Attribute SET retiredAt = CASE WHEN @r = 1 THEN SYSUTCDATETIME() END, mandatory = CASE WHEN @r = 1 THEN 0 ELSE mandatory END WHERE entityId = @eid AND code = @c');
     // Members created while it is retired get no value, so the column must take NULL.
     if (input.retired && a.mandatory) await alterColumn(tx, meta.modelCode, meta.code, toField(a), false);
     await writeLog(tx, { byEmail: caller.email, action: 'attribute', modelCode: meta.modelCode, entityCode: meta.code,
       before: { attributeCode: a.code, retired: was }, after: { attributeCode: a.code, retired: input.retired } });
+    return ok(null);
   });
+  if (!saved.ok) return saved;
   return ok(dto());
 }
 
@@ -423,7 +413,7 @@ udf.func('setScopeAttrs', async (input: In<'setScopeAttrs'>, ctx: SqlContext): P
   const open = await openRequestCount(db, meta.modelCode, meta.code);
   if (open > 0) return fail([fe('scopeAttrs', 'invalid', '{open} change requests are still open', { open })]);
   const table = `${schemaIdent(meta.modelCode)}.${ident(meta.code)}`;
-  await inTx(db, async (tx) => {
+  const saved = await inTx(db, async (tx) => {
     // OUTPUT deleted: "before" stays right when two administrators act at once.
     const old = await tx.request().input('id', sql.UniqueIdentifier, meta.id)
       .input('s1', sql.NVarChar(64), codes[0]).input('s2', sql.NVarChar(64), codes[1]).input('s3', sql.NVarChar(64), codes[2])
@@ -437,7 +427,9 @@ udf.func('setScopeAttrs', async (input: In<'setScopeAttrs'>, ctx: SqlContext): P
       await writeLog(tx, { byEmail: caller.email, action: 'entity', modelCode: meta.modelCode, entityCode: meta.code,
         before: { scopeAttrs: before }, after: { scopeAttrs: codes } });
     }
+    return ok(null);
   });
+  if (!saved.ok) return saved;
   return ok(await entityDto(db, (await loadEntity(db, meta.modelCode, meta.code))!, caller));
 }, []);
 
@@ -451,7 +443,7 @@ udf.func('setEditMode', async (input: In<'setEditMode'>, ctx: SqlContext): Promi
     const open = await openRequestCount(db, meta.modelCode, meta.code);
     if (open > 0) return fail([fe('editMode', 'invalid', '{open} change requests are still open', { open })]);
   }
-  await inTx(db, async (tx) => {
+  const saved = await inTx(db, async (tx) => {
     const old = await tx.request().input('id', sql.UniqueIdentifier, meta.id).input('v', sql.NVarChar(10), input.editMode)
       .query<{ editMode: string }>('UPDATE mdm.Entity SET editMode = @v OUTPUT deleted.editMode WHERE id = @id');
     const before = old.recordset[0].editMode;
@@ -459,7 +451,9 @@ udf.func('setEditMode', async (input: In<'setEditMode'>, ctx: SqlContext): Promi
       await writeLog(tx, { byEmail: caller.email, action: 'entity', modelCode: meta.modelCode, entityCode: meta.code,
         before: { editMode: before }, after: { editMode: input.editMode } });
     }
+    return ok(null);
   });
+  if (!saved.ok) return saved;
   return ok(await entityDto(db, (await loadEntity(db, meta.modelCode, meta.code))!, caller));
 }, []);
 
