@@ -345,7 +345,7 @@ export type MdmFunctionsSchema = {
   };
   /** Readers of every level: every node once with its parent, level descending then code. */
   readHierarchy: { input: { input: { modelCode: string; hierarchyCode: string; pageSize: number; after?: string } }; output: { rows: HierarchyRow[]; nextCursor: string | null } };
-  /** Administrators of the model; appends every node (no caller scope) to pub.<model>_<hierarchy> as the next release. Refused while a step's attribute is sensitive. */
+  /** Administrators of the model; appends the active members (no caller scope) to pub.<model>_<hierarchy> as the next release. Refused while a step's attribute is sensitive. */
   publishHierarchy: { input: { input: { modelCode: string; hierarchyCode: string; note?: string } }; output: Result<HierarchyReleaseDto> };
   /** Administrators of the model; newest first. */
   listHierarchyReleases: { input: { input: { modelCode: string; hierarchyCode: string } }; output: HierarchyReleaseDto[] };
