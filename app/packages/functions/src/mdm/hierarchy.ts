@@ -65,14 +65,14 @@ export function readableLevels(caller: CallerRoles, h: HierarchyDefinition, mode
   return r.levels.every((l) => scopeFor(caller, l.modelCode, l.entityCode, 'read', lookup(l.modelCode, l.entityCode)!.scopeAttrs) !== null) ? r.levels : null;
 }
 
-/** Codes of the hierarchies (any model) with a step on `modelCode.entityCode.attributeCode`. */
-export function hierarchiesUsing(models: CatalogModel[], modelCode: string, entityCode: string, attributeCode: string): string[] {
+/** The hierarchies (any model) with a step on `modelCode.entityCode.attributeCode`. */
+export function hierarchiesUsing(models: CatalogModel[], modelCode: string, entityCode: string, attributeCode: string): { modelCode: string; code: string }[] {
   const lookup = lookupIn(models);
   return models.flatMap((m) => m.hierarchies.filter((h) => {
     const r = resolveLevels(h, lookup);
     return 'levels' in r && r.levels.some((l) => same(l.modelCode, modelCode) && same(l.entityCode, entityCode)
       && [l.up, l.self].some((a) => a !== null && same(a, attributeCode)));
-  }).map((h) => h.code));
+  }).map((h) => ({ modelCode: m.code, code: h.code })));
 }
 
 export interface Tree {

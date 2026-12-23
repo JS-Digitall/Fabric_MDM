@@ -83,6 +83,19 @@ All commands run from `app/`.
 
 To update an environment later, repeat step 2. Migrations run on the next call. Migration v9 builds indexes on every existing entity table at the first cold start after the upgrade, which can take a while on large tables.
 
+Migration v19 (release 2.2) removes the values of attributes that are already sensitive from every published release, for good:
+- **Before upgrading, look for hierarchies whose current definition uses a sensitive attribute.** v19 clears the parents in all their releases, also in releases built with an earlier definition. They can't be recovered. If you still need old parents, copy them out first.
+- **Time:** entity releases take about as long for one release as for fifty (1,000,000 rows: 0.5 s). Hierarchy releases take longer the more rows they have: 1,000,000 rows of one hierarchy took 29 s. Both were measured on a local SQL Server, not on Fabric. The whole upgrade call has about 230 seconds. If clearing needs more, the upgrade fails and the app does not start. Pruning may not help: it keeps the releases of model versions and each hierarchy's latest release. With many millions of hierarchy rows, the database owner clears the parents in batches in the SQL editor before the upgrade. Repeat this until no row changes; v19 then has little left to do:
+
+  ```sql
+  UPDATE TOP (100000) pub.[<model>_<hierarchy>] SET parentLevel = NULL, parentCode = NULL
+  WHERE modelCode = N'<model of the entity>' AND entityCode = N'<entity>' AND parentCode IS NOT NULL
+  ```
+
+  The same statement helps before marking an attribute sensitive in the app.
+- **During the upgrade, do not publish and do not change attributes (not only *Sensitive*) on an instance that still runs the older version:** it does not clear releases. If it happened, untick and tick *Sensitive* again on the new version. Do it right away while nobody publishes, because readers see the attribute in between.
+- **An index, statistic, constraint or schema-bound view that someone added to a column of a release table stops the upgrade,** and the app does not start. Drop it, then call again.
+
 ## Verify a deployment
 
 ```powershell

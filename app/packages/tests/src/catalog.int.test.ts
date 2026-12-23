@@ -172,6 +172,26 @@ describe('metadata functions', () => {
     await expect(steward.functions.setEditMode.invoke({ input: { ...k, editMode: 'approval' } })).rejects.toThrow(/Forbidden/);
   });
 
+  test('approval mode and row scope changes are logged once each', async () => {
+    const m = await model('Region', true);
+    await admin.functions.createEntity.invoke({ input: { modelCode: m, code: 'Customer', name: 'Customer', isReference: false } });
+    await admin.functions.addAttribute.invoke({ input: { modelCode: m, entityCode: 'Customer', attribute: attr({ code: 'region', dataType: 'reference', reference: { modelCode: m, entityCode: 'Region' } }) } });
+    const k = { modelCode: m, entityCode: 'Customer' };
+    for (const editMode of ['approval', 'approval', 'direct'] as const) {
+      expect((await admin.functions.setEditMode.invoke({ input: { ...k, editMode } })).ok).toBe(true);
+    }
+    for (let i = 0; i < 2; i++) {
+      expect((await admin.functions.setScopeAttrs.invoke({ input: { ...k, scopeAttrs: ['region', null, null] } })).ok).toBe(true);
+    }
+    const log = await (await sqlAdmin()).request().input('m', sql.NVarChar(64), m)
+      .query(`SELECT [before], [after] FROM mdm.SecurityLog WHERE modelCode = @m AND entityCode = 'Customer' AND action = 'entity' ORDER BY id`);
+    expect(log.recordset.map((x) => ({ before: JSON.parse(x.before), after: JSON.parse(x.after) }))).toEqual([
+      { before: { editMode: 'direct' }, after: { editMode: 'approval' } },
+      { before: { editMode: 'approval' }, after: { editMode: 'direct' } },
+      { before: { scopeAttrs: [null, null, null] }, after: { scopeAttrs: ['region', null, null] } },
+    ]);
+  });
+
   test('canSubmit and canApprove follow the role, canWrite stays false for both', async () => {
     const m = await model();
     await grant('req.cap@example.com', 'requestor', { model: m });

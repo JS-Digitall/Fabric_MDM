@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from 'react';
 import type { EntityDto, FieldAccess, FieldError, FieldRule, Result, Role } from '@rayfin-app/shared';
 import { mdm } from '@/lib/mdm';
 import { cn } from '@/lib/utils';
-import { controlClass, DataTable, EmptyState, ErrorState, FormErrors, LoadingState } from '@/ui';
+import { Button, controlClass, DataTable, Dialog, EmptyState, ErrorState, FormErrors, LoadingState } from '@/ui';
 import { ROLE_LABEL } from '../lifecycle';
 
 const ROLES = Object.keys(ROLE_LABEL) as Role[];
@@ -17,6 +17,7 @@ export function FieldAccessTab({ modelCode, entity, onChanged }: { modelCode: st
   // Per cell (`attribute|role`, or `sensitive|attribute`): its pending value and its last error.
   const [pending, setPending] = useState<Record<string, FieldAccess | ''>>({});
   const [errors, setErrors] = useState<Record<string, FieldError[]>>({});
+  const [marking, setMarking] = useState<string | null>(null); // the attribute to confirm as sensitive
   const reasonId = useId();
   const reload = () => setReloads((n) => n + 1);
   const entityCode = entity.code;
@@ -52,8 +53,12 @@ export function FieldAccessTab({ modelCode, entity, onChanged }: { modelCode: st
     setPending((cur) => ({ ...cur, [key]: access ?? '' }));
     void save(key, `${nameOf(attributeCode)}, ${ROLE_LABEL[role]}`, () => mdm('setFieldAccess', { modelCode, entityCode, attributeCode, role, access }));
   };
-  const setSensitive = (code: string, isSensitive: boolean) =>
-    void save(`sensitive|${code}`, `Sensitive: ${nameOf(code)}`, () => mdm('updateAttribute', { modelCode, entityCode, code, isSensitive }), () => { reload(); onChanged(); });
+  const isSaving = (code: string) => pending[`sensitive|${code}`] !== undefined;
+  const setSensitive = (code: string, isSensitive: boolean) => {
+    const key = `sensitive|${code}`;
+    setPending((cur) => ({ ...cur, [key]: '' }));
+    void save(key, `Sensitive: ${nameOf(code)}`, () => mdm('updateAttribute', { modelCode, entityCode, code, isSensitive }), () => { reload(); onChanged(); });
+  };
 
   if (error) return <ErrorState title="Field access could not load." message={error} onRetry={reload} />;
   if (!rules) return <LoadingState label="Loading field access…" />;
@@ -76,9 +81,15 @@ export function FieldAccessTab({ modelCode, entity, onChanged }: { modelCode: st
             </span>
           ),
           sensitive: (
-            <input type="checkbox" className="size-4 accent-[var(--color-primary)]" aria-label={`Sensitive: ${a.name}`}
-              checked={a.isSensitive} disabled={isScope(a.code)} aria-describedby={isScope(a.code) ? reasonId : undefined}
-              onChange={(e) => setSensitive(a.code, e.target.checked)} />
+            <input type="checkbox" className="size-4 accent-[var(--color-primary)] aria-busy:cursor-wait aria-busy:opacity-70" aria-label={`Sensitive: ${a.name}`}
+              checked={a.isSensitive} disabled={isScope(a.code)}
+              aria-busy={isSaving(a.code) || undefined} aria-disabled={isSaving(a.code) || undefined} aria-describedby={isScope(a.code) ? reasonId : undefined}
+              onChange={(e) => {
+                if (isSaving(a.code)) return; // not `disabled`: that would drop keyboard focus
+                if (!e.target.checked) return setSensitive(a.code, false);
+                e.target.focus(); // Safari doesn't focus a clicked checkbox, and the dialog returns focus to where it was
+                setMarking(a.code);
+              }} />
           ),
           ...Object.fromEntries(ROLES.map((role) => {
             // Scope attributes take no overrides: readable by every role, writable by the write roles.
@@ -97,6 +108,12 @@ export function FieldAccessTab({ modelCode, entity, onChanged }: { modelCode: st
           })),
         }))} />
       </div>
+      <Dialog open={marking !== null} onClose={() => setMarking(null)} title={`Mark ${nameOf(marking ?? '')} as sensitive?`} footer={<>
+        <Button variant="secondary" onClick={() => setMarking(null)}>Cancel</Button>
+        <Button variant="danger" onClick={() => { setMarking(null); setSensitive(marking!, true); }}>Mark as sensitive</Button>
+      </>}>
+        Its values are removed from every published release, including committed model versions. This can't be undone.
+      </Dialog>
     </div>
   );
 }

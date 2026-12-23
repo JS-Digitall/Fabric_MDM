@@ -95,7 +95,7 @@ function HierarchyReleases({ modelCode, hierarchyCode }: { modelCode: string; hi
 
   return (
     <section aria-label="Releases" className="flex flex-col gap-3">
-      <p className="text-130 text-muted-foreground">A release is a snapshot of every node for analytics, in table <code>pub.{modelCode}_{hierarchyCode}</code>.</p>
+      <p className="text-130 text-muted-foreground">A release is a snapshot of the active members for analytics, in table <code>pub.{modelCode}_{hierarchyCode}</code>.</p>
       {published && <Notice tone="info">Release {published.number} published · {formatInt(published.nodeCount)} {published.nodeCount === 1 ? 'node' : 'nodes'}</Notice>}
       {confirming ? (
         <div className="flex flex-col gap-2 rounded-[var(--radius)] border border-border p-3">

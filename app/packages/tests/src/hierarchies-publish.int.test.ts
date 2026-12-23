@@ -49,16 +49,15 @@ beforeAll(async () => {
 });
 
 describe('publishHierarchy', () => {
-  test('releases 1 and 2 hold every node with its parent; retired members are left out, loop members have no parent', async () => {
+  test('releases 1 and 2 hold active members only, each with its parent; loop members have no parent', async () => {
     const r1 = value(await publish(admin, 'cats', 'first'));
-    expect(r1).toMatchObject({ modelCode: m, hierarchyCode: 'Cats', number: 1, publishedBy: 'admin@example.com', nodeCount: 7, note: 'first' });
+    expect(r1).toMatchObject({ modelCode: m, hierarchyCode: 'Cats', number: 1, publishedBy: 'admin@example.com', nodeCount: 6, note: 'first' });
     const got = await rows(`${m}_Cats`, 1);
     expect(got.map((x) => [x.level, x.entityCode, x.code, x.name, x.parentLevel, x.parentCode])).toEqual([
-      [1, 'Category', 'A', 'A', 1, 'ROOT'],
       [1, 'Category', 'L1', 'Loop 1', null, null],
       [1, 'Category', 'L2', 'Loop 2', null, null],
       [1, 'Category', 'ROOT', 'Root', null, null],
-      [0, 'Product', 'P1', 'P1', 1, 'A'],
+      [0, 'Product', 'P1', 'P1', null, null],
       [0, 'Product', 'PL', 'In loop', 1, 'L1'],
       [0, 'Product', 'PR', null, null, null],
     ]);
@@ -67,9 +66,13 @@ describe('publishHierarchy', () => {
 
     await (await sqlAdmin()).request().query(`UPDATE [${m}].[Product] SET status = 'retired' WHERE code = 'PL'`);
     const r2 = value(await publish(admin, 'Cats'));
-    expect(r2).toMatchObject({ number: 2, nodeCount: 6, note: null });
-    expect((await rows(`${m}_Cats`, 2)).map((x) => x.code)).toEqual(['A', 'L1', 'L2', 'ROOT', 'P1', 'PR']);
-    expect((await rows(`${m}_Cats`, 1)).length).toBe(7);
+    expect(r2).toMatchObject({ number: 2, nodeCount: 5, note: null });
+    expect((await rows(`${m}_Cats`, 2)).map((x) => x.code)).toEqual(['L1', 'L2', 'ROOT', 'P1', 'PR']);
+    expect((await rows(`${m}_Cats`, 1)).length).toBe(6);
+
+    // Browsing keeps every member that is not retired: the draft A is there, P1 below it.
+    const read = await admin.functions.readHierarchy.invoke({ input: { modelCode: m, hierarchyCode: 'Cats', pageSize: 500 } });
+    expect(read.rows.filter((x) => x.code === 'A' || x.code === 'P1').map((x) => [x.code, x.parentCode])).toEqual([['A', 'ROOT'], ['P1', 'A']]);
   });
 
   test('the table has the release columns and key', async () => {
@@ -93,7 +96,7 @@ describe('publishHierarchy', () => {
 
   test('listHierarchyReleases: newest first', async () => {
     const list: HierarchyReleaseDto[] = await admin.functions.listHierarchyReleases.invoke({ input: { modelCode: m, hierarchyCode: 'Cats' } });
-    expect(list.map((r) => [r.number, r.nodeCount, r.note])).toEqual([[2, 6, null], [1, 7, 'first']]);
+    expect(list.map((r) => [r.number, r.nodeCount, r.note])).toEqual([[2, 5, null], [1, 6, 'first']]);
   });
 
   test('a sensitive step attribute is refused, naming it', async () => {

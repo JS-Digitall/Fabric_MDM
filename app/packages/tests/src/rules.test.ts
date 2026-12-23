@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { AttributeDto, BusinessRuleDto, Condition, DataType, RuleAction, RuleDefinition } from '@rayfin-app/shared';
 import { checkDefinition, evaluateRules, issuesJson, maskIssues, rulesUsing, statusOf, type RuleRow } from '../../functions/src/mdm/rules.js';
+import type { Matcher } from '../../functions/src/mdm/pattern.js';
 import { toMember } from '../../functions/src/mdm/member-core.js';
 
 const a = (code: string, dataType: DataType, x: Partial<AttributeDto> = {}) => ({
@@ -249,4 +250,26 @@ describe('maskIssues, issuesJson, statusOf, rulesUsing', () => {
     expect(rulesUsing(rs, 'last')).toEqual(['InThen']);
     expect(rulesUsing(rs, 'vip')).toEqual([]);
   });
+});
+
+describe('patterns out of time', () => {
+  const timeout: Matcher = () => null;
+  test('a pattern out of time is an error of its rule, also under not and for a warning rule with its own message', () => {
+    const not: Condition = { not: { field: 'title', op: 'matches', pattern: 'x' } };
+    for (const d of [
+      def([{ kind: 'invalid', field: 'code' }], not, { severity: 'warning', message: 'own' }),
+      def([{ kind: 'pattern', field: 'title', pattern: 'x' }], null, { severity: 'warning', message: 'own' }),
+    ]) {
+      const r = evaluateRules([rule('r', d)], row({ title: 'T' }), attrs, 'save', timeout);
+      expect(r.warnings).toEqual([]);
+      expect(r.errors).toMatchObject([{ ruleName: 'r', field: 'title', params: { field: 'title', rule: 'r' },
+        template: 'The rule {rule} took too long to check {field}; ask an administrator to simplify its pattern' }]);
+    }
+  });
+  test('rows checked against the same rules share the limit', () => {
+    const rules = ['$', 'b$', 'c$', 'd$'].map((end) => rule(`r${end}`, def([{ kind: 'pattern', field: 'title', pattern: `^(a+)+${end}` }])));
+    const t = performance.now();
+    for (let i = 0; i < 500; i++) expect(evaluateRules(rules, row({ title: 'a'.repeat(40) + '!' }), attrs, 'save').errors).toHaveLength(4);
+    expect(performance.now() - t).toBeLessThan(4000);
+  }, 10_000);
 });

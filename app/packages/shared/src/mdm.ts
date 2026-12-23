@@ -82,7 +82,7 @@ export interface AccessGrant {
 }
 export interface FieldRule { attributeCode: string; role: Role; access: FieldAccess; isDefault: boolean }
 export interface SecurityLogEntry {
-  id: number; at: string; byEmail: string; action: 'grant' | 'update' | 'revoke' | 'fieldAccess' | 'owners' | 'retention' | 'jobs' | 'notifications' | 'attribute' | 'businessRule' | 'validate' | 'hierarchy' | 'lock' | 'unlock' | 'commit';
+  id: number; at: string; byEmail: string; action: 'grant' | 'update' | 'revoke' | 'fieldAccess' | 'owners' | 'retention' | 'jobs' | 'notifications' | 'attribute' | 'businessRule' | 'validate' | 'hierarchy' | 'lock' | 'unlock' | 'commit' | 'entity';
   modelCode: string | null; entityCode: string | null; before: unknown; after: unknown;
 }
 export interface GrantInput { userEmail: string; role: Role; modelCode: string | null; entityCode: string | null; scopes: [string | null, string | null, string | null] }
@@ -345,7 +345,7 @@ export type MdmFunctionsSchema = {
   };
   /** Readers of every level: every node once with its parent, level descending then code. */
   readHierarchy: { input: { input: { modelCode: string; hierarchyCode: string; pageSize: number; after?: string } }; output: { rows: HierarchyRow[]; nextCursor: string | null } };
-  /** Administrators of the model; appends every node (no caller scope) to pub.<model>_<hierarchy> as the next release. Refused while a step's attribute is sensitive. */
+  /** Administrators of the model; appends the active members (no caller scope) to pub.<model>_<hierarchy> as the next release. Refused while a step's attribute is sensitive. */
   publishHierarchy: { input: { input: { modelCode: string; hierarchyCode: string; note?: string } }; output: Result<HierarchyReleaseDto> };
   /** Administrators of the model; newest first. */
   listHierarchyReleases: { input: { input: { modelCode: string; hierarchyCode: string } }; output: HierarchyReleaseDto[] };

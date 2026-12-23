@@ -13,7 +13,8 @@ export const APP_USER = /(?:^|;)\s*(?:user id|uid)\s*=\s*([^;]+)/i.exec(process.
 
 /** Tests-only owner pool (MDM_SQL_ADMIN_CONNECTION) for reset, migration, seeding and asserting. */
 export function sqlAdmin(): Promise<sql.ConnectionPool> {
-  admin ??= new sql.ConnectionPool(process.env.MDM_SQL_ADMIN_CONNECTION!).connect();
+  // Dropping the previous run's tables can take longer than the driver's default of 15 s.
+  admin ??= new sql.ConnectionPool({ ...sql.ConnectionPool.parseConnectionString(process.env.MDM_SQL_ADMIN_CONNECTION!), requestTimeout: 120_000 }).connect();
   return admin;
 }
 

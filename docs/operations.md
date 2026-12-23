@@ -130,7 +130,16 @@ By default the app keeps everything. A global administrator can set how long to 
 | `outbox` | Delivered outbox events older than the cutoff. **On by default: 30 days** | Pending and dead events |
 | `attachments` | Files on requests closed before the cutoff (the request and its comments stay) | Files on pending requests |
 
-Pruning releases also removes attributes that were published before they were made sensitive, except from each entity's latest release: publish again to replace it.
+Marking an attribute sensitive removes its values from every published release at once and for good; there is no need to prune or publish again. It does not reach:
+
+- copies already taken out of the Lakehouse;
+- old files that OneLake keeps for a while after a change;
+- releases of a hierarchy that was deleted or stopped using the attribute before it was marked: its parents stay, because releases don't record the definition they were built from. The same holds for the upgrade to 2.2, which clears attributes that are already sensitive: releases of hierarchies deleted before it keep their parents too;
+- backups: after restoring to an earlier point, mark the attribute again.
+
+If a hierarchy's definition was changed to use the attribute, releases built with the earlier definition lose their parents too, although those came from another attribute: releases don't record their definition. If you still need them, copy them out before you mark the attribute.
+
+In a hierarchy that steps over the same entity more than once, the parents of all that entity's rows are cleared, not only those from the sensitive attribute.
 
 ```powershell
 npm run ops -- retention show                     # the current policies

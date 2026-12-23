@@ -14,6 +14,7 @@ import { memberCodeError, TRANSITIONS, validateValues } from './validate.js';
 import { emit } from './outbox.js';
 import { evaluateRules, issuesJson, maskIssues, statusOf, type RuleRow } from './rules.js';
 import { refuse } from './refuse.js';
+import type { Matcher } from './pattern.js';
 import { fe } from './errors.js';
 export { fe };
 
@@ -70,7 +71,8 @@ export async function context(ctx: SqlContext, model: string, entity: string, op
   const policy = fieldPolicy(caller, meta, await loadRules(db, meta.modelCode, meta.code));
   return { db, caller, meta, scope, policy };
 }
-export type Ctx = Awaited<ReturnType<typeof context>>;
+/** `matches`: a pattern time limit shared by several contexts of one Function call. */
+export type Ctx = Awaited<ReturnType<typeof context>> & { matches?: Matcher };
 
 export const table = (meta: EntityMeta) => `${schemaIdent(meta.modelCode)}.${ident(meta.code)}`;
 
@@ -160,7 +162,7 @@ export const shownIssues = (policy: FieldPolicy, issues: ValidationIssue[], rowS
 const hiddenRuleError = () => fe(null, 'rule', "A rule refused this change on a field you can't see");
 
 function runRules(c: Ctx, row: RuleRow, rowScope: (string | null)[]): { row: RuleRow; warnings: ValidationIssue[] } {
-  const r = evaluateRules(c.meta.rules, row, c.meta.attributes, 'save');
+  const r = evaluateRules(c.meta.rules, row, c.meta.attributes, 'save', c.matches);
   if (r.errors.length) {
     const readable = canRead(readableIn(c.policy, rowScope));
     throw new Refusal(r.errors.map((i) => (i.field !== null && readable(i.field) ? fe(i.field, 'rule', i.template, i.params) : hiddenRuleError())));

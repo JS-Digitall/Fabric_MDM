@@ -8,7 +8,7 @@ import { publicationTableName } from './publication.js';
 export const CATEGORIES: RetentionCategory[] = ['history', 'changeRequests', 'securityLog', 'releases', 'outbox', 'attachments'];
 const BATCH = 5000;
 const FILE_BATCH = 50;
-/** Stop starting new batches after this, well inside the 240 s Function limit. */
+/** Stop starting new batches after this. A batch that waits for a publish can run past the 240 s Function limit; the next run continues. */
 export const BUDGET_MS = 200_000;
 
 export interface PolicyRow { category: RetentionCategory; keepDays: number; updatedBy: string; updatedAt: Date; cutoff: Date }
