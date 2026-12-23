@@ -128,6 +128,7 @@ describe('validate all', () => {
 test('a batch that loses a deadlock is refused, and the entity does not count as validated', async () => {
   value(await admin.functions.createEntity.invoke({ input: { modelCode: m, code: 'Dead', name: 'Dead', isReference: false } }));
   value(await admin.functions.createMember.invoke({ input: { ...ref('Dead'), code: 'D1', name: 'D1', values: {} } }));
+  await q(`UPDATE [${m}].[Dead] SET validationStatus = 'warnings'`); // no rules, so the batch writes another status
   // The trigger fixes the order of the locks: the batch holds the member, then waits for the gate.
   await q(`CREATE TABLE [${m}].[Gate] (x int); INSERT INTO [${m}].[Gate] VALUES (0)`);
   await (await sqlAdmin()).request().batch(`CREATE TRIGGER [${m}].[DeadGate] ON [${m}].[Dead] AFTER UPDATE AS UPDATE [${m}].[Gate] SET x = 1`);
@@ -139,9 +140,9 @@ test('a batch that loses a deadlock is refused, and the entity does not count as
     await tx.request().query(`UPDATE [${m}].[Gate] SET x = 2`);
     call = validate('Dead');
     call.catch(() => undefined); // checked below
-    // An uncommitted status means that the batch holds the member.
+    // The new, still uncommitted status means that the batch holds the member.
     const status = `SELECT validationStatus AS s FROM [${m}].[Dead] WITH (NOLOCK)`;
-    for (const end = Date.now() + 10_000; (await q(status))[0].s === 'notValidated'; await new Promise((r) => setTimeout(r, 50))) {
+    for (const end = Date.now() + 10_000; (await q(status))[0].s === 'warnings'; await new Promise((r) => setTimeout(r, 50))) {
       if (Date.now() > end) throw new Error('validateMembers never reached the member');
     }
     await tx.request().query(`UPDATE [${m}].[Dead] SET name = name`);
