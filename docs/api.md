@@ -333,6 +333,21 @@ A release is written to the table `pub.<model>_<entity>` in the MDM database, on
 
 A hierarchy release goes to `pub.<model>_<hierarchy>`, one row per node as `readHierarchy` returns it (`level`, `modelCode`, `entityCode`, `code`, `name`, `parentLevel`, `parentCode`) plus `releaseNumber` and `publishedAt`, keyed by `releaseNumber`, `level` and `code`. A release holds active members only (`readHierarchy` shows every member that is not retired). The same tree rules apply: an active member below a member that is not active sits under `(none)` with its subtree, and loop members sit under `(none)` with no parent. Two publications that would share a table name (codes may contain `_`) are refused with `conflict`. Each release emits an outbox event `hierarchy.published` (`entityCode` = the leaf entity, `memberCode` = the hierarchy code, `version` = the release number). The `releases` retention policy prunes hierarchy releases like entity releases, always keeping each hierarchy's latest.
 
+**Reading a release.** A table keeps every release, so always pick one. In the Lakehouse the schema is `mdm_pub`; in the MDM database it is `pub`. For entity `Product` of model `Sales`:
+
+```sql
+-- The latest release
+SELECT * FROM mdm_pub.Sales_Product
+WHERE releaseNumber = (SELECT MAX(releaseNumber) FROM mdm_pub.Sales_Product);
+
+-- Model version 3
+SELECT p.* FROM mdm_pub.Sales_Product p
+JOIN mdm_pub.ModelVersion v ON v.releaseNumber = p.releaseNumber
+WHERE v.modelCode = 'Sales' AND v.versionNumber = 3 AND v.kind = 'entity' AND v.code = 'Product';
+```
+
+For a hierarchy, use its table, `v.kind = 'hierarchy'` and its code. **A release without active members has no rows:** the first query then returns the release before it. The second returns nothing, which is right. `listReleases` and the *Releases* list show the true latest number.
+
 ### Lock
 
 | Function | Who | What |

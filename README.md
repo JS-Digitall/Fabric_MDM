@@ -111,7 +111,7 @@ Every save writes a new version. The *Revisions* list shows who changed what, wh
 **Import** on the entity toolbar loads members from Excel (`.xlsx`, first sheet) or CSV.
 
 - Columns are mapped to attributes by code or name; you can change the mapping. A preview is checked by the server with the same rules as a normal save.
-- Failed rows are skipped. Download them as a CSV with an *Error* column, fix them and import again. Blank cells never clear a value, and status is not imported.
+- Failed rows are skipped. Download them as a CSV with an *Error* column, fix them and import again. Blank cells never clear a value. The wizard does not import status; through the API, `importMembers` can create members as `draft` or `active`.
 - On an approval entity every row becomes a change request, all in one inbox batch, at most 500 rows per file. Direct entities take up to 10,000 rows.
 - **Export** writes the current filter and sort to CSV or Excel, with a *Version* column. On import, a row edited since the export fails with a conflict instead of overwriting.
 - CSV must be UTF-8 (in Excel: *CSV UTF-8*) and use a dot for decimals. Imports show in history under the channel `import`.
@@ -154,7 +154,7 @@ For period end, a model administrator locks a whole model, with an optional note
 An administrator presses **Publish** on an entity to create a numbered, read-only release of its active members. Sensitive attributes are left out.
 
 - Each release lands in the Lakehouse `mdm_publication` as `mdm_pub.<model>_<entity>`, usually within a minute.
-- The entity's *Releases* list shows each release's number, time and row count. The `releaseNumber` column ties Lakehouse rows to it.
+- The entity's *Releases* list shows each release's number, time and row count. The `releaseNumber` column ties Lakehouse rows to it. The table keeps every release; [api.md](docs/api.md#publication) shows how to read the latest one.
 
 ### API
 Other systems read and write master data through the same Functions the app uses, under the same roles, row scope, field access, approval and history. There is no separate API service.
@@ -202,7 +202,7 @@ The [new-client guide](docs/new-client.md) takes you from an empty workspace to 
 | Publish entities to the Lakehouse, and who can read them | [Publication](#publication-to-the-lakehouse), [operations.md → Data visibility](docs/operations.md#data-visibility) |
 | Connect other systems | [docs/api.md](docs/api.md) |
 
-The ops CLI (`npm run ops -- …`, from `app/`) covers configuration export and import, and retention.
+The ops CLI (`npm run ops -- …`, from `app/`) covers configuration export and import, MDS migration, retention, jobs, the outbox and alerts.
 
 ## Security
 

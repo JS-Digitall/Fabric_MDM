@@ -2,7 +2,7 @@
 
 ## 2.2.0 (unreleased)
 
-"Safe at scale", part 1: safety. Large models can be published and migrated, a slow rule cannot block the app, and sensitive values leave the releases. See the [design](docs/superpowers/specs/2026-12-22-release-2.2-design.md).
+"Safe at scale": large models can be published and migrated, a slow rule cannot block the app, sensitive values leave the releases, and tests guard it. See the [design](docs/superpowers/specs/2026-12-22-release-2.2-design.md).
 
 **Read before you upgrade**
 - **Migration v19 deletes data for good.** It removes the values of every attribute that is marked sensitive now from all published releases, committed model versions included. If you still need such values, copy them out first.
@@ -18,8 +18,19 @@
 - **Long statements** may run 230 seconds instead of the driver's 15, for the app and the migration command.
 - **Rule patterns** get one second per value and about three seconds per call. A pattern that runs out of time is an error of its rule, never "no match", so the save is refused; *Validate all* stores it as an issue.
 - **Marking an attribute sensitive or changing a length or precision** waits for running publishes and holds back new ones until it is done.
+- **Saves waiting for a lock** no longer stop everyone else: the app opens up to 50 database connections instead of 10.
+- **Designer actions** that lose a deadlock answer *Could not be saved, try again* instead of an internal error.
+- **Starter table:** the template's unused `Item` table is closed for writing; until now any signed-in user could store rows in it. Rows already there stay. It is not removed, because a deployment of an app without data entities would leave the old permissions in place.
+- **Database driver:** updated to a version without the known endless loop (`tedious` 20.6).
 
-**Not checked yet:** on a Fabric dev workspace, how long mirroring takes to empty a cleared column in the Lakehouse, and whether older table versions can still be read there.
+**Tests and maintenance**
+- **CI** runs the integration tests against SQL Server and rayfin-local, and checks the shipped packages for known vulnerabilities.
+- **Load test:** covers publish, commit, *Validate all*, expanding a hierarchy and a full hierarchy export. A small version runs with the integration tests. The full size is still to be run ([operations.md](docs/operations.md#load-test)).
+- **Removed:** the template's own tests, `npm run test:template` and the unused `framer-motion` package.
+
+**Docs:** how to read the latest release or one model version in the Lakehouse ([api.md](docs/api.md#publication)).
+
+**Not checked yet:** on a Fabric dev workspace, how long mirroring takes to empty a cleared column in the Lakehouse, and whether older table versions can still be read there; that the starter table refuses writes after a deployment; the updated database driver.
 
 ## 2.1.0 (unreleased)
 
@@ -92,7 +103,7 @@ MDS parity: migration, business rules, derived hierarchies, lock and commit. The
 - **Message codes:** every field error carries its English `template` with `{placeholders}` and their `params` next to `message`, so a translated UI needs no server change.
 - **Whitepaper:** [docs/whitepaper/fabric-mdm.pdf](docs/whitepaper/fabric-mdm.pdf), built from Typst with `typst compile --root . docs/whitepaper/fabric-mdm.typ docs/whitepaper/fabric-mdm.pdf`.
 
-## 1.1.0 (unreleased)
+## 1.1.0 (2026-12-14)
 
 Production readiness. The 100,000-member load test and the restore rehearsal are written up in [docs/operations.md](docs/operations.md) but not yet run on a production-like environment, so the app is still not declared production-ready.
 
