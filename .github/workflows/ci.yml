@@ -34,6 +34,7 @@ jobs:
     timeout-minutes: 40
     defaults:
       run:
+        shell: bash # with pipefail, so a failed download stops the job at once
         working-directory: app
     steps:
       - uses: actions/checkout@v4
@@ -48,7 +49,7 @@ jobs:
         run: |
           SA="Sa1!$(openssl rand -hex 16)"; APP="Ap1!$(openssl rand -hex 16)"; OWN="Ow1!$(openssl rand -hex 16)"
           for p in "$SA" "$APP" "$OWN"; do echo "::add-mask::$p"; done
-          docker run -d --name mssql -p 1433:1433 -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD="$SA" mcr.microsoft.com/mssql/server:2025-latest
+          docker run -d --name mssql -p 1433:1433 -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD="$SA" mcr.microsoft.com/mssql/server:2025-CU11-ubuntu-24.04
           q() { docker exec mssql /opt/mssql-tools18/bin/sqlcmd -C -b -S localhost -U sa -P "$SA" -Q "$1"; }
           for i in $(seq 60); do q "SELECT 1" >/dev/null 2>&1 && break; [ "$i" = 60 ] && { docker logs --tail 50 mssql; exit 1; }; sleep 2; done
           q "CREATE DATABASE mdm_dev"
@@ -67,4 +68,4 @@ jobs:
           cat serve.log; exit 1
       - run: npx vitest run --project int -r packages/tests
       - if: failure()
-        run: tail -200 serve.log
+        run: tail -200 serve.log || true; docker logs --tail 50 mssql || true
