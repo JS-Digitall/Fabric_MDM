@@ -137,7 +137,7 @@ Marking an attribute sensitive removes its values from every published release a
 - releases of a hierarchy that was deleted or stopped using the attribute before it was marked: its parents stay, because releases don't record the definition they were built from. The same holds for the upgrade to 2.2, which clears attributes that are already sensitive: releases of hierarchies deleted before it keep their parents too;
 - backups: after restoring to an earlier point, mark the attribute again.
 
-If the hierarchy's definition changed, releases built with the earlier definition lose those parents too: releases don't record their definition.
+If a hierarchy's definition was changed to use the attribute, releases built with the earlier definition lose their parents too, although those came from another attribute: releases don't record their definition. If you still need them, copy them out before you mark the attribute.
 
 In a hierarchy that steps over the same entity more than once, the parents of all that entity's rows are cleared, not only those from the sensitive attribute.
 

@@ -6,7 +6,7 @@
 
 **Read before you upgrade**
 - **Migration v19 deletes data for good.** It removes the values of every attribute that is marked sensitive now from all published releases, committed model versions included. If you still need such values, copy them out first.
-- **Hierarchies whose definition now uses a sensitive attribute** lose those parents in all their releases, also in releases built with an earlier definition.
+- **Hierarchies whose definition now uses a sensitive attribute** lose the parents of that step's entity in all their releases, for good, also in releases built with an earlier definition. If you still need them, copy them out first.
 - **Large hierarchy releases take time:** about 30 seconds per million rows on a local SQL Server. If the upgrade needs more than 230 seconds, the app does not start. Pruning may not help; [deploy.md](docs/deploy.md) says how to clear the parents before the upgrade. It also says what not to do during the upgrade.
 - **Hierarchy releases hold fewer members from now on:** active ones only, as entity releases already did. Browsing and `readHierarchy` still show every member that is not retired. Earlier releases stay as they are.
 
