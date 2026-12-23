@@ -29,7 +29,6 @@
     "test:watch": "npm run -w @rayfin-app/frontend test:watch",
     "typecheck": "tsc -b",
     "pack:add": "node scripts/scaffold.mjs",
-    "test:template": "node scripts/run-template-tests.mjs",
     "rayfin:up": "rayfin up",
     "test:int": "npm run -w @rayfin-app/tests test",
     "test:fabric": "npm run -w @rayfin-app/tests test:fabric",
@@ -41,6 +40,11 @@
     "@microsoft/rayfin-cli": "2.1.0",
     "@microsoft/rayfin-guide": "2.1.0",
     "typescript": "~6.0.2"
+  },
+  "overrides": {
+    "mssql": {
+      "tedious": "^20.6.0"
+    }
   },
   "rayfinScriptBases": {
     "build": "npm run -w @rayfin-app/data build && npm run -w @rayfin-app/frontend build",

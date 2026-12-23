@@ -22,7 +22,49 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
       - run: npm ci
+      - run: npm audit --omit=dev --audit-level=high
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test
       - run: npx -w @rayfin-app/tests vitest run --project unit
+
+  # The database of this job lives and dies with it; its passwords are made per run.
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Start SQL Server
+        run: |
+          SA="Sa1!$(openssl rand -hex 16)"; APP="Ap1!$(openssl rand -hex 16)"; OWN="Ow1!$(openssl rand -hex 16)"
+          for p in "$SA" "$APP" "$OWN"; do echo "::add-mask::$p"; done
+          docker run -d --name mssql -p 1433:1433 -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD="$SA" mcr.microsoft.com/mssql/server:2025-latest
+          q() { docker exec mssql /opt/mssql-tools18/bin/sqlcmd -C -b -S localhost -U sa -P "$SA" -Q "$1"; }
+          for i in $(seq 60); do q "SELECT 1" >/dev/null 2>&1 && break; [ "$i" = 60 ] && { docker logs --tail 50 mssql; exit 1; }; sleep 2; done
+          q "CREATE DATABASE mdm_dev"
+          q "CREATE LOGIN mdm_app WITH PASSWORD='$APP'; CREATE LOGIN mdm_owner WITH PASSWORD='$OWN'"
+          q "USE mdm_dev; CREATE USER mdm_app FOR LOGIN mdm_app; CREATE USER mdm_owner FOR LOGIN mdm_owner; ALTER ROLE db_owner ADD MEMBER mdm_owner"
+          base="Server=localhost,1433;Database=mdm_dev;Encrypt=true;TrustServerCertificate=true"
+          echo "MDM_SQL_CONNECTION=$base;User Id=mdm_app;Password=$APP" >> "$GITHUB_ENV"
+          echo "MDM_SQL_ADMIN_CONNECTION=$base;User Id=mdm_owner;Password=$OWN" >> "$GITHUB_ENV"
+      - name: Start rayfin-local
+        env:
+          RAYFIN_LOCAL_VERSION: 0.3.4
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/microsoft/rayfin-local/v$RAYFIN_LOCAL_VERSION/install.sh" | sh
+          env -u MDM_SQL_ADMIN_CONNECTION ~/.local/bin/rayfin-local serve --reset --no-frontend --port 7171 > serve.log 2>&1 &
+          for i in $(seq 90); do curl -s -m 2 localhost:7171/rayfin.config.json | grep -q publishableKey && exit 0; sleep 2; done
+          cat serve.log; exit 1
+      - run: npx vitest run --project int -r packages/tests
+      - if: failure()
+        run: tail -200 serve.log
