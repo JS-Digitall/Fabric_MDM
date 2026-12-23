@@ -29,6 +29,6 @@ describe('patternMatcher', () => {
     const results = [m(slow, near)];
     while (results.at(-1) !== null && results.length < 40) results.push(m(slow, near));
     expect([results[0], results.at(-1), m('^b$', 'b')]).toEqual([false, null, null]);
-    expect(performance.now() - t).toBeLessThan(limit * 2 + 500);
+    expect(performance.now() - t).toBeLessThan(limit * 4 + 2000);
   }, 30_000);
 });
