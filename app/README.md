@@ -45,7 +45,6 @@ Run the normal workflow from the workspace root:
 | `npm run preview`            | Previews the built frontend.                                          |
 | `npm run pack:add -- <pack>` | Applies a capability pack and installs its dependencies.              |
 | `npm run rayfin:up`          | Provisions or updates the app's Fabric resources.                     |
-| `npm run test:template`      | Runs template and capability-pack contract tests.                     |
 
 Root commands are the supported day-to-day interface and are also used by plugin validation.
 For focused work, npm workspace commands remain available:

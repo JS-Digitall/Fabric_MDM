@@ -42,7 +42,7 @@ block when it is absent and a `services:` block when that is absent too:
 
 Any scalar key is allowed, not just `enabled`, because enabling a service is not
 always enough to deploy it. The host rejects a data service turned on without a
-`dialect`, while the template contract test rejects a `dialect` on a service left
+`dialect`, while the template allows no `dialect` on a service left
 off — only a pack can satisfy both.
 
 The only supported non-scalar property is the Functions application-auth mapping:
@@ -205,17 +205,9 @@ generated file nobody touched.
 
 ## Checklist for a new pack
 
-1. Create `.agents/skills/<pack>/` with a `SKILL.md` **and** a `pack.json`. Every
-   skill folder must carry a `SKILL.md`; a test enumerates them.
-2. Register the pack in a local pack-composition scenario in
-   [`e2e-pack-coverage.json`](./e2e-pack-coverage.json).
-   The template guard fails when a `pack.json` has no registered composition
-   coverage.
-3. Do not restate what a package or the CLI already documents — point at it. A
+1. Create `.agents/skills/<pack>/` with a `SKILL.md` **and** a `pack.json`.
+2. Do not restate what a package or the CLI already documents — point at it. A
    copy in the template freezes at scaffold time and drifts.
-4. Register the pack's files in the CLI e2e template tree test, which snapshots
-   every file the template ships.
-5. Add a row to `capability-router`, and mirror it into `AGENTS.md`.
-6. Add an integration test in
-   [`scaffold.integration.test.mjs`](./scaffold.integration.test.mjs) covering a
-   fresh apply and a re-apply over an edited file.
+3. Add a row to `capability-router`, and mirror it into `AGENTS.md`.
+4. Apply it to a copy of the app, edit a copied file and apply it again: the
+   edit must survive.
