@@ -216,3 +216,29 @@ describe('the model-row guard covers only its own model', () => {
     }
   });
 });
+
+describe('saves waiting for a lock', () => {
+  test('twelve of them leave room for readers', async () => {
+    value(await steward.functions.createMember.invoke({ input: { ...item('W1'), name: 'W1 v1', values: {} } }));
+    const tx = new sql.Transaction(await sqlApp());
+    await tx.begin();
+    let saves: Promise<Result<unknown>>[] = [];
+    let waited = Infinity;
+    try {
+      await tx.request().query(`SELECT code FROM [${m}].[Item] WITH (UPDLOCK, HOLDLOCK) WHERE code = 'W1'`);
+      saves = Array.from({ length: 12 }, (_, i) => steward.functions.updateMember.invoke({ input: { ...item('W1'), expectedVersion: 1, name: `w${i}`, values: {} } }));
+      await new Promise((r) => setTimeout(r, 2000));
+      const t = performance.now();
+      // Give up after 10 s, so that the lock is released before the pool refuses the waiting calls.
+      waited = await Promise.race([
+        steward.functions.queryMembers.invoke({ input: { modelCode: m, entityCode: 'Req', filters: [], orderBy: [], pageSize: 50 } }).then(() => performance.now() - t),
+        new Promise<number>((r) => setTimeout(() => r(Infinity), 10_000)),
+      ]);
+    } finally {
+      await tx.rollback();
+    }
+    const saved = (await Promise.all(saves)).filter((r) => r.ok);
+    expect(waited).toBeLessThan(5000);
+    expect(saved).toHaveLength(1); // the others get a version conflict
+  });
+});
